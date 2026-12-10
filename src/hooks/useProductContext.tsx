@@ -71,6 +71,10 @@ const defaultProducts: ProductObject[] = [
             "1, 2+1 and 6+6 month bundles"
         ],
     },
+    {"name":"timeshealth","displayName":"Times Health+","description":"Health and wellness offerings","brandUrl":"https://timeshealthplus.com/","brandName":"Times Health+","customerCohorts":["Plan Page Dropoff","Payment Dropoff","Renewal","Consented Cross-sell"],"salesPlans":[],"specialPlanConfigurations":[]},
+    {"name":"times-marathon","displayName":"Times Marathon","description":"Running events and registrations","brandUrl":"https://timeshealthplus.com/times-events/marathon","brandName":"Times Marathon","customerCohorts":["Plan Page Dropoff","Payment Dropoff","Renewal","Consented Cross-sell"],"salesPlans":[],"specialPlanConfigurations":[]},
+    {"name":"parwah","displayName":"Parwah (proposed)","description":"Family healthcare management concept","brandUrl":"https://parwah-hq.anchit-tandon.com/","brandName":"Parwah (proposed)","customerCohorts":["Plan Page Dropoff","Payment Dropoff","Renewal","Consented Cross-sell"],"salesPlans":[],"specialPlanConfigurations":[]},
+    {"name":"loosenup","displayName":"LoosenUp (proposed)","description":"Mental well-being concept","brandUrl":"https://timeshealthplus.com/","brandName":"LoosenUp (proposed)","customerCohorts":["Plan Page Dropoff","Payment Dropoff","Renewal","Consented Cross-sell"],"salesPlans":[],"specialPlanConfigurations":[]},
     {
         name: "General",
         displayName: "General",
