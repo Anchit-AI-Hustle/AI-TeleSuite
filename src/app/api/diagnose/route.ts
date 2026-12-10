@@ -1,6 +1,5 @@
 import { NextResponse } from 'next/server';
 
-export const runtime = 'edge';
 
 export function GET() {
   const token = process.env.BLOB_READ_WRITE_TOKEN;
@@ -9,3 +8,4 @@ export function GET() {
   }
   return NextResponse.json({ message: 'Token is MISSING.' }, { status: 500 });
 }
+
