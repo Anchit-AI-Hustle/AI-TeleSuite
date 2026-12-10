@@ -8,7 +8,7 @@ import {
     Home, Lightbulb, MessageSquareReply, LayoutDashboard, Database, BookOpen, 
     ListChecks, Mic2, AreaChart, UserCircle, FileSearch, BarChart3, 
     Presentation, ListTree, Voicemail, Ear, Users as UsersIcon, BarChartHorizontalIcon,
-    Briefcase, Headset, FileLock2, BarChartBig, Activity, ChevronDown, DownloadCloud, PieChart, ShoppingBag, CodeSquare, Server, Workflow
+    Briefcase, Headset, FileLock2, BarChartBig, Activity, ChevronDown, DownloadCloud, PieChart, ShoppingBag, CodeSquare, Workflow
 } from "lucide-react";
 import { useActivityLogger } from '@/hooks/use-activity-logger';
 import { useKnowledgeBase } from '@/hooks/use-knowledge-base';
@@ -400,20 +400,7 @@ const featureWidgetsConfig: FeatureWidgetConfig[] = [
       lastActivity: activities.length > 0 ? `Last activity: ${formatDistanceToNow(parseISO(activities[0].timestamp), { addSuffix: true })}` : "No activities logged."
     })
   },
-   {
-    href: "/clone-app",
-    icon: Server,
-    title: "Clone Full App",
-    description: "Download source code & replication prompt.",
-    dataFetcher: () => null,
-  },
-  {
-    href: "/n8n-workflow",
-    icon: Workflow,
-    title: "n8n Workflow",
-    description: "Download a workflow file for n8n.",
-    dataFetcher: () => null,
-  },
+
 ];
 
 

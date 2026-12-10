@@ -357,9 +357,6 @@ Your Analytical Process (Simulated based on User's Description):
 - **Purpose:** A master log of every significant user action.
 - **Logic:** Reads the full activity log from \`useActivityLogger\` and provides advanced filtering by date, agent, module, and product.
 
-** Clone Full App ('/clone-app') **
-- **Purpose:** Provides the full source code and replication prompts.
-- **Logic:** A "Download Project ZIP" button calls the \`/api/clone-app\` API route, which uses \`JSZip\` on the server to package the project files. A "Copy Replication Prompt" button copies this entire document to the clipboard.
 */
 
 // --- End of AI_TeleSuite Implementation Logic --- //

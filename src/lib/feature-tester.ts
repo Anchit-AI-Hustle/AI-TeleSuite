@@ -208,18 +208,7 @@ export const FEATURE_REGISTRY: FeatureDefinition[] = [
     path: '/activity-dashboard',
     description: 'System-wide activity monitoring',
   },
-  {
-    name: 'Clone Full App',
-    type: 'page',
-    path: '/clone-app',
-    description: 'Application source code and documentation export',
-  },
-  {
-    name: 'n8n Workflow',
-    type: 'page',
-    path: '/n8n-workflow',
-    description: 'Workflow automation configuration',
-  },
+
 
   // Additional API Endpoints
   {

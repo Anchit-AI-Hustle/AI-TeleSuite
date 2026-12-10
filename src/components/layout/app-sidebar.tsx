@@ -20,7 +20,7 @@ import {
     Home, Lightbulb, MessageSquareReply, LayoutDashboard, Database, BookOpen, 
     ListChecks, Mic2, AreaChart, UserCircle, FileSearch, BarChart3, 
     Presentation, ListTree, Voicemail, Ear, Users as UsersIcon,
-    Briefcase, Headset, CodeSquare, Settings2, PieChart, ShoppingBag, Activity, Server, Workflow, Bot, DownloadCloud, BarChartBig, Folder, LogOut
+    Briefcase, Headset, CodeSquare, Settings2, PieChart, ShoppingBag, Activity, Bot, DownloadCloud, BarChartBig, Folder, LogOut
 } from "lucide-react";
 import { Label } from "@/components/ui/label";
 import { LoadingSpinner } from "@/components/common/loading-spinner";
@@ -117,8 +117,6 @@ const navStructure: SidebarNavEntry[] = [
     icon: Settings2,
     items: [
       { href: "/activity-dashboard", label: "Global Activity Log", icon: Activity },
-      { href: "/clone-app", label: "Clone Full App", icon: Server },
-      { href: "/n8n-workflow", label: "n8n Workflow", icon: Workflow },
     ]
   }
 ];

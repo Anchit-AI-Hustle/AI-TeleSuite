@@ -113,7 +113,8 @@ export default function PitchGeneratorPage() {
         body: JSON.stringify(fullInput),
       });
       if (!response.ok) {
-        throw new Error(`Pitch generator API failed: ${response.statusText}`);
+        const failure = await response.json().catch(() => null);
+        throw new Error(failure?.error ? `${failure.error} (HTTP ${response.status})` : `Pitch generator unavailable (HTTP ${response.status}). Please retry or check provider configuration.`);
       }
       const result = await response.json();
       
