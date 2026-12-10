@@ -29,6 +29,7 @@ import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/
 import { useFeatureLogger } from '@/lib/feature-logger';
 import { Button } from "@/components/ui/button";
 import { USER_PROFILES } from "@/types";
+import { ProductSelector } from "@/components/layout/product-selector";
 
 interface AppSidebarProps {
   setIsPageLoading: (isLoading: boolean) => void;
@@ -263,6 +264,7 @@ export function AppSidebar({ setIsPageLoading }: AppSidebarProps) {
             AI_TeleSuite
           </span>
         </Link>
+        <div className="w-full group-data-[collapsible=icon]:hidden"><ProductSelector /></div>
       </SidebarHeader>
       <SidebarContent>
         <SidebarMenu>
