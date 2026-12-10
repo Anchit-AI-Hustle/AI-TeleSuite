@@ -62,6 +62,7 @@ type SidebarNavEntry = SidebarNavItem | SidebarNavGroup | SidebarNavSeparator;
 const navStructure: SidebarNavEntry[] = [
   { type: 'item', href: "/home", label: "Home", icon: Home },
   { type: 'item', href: "/products", label: "Products", icon: ShoppingBag },
+  { type: 'item', href: "/revenue-operations", label: "Revenue CRM & Sales Studio", icon: UsersIcon },
   { type: 'item', href: "/knowledge-base", label: "Knowledge Base", icon: Database },
   { type: 'separator' },
   { 
