@@ -4,7 +4,7 @@
 import type { ActivityLogEntry } from '@/types';
 import { useLocalStorage } from './use-local-storage';
 import { useUserProfile } from './useUserProfile';
-import { useCallback, useEffect, createContext, useContext, ReactNode } from 'react';
+import { useCallback, useEffect, useRef, createContext, useContext, ReactNode } from 'react';
 
 const ACTIVITY_LOG_KEY = 'aiTeleSuiteActivityLog';
 export const MAX_ACTIVITIES_TO_STORE = 50;
@@ -63,6 +63,19 @@ const ActivityLogContext = createContext<ActivityLogContextType | undefined>(und
 export const ActivityLogProvider = ({ children }: { children: ReactNode }) => {
     const [activities, setActivities] = useLocalStorage<ActivityLogEntry[]>(ACTIVITY_LOG_KEY, []);
     const { currentProfile } = useUserProfile();
+    const activitiesRef = useRef(activities);
+    activitiesRef.current = activities;
+    const writes = useRef(new Map<string,Promise<void>>());
+    const persist = useCallback((entry:ActivityLogEntry) => {
+      const previous=writes.current.get(entry.id)||Promise.resolve();
+      const next=previous.catch(()=>{}).then(async()=>{
+        const response=await fetch('/api/activity-log',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({entries:[entry]})});
+        if(!response.ok)throw Error('Activity persistence failed (HTTP '+response.status+')');
+      });
+      writes.current.set(entry.id,next);
+      void next.catch(()=>{window.dispatchEvent(new CustomEvent('ats-activity-save-error',{detail:{id:entry.id}}));}).finally(()=>{if(writes.current.get(entry.id)===next)writes.current.delete(entry.id)});
+      return next;
+    },[]);
 
     // Hydrate enterprise audit trail from Postgres /api/activity-log
     useEffect(() => {
@@ -99,13 +112,10 @@ export const ActivityLogProvider = ({ children }: { children: ReactNode }) => {
             const updatedActivities = [newActivity, ...currentItems];
             return updatedActivities.slice(0, MAX_ACTIVITIES_TO_STORE);
         });
-        void fetch('/api/activity-log', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ entries: [newActivity] }),
-        }).catch(() => undefined);
+        activitiesRef.current=[newActivity,...(activitiesRef.current||[])].slice(0,MAX_ACTIVITIES_TO_STORE);
+        void persist(newActivity).catch(()=>{});
         return newActivity.id;
-    }, [setActivities, currentProfile]);
+    }, [setActivities, currentProfile, persist]);
 
     const logBatchActivities = useCallback((activityPayloads: Omit<ActivityLogEntry, 'id' | 'timestamp' | 'agentName'>[]) => {
         if (!activityPayloads || activityPayloads.length === 0) {
@@ -132,23 +142,13 @@ export const ActivityLogProvider = ({ children }: { children: ReactNode }) => {
     }, [setActivities, currentProfile]);
     
     const updateActivity = useCallback((activityId: string, updatedDetails: Partial<ActivityLogEntry['details']>) => {
-        setActivities(prevActivities => {
-          const currentItems = prevActivities || [];
-          return currentItems.map(activity => {
-            if (activity.id === activityId) {
-              const mergedDetails = {
-                  ...activity.details,
-                  ...updatedDetails,
-                };
-              return {
-                ...activity,
-                details: sanitizeDetailsForModule(activity.module, mergedDetails),
-              };
-            }
-            return activity;
-          });
-        });
-    }, [setActivities]);
+        const original=(activitiesRef.current||[]).find(a=>a.id===activityId);
+        if(!original)return;
+        const entry={...original,details:sanitizeDetailsForModule(original.module,{...original.details,...updatedDetails})};
+        activitiesRef.current=(activitiesRef.current||[]).map(a=>a.id===activityId?entry:a);
+        setActivities(prev=>(prev||[]).map(a=>a.id===activityId?entry:a));
+        void persist(entry).catch(()=>{});
+    }, [setActivities,persist]);
 
     const deleteActivities = useCallback((activityIds: string[]) => {
       setActivities(prev => (prev || []).filter(activity => !activityIds.includes(activity.id)));
