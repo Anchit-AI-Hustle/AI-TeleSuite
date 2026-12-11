@@ -1,4 +1,5 @@
 import {NextRequest,NextResponse} from 'next/server';
+import { clientKey, rateLimit, rateLimited } from '@/lib/rate-limit';
 import {neon} from '@neondatabase/serverless';
 import {databaseUrl} from '@/lib/auth/users';
 import {SESSION_COOKIE,sessionSecret,verifySessionToken} from '@/lib/auth/session';
@@ -18,6 +19,9 @@ async function retrieve(url:string){
  return content;
 }
 export async function GET(req:NextRequest){
+  const _rl = rateLimit(clientKey(req, 'product-knowledge'), 60, 60_000);
+  if (!_rl.ok) return rateLimited(_rl.retryAfter);
+
  const owner=await verifySessionToken(req.cookies.get(SESSION_COOKIE)?.value,sessionSecret());if(!owner)return reply({error:'Sign in required'},401);
  const url=databaseUrl();if(!url)return reply({error:'Database unavailable'},503);
  const requested=req.nextUrl.searchParams.get('product');

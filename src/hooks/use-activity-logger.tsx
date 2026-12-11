@@ -2,6 +2,7 @@
 "use client";
 
 import type { ActivityLogEntry } from '@/types';
+import { guardedFetch } from '@/lib/client-rate-limit';
 import { useLocalStorage } from './use-local-storage';
 import { useUserProfile } from './useUserProfile';
 import { useCallback, useEffect, useRef, createContext, useContext, ReactNode } from 'react';
@@ -80,7 +81,7 @@ export const ActivityLogProvider = ({ children }: { children: ReactNode }) => {
     // Hydrate enterprise audit trail from Postgres /api/activity-log
     useEffect(() => {
         let active = true;
-        fetch('/api/activity-log', { cache: 'no-store' })
+        guardedFetch('/api/activity-log', { cache: 'no-store' })
             .then(async (res) => (res.ok ? (res.json() as Promise<{ activities?: ActivityLogEntry[] }>) : null))
             .then((data) => {
                 if (!active || !data?.activities || data.activities.length === 0) return;

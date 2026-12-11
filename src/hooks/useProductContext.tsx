@@ -1,6 +1,7 @@
 "use client";
 
 import React, { createContext, useContext, useState, useEffect, useCallback, useMemo } from 'react';
+import { guardedFetch } from '@/lib/client-rate-limit';
 import { useLocalStorage } from './use-local-storage';
 import { ProductObject } from '@/types';
 import { useToast } from './use-toast';
@@ -63,7 +64,7 @@ export const ProductProvider: React.FC<{ children: React.ReactNode }> = ({ child
   // Hydrate from Postgres /api/products when authenticated
   useEffect(() => {
     let active = true;
-    fetch('/api/products', { cache: 'no-store' })
+    guardedFetch('/api/products', { cache: 'no-store' })
       .then(async (res) => {
         if (!res.ok) return null;
         return res.json() as Promise<{ products?: ProductObject[] }>;

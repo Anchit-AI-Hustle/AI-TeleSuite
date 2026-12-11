@@ -7,6 +7,20 @@ import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 import { SESSION_COOKIE, sessionSecret, verifySessionToken } from '@/lib/auth/session';
 import { safeNextPath } from '@/lib/auth/next-path';
+import { rateLimit, rateLimited, clientKey } from '@/lib/rate-limit';
+
+// The data routes a looping tab can hammer. They get a generous per-IP window
+// before any auth work happens, so a runaway client is throttled even when it
+// has no session. 60 requests a minute per route is far above a normal page
+// load (one or two calls each) and far below a loop (thousands a minute).
+const LIMITED_PATHS = new Set([
+  '/api/knowledge-base',
+  '/api/products',
+  '/api/activity-log',
+  '/api/product-knowledge',
+]);
+const RATE_LIMIT = 60;
+const RATE_WINDOW_MS = 60_000;
 
 const PUBLIC_PATHS = new Set([
   '/login',
@@ -28,6 +42,10 @@ const DEMO_MESSAGE = 'This is the public demo with sample data. Sign up free to 
 
 export async function middleware(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
+  if (LIMITED_PATHS.has(pathname)) {
+    const rl = rateLimit(clientKey(request, pathname), RATE_LIMIT, RATE_WINDOW_MS);
+    if (!rl.ok) return rateLimited(rl.retryAfter);
+  }
   // verifySessionToken returns the user id now, so null is the only "no".
   const signedIn = (await verifySessionToken(request.cookies.get(SESSION_COOKIE)?.value, sessionSecret())) !== null;
 
