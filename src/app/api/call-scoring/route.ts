@@ -2,9 +2,9 @@ import { NextRequest, NextResponse } from 'next/server';
 import { scoreCall } from '@/ai/flows/call-scoring';
 import { ScoreCallInputSchema, ScoreCallOutput } from '@/types';
 import { rateLimiter, RATE_LIMITS } from '@/lib/rate-limiter';
+import { AI_MODELS } from '@/ai/config/models';
 
-// Reduced timeout for cost savings
-export const maxDuration = 60;
+export const maxDuration = 180;
 
 export async function POST(request: NextRequest) {
   try {
@@ -80,9 +80,10 @@ export async function GET() {
   const remaining = Math.max(0, RATE_LIMITS.EXPENSIVE.maxRequests - stats.count);
   
   return NextResponse.json({
-    message: 'Call scoring API is running (Cost-optimized hobby mode)',
+    message: 'Call scoring API is running',
     status: 'healthy',
-    model: 'googleai/gemini-2.0-flash-exp (FREE TIER)',
+    model: AI_MODELS.MULTIMODAL_PRIMARY,
+    fallbackModel: AI_MODELS.MULTIMODAL_SECONDARY,
     maxDurationSeconds: maxDuration,
     rateLimit: {
       maxPerHour: RATE_LIMITS.EXPENSIVE.maxRequests,

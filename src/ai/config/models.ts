@@ -1,20 +1,21 @@
 /**
- * Centralized list of managed AI model identifiers used by the paid/working build.
- * These default to Google Gemini family models but can be overridden via env vars.
+ * Centralized list of managed AI model identifiers used across TeleSuite flows.
+ * Defaults to Google Gemini 2.5 Flash (fast, multimodal + structured JSON)
+ * with Gemini 2.0 Flash as a distinct fallback, overridable via env vars.
  */
 
 const PRIMARY_MULTIMODAL_MODEL =
-  process.env.GOOGLE_AI_MULTIMODAL_MODEL || 'gemini-3.8-flash';
+  process.env.GOOGLE_AI_MULTIMODAL_MODEL || 'gemini-2.5-flash';
 const SECONDARY_MULTIMODAL_MODEL =
-  process.env.GOOGLE_AI_MULTIMODAL_FALLBACK_MODEL || 'gemini-3.8-flash';
+  process.env.GOOGLE_AI_MULTIMODAL_FALLBACK_MODEL || 'gemini-2.0-flash';
 const COST_EFFICIENT_MODEL =
-  process.env.GOOGLE_AI_TEXT_MODEL || 'gemini-3.8-flash';
+  process.env.GOOGLE_AI_TEXT_MODEL || 'gemini-2.5-flash';
 const BASIC_TEXT_MODEL =
-  process.env.GOOGLE_AI_TEXT_FALLBACK_MODEL || 'gemini-3.8-flash';
+  process.env.GOOGLE_AI_TEXT_FALLBACK_MODEL || 'gemini-2.0-flash';
 
 export const AI_MODELS = {
   /**
-   * Fast, lower-cost model for general text generation tasks.
+   * Fast, high-accuracy model for general text generation tasks.
    */
   COST_EFFICIENT: COST_EFFICIENT_MODEL,
 
@@ -24,7 +25,7 @@ export const AI_MODELS = {
   MULTIMODAL_PRIMARY: PRIMARY_MULTIMODAL_MODEL,
 
   /**
-   * Secondary multimodal model used as a fallback.
+   * Secondary multimodal model used as a distinct fallback.
    */
   MULTIMODAL_SECONDARY: SECONDARY_MULTIMODAL_MODEL,
 
@@ -34,7 +35,7 @@ export const AI_MODELS = {
   TEXT_ONLY: COST_EFFICIENT_MODEL,
 
   /**
-   * Ultra-lightweight model for quick responses or backup text usage.
+   * Lightweight fallback model for quick text responses.
    */
   BASIC_TEXT: BASIC_TEXT_MODEL,
 } as const;

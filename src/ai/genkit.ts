@@ -30,12 +30,7 @@ type PromptConfig<I extends TemplateContext> = {
   config?: { temperature?: number };
 };
 
-const GOOGLE_API_KEY = process.env.GOOGLE_API_KEY;
-const GOOGLE_API_VERSION = process.env.GOOGLE_AI_API_VERSION || 'v1';
-
-if (!GOOGLE_API_KEY) {
-  console.warn('⚠️ GOOGLE_API_KEY is not defined. Paid AI features will be disabled until it is configured.');
-}
+const GOOGLE_API_VERSION = process.env.GOOGLE_AI_API_VERSION || 'v1beta';
 
 type TemplateContext = Record<string, unknown>;
 
@@ -180,16 +175,26 @@ const partFromPrompt = (part: PromptPart): Part => {
 };
 
 class GoogleAIClient {
-  private client: GoogleGenerativeAI | null;
+  private client: GoogleGenerativeAI | null = null;
+  private cachedApiKey: string | undefined;
   private modelCache = new Map<string, GenerativeModel>();
 
   constructor(apiKey?: string) {
-    this.client = apiKey ? new GoogleGenerativeAI(apiKey) : null;
+    if (apiKey) {
+      this.cachedApiKey = apiKey;
+      this.client = new GoogleGenerativeAI(apiKey);
+    }
   }
 
   private ensureModel(modelName: string): GenerativeModel {
-    if (!this.client) {
-      throw new Error('GOOGLE_API_KEY is not configured. Paid AI features cannot run.');
+    const runtimeKey = process.env.GOOGLE_API_KEY?.trim() || this.cachedApiKey;
+    if (!runtimeKey) {
+      throw new Error('GOOGLE_API_KEY is not configured. AI features cannot run until it is set.');
+    }
+    if (!this.client || this.cachedApiKey !== runtimeKey) {
+      this.cachedApiKey = runtimeKey;
+      this.client = new GoogleGenerativeAI(runtimeKey);
+      this.modelCache.clear();
     }
     if (!this.modelCache.has(modelName)) {
       this.modelCache.set(
@@ -282,5 +287,5 @@ class GoogleAIClient {
   }
 }
 
-export const ai = new GoogleAIClient(GOOGLE_API_KEY);
+export const ai = new GoogleAIClient();
 export type { PromptPart };

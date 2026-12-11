@@ -1,10 +1,15 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { GoogleGenerativeAI } from '@google/generative-ai';
+import { AI_MODELS } from '@/ai/config/models';
+import { requireAuthSession } from '@/lib/auth/require-auth';
 import type { GenerateRebuttalInput, GenerateRebuttalOutput } from '@/types';
 
 export const maxDuration = 300; // 5 minutes max
 
 export async function POST(request: NextRequest) {
+  const auth = await requireAuthSession(request);
+  if (!auth.ok) return auth.response;
+
   try {
     console.log('🔄 Rebuttal Generator API called');
     
@@ -55,8 +60,8 @@ export async function POST(request: NextRequest) {
 
     console.log('🔄 Processing rebuttal generation...');
     
-    // Try multiple models to maximize real AI usage
-    const models = ['gemini-2.0-flash', 'gemini-1.5-flash', 'gemini-1.5-pro'];
+    // Use centralized active Gemini Flash models (primary + distinct fallback)
+    const models = Array.from(new Set([AI_MODELS.COST_EFFICIENT, AI_MODELS.MULTIMODAL_SECONDARY]));
     let aiResponse = '';
     let aiError: Error | null = null;
 
@@ -64,7 +69,10 @@ export async function POST(request: NextRequest) {
       try {
         console.log(`🤖 Attempting rebuttal generation with ${modelName}...`);
         const genAI = new GoogleGenerativeAI(apiKey);
-        const model = genAI.getGenerativeModel({ model: modelName });
+        const model = genAI.getGenerativeModel({
+          model: modelName,
+          generationConfig: { temperature: 0.3 },
+        });
         
         // Create detailed rebuttal generation prompt
         const rebuttalPrompt = `You are an expert sales trainer and objection handling specialist. Generate a professional, empathetic, and effective rebuttal to handle a customer objection.

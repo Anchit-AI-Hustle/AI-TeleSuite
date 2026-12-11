@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import { transcribeAudio } from '@/ai/flows/transcription-flow';
 import { TranscriptionInputSchema, TranscriptionOutput } from '@/types';
 import { rateLimiter, RATE_LIMITS } from '@/lib/rate-limiter';
+import { AI_MODELS } from '@/ai/config/models';
 
 const DEFAULT_TRANSCRIPTION_LIMIT = parseInt(process.env.TRANSCRIPTION_CALLS_PER_HOUR || process.env.MAX_EXPENSIVE_CALLS_PER_HOUR || '5', 10);
 const TRANSCRIPTION_LIMIT = Number.isFinite(DEFAULT_TRANSCRIPTION_LIMIT) && DEFAULT_TRANSCRIPTION_LIMIT > 0 ? DEFAULT_TRANSCRIPTION_LIMIT : 5;
@@ -90,9 +91,10 @@ export async function GET() {
     const remaining = Math.max(0, TRANSCRIPTION_LIMIT - stats.count);
   
   return NextResponse.json({
-    message: 'Transcription API is running (Cost-optimized hobby mode)',
+    message: 'Transcription API is running',
     status: 'healthy',
-    model: 'googleai/gemini-2.0-flash-exp (FREE TIER)',
+    model: AI_MODELS.MULTIMODAL_PRIMARY,
+    fallbackModel: AI_MODELS.MULTIMODAL_SECONDARY,
     maxDurationSeconds: maxDuration,
     rateLimit: {
       maxPerHour: TRANSCRIPTION_LIMIT,
