@@ -54,13 +54,21 @@ export default function CreativeStudioPage() {
     'whatsapp_card' | 'email_hero' | 'product_comparison' | 'renewal_reminder'
   >('whatsapp_card');
   const [channel, setChannel] = useState<'whatsapp' | 'email' | 'sms'>('whatsapp');
-  const [goal, setGoal] = useState('Highlight subscription value and assist checkout completion');
+  const [goal, setGoal] = useState('Summarize the requested information and agreed next step');
+  const [purpose,setPurpose]=useState('recap');
+  const [conversation,setConversation]=useState('');
+  const [language,setLanguage]=useState('English');
+  const [approvedUrl,setApprovedUrl]=useState('');
+  const [leadId,setLeadId]=useState('');
+  const [leads,setLeads]=useState<Array<{id:string;name:string;product:string;notes?:string;consent:boolean}>>([]);
+  useEffect(()=>{let active=true;fetch('/api/revenue-crm',{cache:'no-store'}).then(async r=>{if(r.ok){const b=await r.json();if(active)setLeads(Array.isArray(b.leads)?b.leads:[])}}).catch(()=>{});return()=>{active=false}},[]);
   const [crossSellProduct, setCrossSellProduct] = useState<string>('none');
   const [approvedFacts, setApprovedFacts] = useState('');
   const [isGenerating, setIsGenerating] = useState(false);
   const [assets, setAssets] = useState<CreativeAsset[]>([]);
   const [selectedAsset, setSelectedAsset] = useState<CreativeAsset | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
+  useEffect(()=>{setLeadId('');setConversation('');setApprovedUrl('');setCrossSellProduct('none');setSelectedAsset(null)},[selectedProduct]);
 
   const loadAssets = async () => {
     try {
@@ -69,9 +77,7 @@ export default function CreativeStudioPage() {
       const data = (await res.json()) as { assets?: CreativeAsset[] };
       if (data.assets) {
         setAssets(data.assets);
-        if (!selectedAsset && data.assets.length > 0) {
-          setSelectedAsset(data.assets[0]);
-        }
+        
       }
     } catch {
       // Ignore unauthenticated/offline
@@ -202,6 +208,7 @@ export default function CreativeStudioPage() {
           templateType,
           channel,
           goal,
+          purpose, conversation, language, approvedUrl, leadId:leadId||undefined,
           approvedFacts,
           crossSellProduct: crossSellProduct !== 'none' ? crossSellProduct : undefined,
         }),
@@ -255,7 +262,7 @@ export default function CreativeStudioPage() {
       setSelectedAsset(updated);
       setAssets((prev) => prev.map((a) => (a.id === updated.id ? updated : a)));
       toast({ title: 'Asset Approved', description: 'Ready for authorized campaign handoff.' });
-    }
+    } else { const body=await res.json().catch(()=>({}));toast({variant:'destructive',title:'Approval blocked',description:body.error||'Unable to approve asset'}); }
   };
 
   return (
@@ -300,6 +307,21 @@ export default function CreativeStudioPage() {
             </CardHeader>
             <CardContent>
               <form onSubmit={handleGenerate} className="space-y-4">
+                <div className="rounded-lg border bg-muted/20 p-4 space-y-3">
+                  <h3 className="font-semibold">Post-call context</h3>
+                  <Label>CRM customer (optional for reusable templates)</Label>
+                  <Select value={leadId||'none'} onValueChange={v=>{setLeadId(v==='none'?'':v);const lead=leads.find(l=>l.id===v);setConversation(lead?.notes||'');}}>
+                    <SelectTrigger><SelectValue placeholder="Select customer"/></SelectTrigger>
+                    <SelectContent><SelectItem value="none">Reusable template / no customer</SelectItem>{leads.filter(l=>l.product===activeProduct?.name).map(l=><SelectItem key={l.id} value={l.id}>{l.name}{l.consent?'':' · consent not granted'}</SelectItem>)}</SelectContent>
+                  </Select>
+                  <Label>Follow-up purpose</Label>
+                  <Select value={purpose} onValueChange={v=>{setPurpose(v);const goals:Record<string,string>={recap:'Summarize requested information and agreed next step',payment:'Help the customer complete checkout without pressure',benefits:'Explain benefits relevant to the customer’s stated needs',renewal:'Explain verified renewal options',callback:'Confirm the requested callback',comparison:'Clarify the relevant plan differences',support:'Follow up on the customer’s support question',cross_sell:'Explain the requested complementary product'};setGoal(goals[v]||goals.recap);if(v==='renewal')setTemplateType('renewal_reminder');if(v==='comparison')setTemplateType('product_comparison')}}>
+                    <SelectTrigger><SelectValue/></SelectTrigger><SelectContent>{[['recap','Call recap'],['payment','Payment assistance'],['benefits','Benefits & objection resolution'],['renewal','Renewal'],['callback','Callback confirmation'],['comparison','Plan comparison'],['support','Support follow-up'],['cross_sell','Relevant cross-sell']].map(([v,label])=><SelectItem key={v} value={v}>{label}</SelectItem>)}</SelectContent>
+                  </Select>
+                  <Label>Conversation summary / customer question</Label>
+                  <Textarea rows={4} maxLength={12000} value={conversation} onChange={e=>setConversation(e.target.value)} placeholder="Customer’s stated requirements, objections and agreed next action. Review CRM notes and remove unnecessary personal details."/>
+                  <div className="grid gap-3 sm:grid-cols-2"><div><Label>Language</Label><Select value={language} onValueChange={setLanguage}><SelectTrigger><SelectValue/></SelectTrigger><SelectContent>{['English','Hindi','Hinglish'].map(l=><SelectItem key={l} value={l}>{l}</SelectItem>)}</SelectContent></Select></div><div><Label>Verified destination URL</Label><Input type="url" value={approvedUrl} onChange={e=>setApprovedUrl(e.target.value)} placeholder="https://…"/></div></div>
+                </div>
                 <div className="grid gap-3 sm:grid-cols-2">
                   <div className="space-y-1.5">
                     <Label>Template Type</Label>
@@ -425,6 +447,7 @@ export default function CreativeStudioPage() {
                     </div>
                   )}
 
+                  <div className="rounded-lg border p-4 space-y-3"><h3 className="font-semibold">Customer-facing message · {selectedAsset.channel}</h3><p className="whitespace-pre-wrap text-sm leading-relaxed">{selectedAsset.copy_json.emailBody}</p><Button type="button" variant="outline" size="sm" disabled={selectedAsset.status!=='approved'} onClick={()=>void navigator.clipboard.writeText(selectedAsset.copy_json.emailBody).then(()=>toast({title:'Message copied'})).catch(()=>toast({variant:'destructive',title:'Clipboard unavailable'}))}>Copy approved message</Button></div>
                   <div className="flex flex-wrap gap-2">
                     <Button type="button" variant="outline" size="sm" onClick={handleDownloadPng}>
                       <Download className="mr-1.5 h-4 w-4" /> Export PNG
@@ -435,7 +458,7 @@ export default function CreativeStudioPage() {
                     <Button
                       type="button"
                       size="sm"
-                      disabled={selectedAsset.status === 'approved'}
+                      disabled={selectedAsset.status === 'approved' || !!selectedAsset.copy_json.missingFacts?.length}
                       onClick={() => void handleApprove()}
                     >
                       <CheckCircle className="mr-1.5 h-4 w-4" /> Approve Asset
@@ -459,7 +482,7 @@ export default function CreativeStudioPage() {
             {assets.length === 0 ? (
               <p className="text-sm text-muted-foreground">No saved creatives yet.</p>
             ) : (
-              assets.map((a) => (
+              assets.filter(a=>a.product===activeProduct?.name).map((a) => (
                 <button
                   key={a.id}
                   onClick={() => setSelectedAsset(a)}
