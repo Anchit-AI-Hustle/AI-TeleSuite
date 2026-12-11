@@ -480,9 +480,9 @@ export default function HomePage() {
         const alertsJson = alertsRes && alertsRes.ok ? await alertsRes.json() : null;
 
         const leads = Array.isArray(crmJson?.leads) ? crmJson.leads : [];
-        const eligibleLeads = leads.filter((l: { status?: string }) => l.status !== "archived").length;
-        const consentedLeads = leads.filter((l: { whatsapp_consent?: boolean; email?: string }) => Boolean(l.whatsapp_consent || l.email)).length;
-        const wonConversions = leads.filter((l: { status?: string }) => l.status === "won").length;
+        const eligibleLeads = leads.filter((l: { stage?: string; archived_at?: string | null }) => !l.archived_at && l.stage !== "opted-out").length;
+        const consentedLeads = leads.filter((l: { consent?: boolean }) => Boolean(l.consent)).length;
+        const wonConversions = leads.filter((l: { stage?: string }) => l.stage === "won").length;
         const dialerCalls = Array.isArray(dialerJson?.callLogs) ? dialerJson.callLogs.length : 0;
         const openAlerts = Array.isArray(alertsJson?.alerts)
           ? alertsJson.alerts.filter((a: { status?: string }) => a.status === "open").length

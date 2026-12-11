@@ -256,6 +256,16 @@ const patchSchema = z.discriminatedUnion('kind', [
     id: z.string().uuid(),
     archived: z.boolean(),
   }),
+  z.object({
+    kind: z.literal('assign_leads'),
+    leadIds: z.array(z.string().uuid()).min(1).max(200),
+    assignedAgent: z.string().trim().min(1).max(120),
+  }),
+  z.object({
+    kind: z.literal('update_lead_stage'),
+    id: z.string().uuid(),
+    stage: z.enum(['new', 'contacted', 'qualified', 'follow-up', 'won', 'lost', 'opted-out']),
+  }),
 ]);
 
 export async function PATCH(req: NextRequest) {
@@ -280,6 +290,37 @@ export async function PATCH(req: NextRequest) {
         update ats_crm_opportunities
         set stage=${d.stage}, probability=coalesce(${d.probability ?? null}, probability), updated_at=now()
         where owner_id=${owner} and id=${d.id}
+      `;
+      return reply({ ok: true });
+    }
+    if (d.kind === 'assign_leads') {
+      for (const leadId of d.leadIds) {
+        await q`
+          update ats_crm_leads
+          set details = jsonb_set(coalesce(details, '{}'::jsonb), '{assignedAgent}', ${JSON.stringify(d.assignedAgent)}::jsonb, true),
+              updated_at = now()
+          where owner_id=${owner} and id=${leadId}
+        `;
+        await q`
+          insert into ats_crm_events (owner_id, lead_id, kind, detail)
+          values (${owner}, ${leadId}, 'lead_reassigned', ${JSON.stringify({ assignedAgent: d.assignedAgent })}::jsonb)
+        `;
+      }
+      return reply({ ok: true, count: d.leadIds.length });
+    }
+    if (d.kind === 'update_lead_stage') {
+      const rows = await q`
+        update ats_crm_leads
+        set stage=${d.stage},
+            consent=case when ${d.stage}='opted-out' then false else consent end,
+            updated_at=now()
+        where owner_id=${owner} and id=${d.id} and (consent or ${d.stage} in ('new','opted-out'))
+        returning id
+      `;
+      if (!rows.length) return reply({ error: 'Lead not found or consent required' }, 400);
+      await q`
+        insert into ats_crm_events (owner_id, lead_id, kind, detail)
+        values (${owner}, ${d.id}, 'stage_changed', ${JSON.stringify({ stage: d.stage })}::jsonb)
       `;
       return reply({ ok: true });
     }

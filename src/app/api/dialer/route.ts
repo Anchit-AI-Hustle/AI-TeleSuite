@@ -30,14 +30,46 @@ export async function GET(req: NextRequest) {
       q`select agent_name, overall_score, disposition, status from ats_automation_jobs where owner_id=${owner} order by created_at desc limit 300`,
     ]);
 
+    // Compute retry & cooldown stats per lead from ats_call_logs + active dialer policy
+    const activeDialer = (dialers as Array<{ max_retry_attempts?: number; cooldown_minutes?: number }>)[0];
+    const maxRetryAttempts = Number(activeDialer?.max_retry_attempts || 3);
+    const cooldownMinutes = Number(activeDialer?.cooldown_minutes || 120);
+    const nowMs = Date.now();
+
+    const callStatsByLead = new Map<string, { attempts: number; lastCalledMs: number }>();
+    for (const c of callLogs as Array<{ lead_id?: string | null; created_at?: string }>) {
+      if (!c.lead_id) continue;
+      const prev = callStatsByLead.get(c.lead_id) || { attempts: 0, lastCalledMs: 0 };
+      const ts = c.created_at ? new Date(c.created_at).getTime() : 0;
+      callStatsByLead.set(c.lead_id, {
+        attempts: prev.attempts + 1,
+        lastCalledMs: Math.max(prev.lastCalledMs, Number.isNaN(ts) ? 0 : ts),
+      });
+    }
+
     // Build prioritized smart dial queue (consented, non-won/non-lost/non-opted-out)
     const prioritizedQueue = (leads as unknown as CrmLeadRecord[])
       .filter((l) => l.consent && !['won', 'lost', 'opted-out'].includes(l.stage))
-      .map((l) => ({
-        lead: l,
-        intelligence: scoreLeadPriority(l),
-      }))
-      .sort((a, b) => b.intelligence.score - a.intelligence.score);
+      .map((l) => {
+        const stats = callStatsByLead.get(l.id) || { attempts: 0, lastCalledMs: 0 };
+        const minutesSinceLast = stats.lastCalledMs > 0 ? (nowMs - stats.lastCalledMs) / 60000 : Infinity;
+        const cooldownRemainingMinutes =
+          minutesSinceLast < cooldownMinutes ? Math.ceil(cooldownMinutes - minutesSinceLast) : 0;
+        const maxRetriesReached = stats.attempts >= maxRetryAttempts;
+        return {
+          lead: l,
+          intelligence: scoreLeadPriority(l),
+          attemptsCount: stats.attempts,
+          lastCalledAt: stats.lastCalledMs > 0 ? new Date(stats.lastCalledMs).toISOString() : null,
+          cooldownRemainingMinutes,
+          maxRetriesReached,
+          eligibleToDialNow: cooldownRemainingMinutes === 0 && !maxRetriesReached,
+        };
+      })
+      .sort((a, b) => {
+        if (a.eligibleToDialNow !== b.eligibleToDialNow) return a.eligibleToDialNow ? -1 : 1;
+        return b.intelligence.score - a.intelligence.score;
+      });
 
     // Aggregate real agent-wise performance from ats_call_logs + ats_automation_jobs
     const agentStatsMap = new Map<

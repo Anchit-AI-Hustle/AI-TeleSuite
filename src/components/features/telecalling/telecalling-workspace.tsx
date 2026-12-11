@@ -648,6 +648,30 @@ export function TelecallingWorkspace() {
                     Save Dialer Connection
                   </Button>
                 </form>
+                {dialers.length > 0 && (
+                  <div className="mt-4 space-y-2 border-t pt-3">
+                    <p className="text-xs font-semibold">Connected Dialer CDR Webhooks</p>
+                    {dialers.map((d) => {
+                      const webhookUrl = typeof window !== 'undefined'
+                        ? `${window.location.origin}/api/dialer/webhook?dialerId=${d.id}`
+                        : `/api/dialer/webhook?dialerId=${d.id}`;
+                      return (
+                        <div key={d.id} className="rounded border p-2 text-xs space-y-1">
+                          <div className="flex items-center justify-between">
+                            <span className="font-medium">{d.name} ({d.provider})</span>
+                            <Badge variant="outline">
+                              {d.last_heartbeat_at ? 'Synced' : 'Awaiting CDR'}
+                            </Badge>
+                          </div>
+                          <p className="font-mono text-[11px] break-all text-muted-foreground">{webhookUrl}</p>
+                          {d.webhook_secret && (
+                            <p className="font-mono text-[11px] text-muted-foreground">Secret (x-webhook-secret): {d.webhook_secret}</p>
+                          )}
+                        </div>
+                      );
+                    })}
+                  </div>
+                )}
               </CardContent>
             </Card>
 

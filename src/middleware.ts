@@ -14,6 +14,7 @@ const PUBLIC_PATHS = new Set([
   '/api/auth',
   '/api/cleanup-cache',
   '/api/call-automation/webhook',
+  '/api/dialer/webhook',
 ]);
 
 // The public demo. /demo sets a short-lived, non-secret cookie that lets a

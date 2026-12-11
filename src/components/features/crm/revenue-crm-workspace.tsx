@@ -673,8 +673,26 @@ export function RevenueCrmWorkspace() {
                           {selectedLead360.details?.plan || '—'}
                         </p>
                         <p className="text-xs">
+                          <strong>Assigned Agent:</strong> {selectedLead360.details?.assignedAgent || 'Unassigned'}
+                        </p>
+                        <p className="text-xs">
                           <strong>Notes:</strong> {selectedLead360.notes || 'None'}
                         </p>
+                        <div className="flex gap-2 pt-2">
+                          <Input
+                            placeholder="Assign to agent name..."
+                            value={assignAgentInput}
+                            onChange={(e) => setAssignAgentInput(e.target.value)}
+                            className="h-8 text-xs"
+                          />
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            onClick={() => void handleAssignLead(selectedLead360.id, assignAgentInput)}
+                          >
+                            Assign
+                          </Button>
+                        </div>
                       </div>
 
                       <div className="rounded-lg border p-4 space-y-2">
