@@ -20,8 +20,8 @@ function reply(data: unknown, status = 200) {
 const copySchema = z.object({
   headline: z.string().min(1).max(120),
   subheadline: z.string().min(1).max(240),
-  bulletPoints: z.array(z.string().max(160)).min(1).max(5),
-  ctaText: z.string().min(1).max(50),
+  bulletPoints: z.array(z.string().max(350)).min(1).max(5),
+  ctaText: z.string().min(1).max(150),
   preheader: z.string().max(160),
   emailBody: z.string().max(3000),
   missingFacts: z.array(z.string().max(240)).max(10),
@@ -49,6 +49,8 @@ const generateSchema = z.object({
   crossSellProduct: z.string().max(100).optional(),
   crossSellName: z.string().max(120).optional(),
   crossSellFacts: z.string().max(20000).default(''),
+  crossSellBenefits: z.array(z.string().trim().min(1).max(200)).max(30).default([]),
+  primaryBenefits: z.array(z.string().trim().min(1).max(200)).max(30).default([]),
   crossSellUrl: z.string().max(500).optional(),
   purpose: z.enum(['recap','payment','benefits','renewal','callback','comparison','support','cross_sell']).default('recap'),
   conversation: z.string().max(12000).default(''),
@@ -166,6 +168,9 @@ export async function POST(req: NextRequest) {
   if (safeUrl) { try { const u = new URL(safeUrl); if(u.protocol !== 'https:' || u.username || u.password) throw Error(); } catch { return reply({error:'Use an approved HTTPS destination.'},400); } }
   if (!/^#[0-9a-f]{6}$/i.test(v.primaryColor) || !/^#[0-9a-f]{6}$/i.test(v.accentColor)) return reply({error:'Invalid brand colours'},400);
   if (v.leadId) { try { const q=await getCrmDb(); const leads=await q`select id,product from ats_crm_leads where owner_id=${owner} and id=${v.leadId} and archived_at is null`; if(!leads.length || leads[0].product!==v.product)return reply({error:'Customer does not match selected product'},400); } catch { return reply({error:'Unable to verify customer'},503); } }
+  const norm=(x:string)=>x.normalize('NFKC').toLocaleLowerCase().replace(/\s+/g,' ').trim();
+  const targetBenefits=v.crossSellBenefits.filter(b=>norm(v.crossSellFacts).includes(norm(b)));
+  const primaryBenefits=v.primaryBenefits.filter(b=>norm(v.approvedFacts).includes(norm(b)));
   let copy: z.infer<typeof copySchema>;
   try {
     const result = await ai.generate<z.infer<typeof copySchema>>({
@@ -188,12 +193,28 @@ Return JSON with headline, subheadline, bulletPoints (1-3 concise points), ctaTe
     });
     copy = copySchema.parse(result.output);
     if(target){
-      const norm=(x:string)=>x.normalize('NFKC').toLocaleLowerCase().replace(/\s+/g,' ').trim();
-      const name=norm(target), benefit=norm(copy.crossSellBenefit||'');
+      const name=norm(target);
       const hasTarget=(x:string)=>norm(x).includes(name);
-      if(!benefit || !copy.crossSellReason?.trim() || !hasTarget(copy.headline+' '+copy.subheadline) || !copy.bulletPoints.some(b=>hasTarget(b)&&norm(b).includes(benefit)) || !hasTarget(copy.emailBody) || !norm(copy.emailBody).includes(benefit)) return reply({error:'Generated creative omitted the selected cross-sell product or its benefit. No asset saved. Retry with clearer verified facts.'},422);
-      if(!norm(v.crossSellFacts).includes(benefit)) copy.missingFacts.push('Confirm the secondary product benefit against its approved source before sending');
+      const suggested=copy.crossSellBenefit?.trim()||'';
+      const benefit=suggested && norm(v.crossSellFacts).includes(norm(suggested)) ? suggested : targetBenefits[0] || '';
+      if(!benefit)return reply({error:'No usable secondary-product benefit was found. Add an approved benefit in the product catalogue or knowledge base.'},422);
+      // Assemble required product facts independently of model formatting. Preserve
+      // the personalized message, but make the selected product impossible to omit.
+      const primaryName=v.brandName||v.product;
+      const primaryPoint=primaryBenefits[0] ? primaryName+': '+primaryBenefits[0] : '';
+      const secondaryPoint=target+': '+benefit;
+      const existing=copy.bulletPoints.filter(b=>!hasTarget(b));
+      copy.bulletPoints=[...(primaryPoint?[primaryPoint]:existing.slice(0,1)),secondaryPoint,...existing.filter(b=>norm(b)!==norm(primaryPoint)).slice(0,1)];
+      if(!hasTarget(copy.headline+' '+copy.subheadline))copy.subheadline=target+' · '+copy.subheadline;
+      if(!hasTarget(copy.emailBody)||!norm(copy.emailBody).includes(norm(benefit))){
+        const intro=v.language==='Hindi'?'एक अतिरिक्त विकल्प के रूप में: ':v.language==='Hinglish'?'Ek additional option: ':'As an additional option: ';
+        copy.emailBody=copy.emailBody.trim()+'\n\n'+intro+secondaryPoint+'.';
+      }
+      copy.crossSellBenefit=benefit;
       if(!safeUrl)copy.missingFacts.push('Verify a destination for the cross-sell product before sending');
+      else if(!copy.emailBody.includes(safeUrl))copy.emailBody+='\n'+safeUrl;
+      // The selected cross-sell URL must not be labelled as primary checkout.
+      if(!v.approvedUrl)copy.ctaText=v.language==='Hindi'?'विकल्प देखें':v.language==='Hinglish'?'Options dekhein':'Explore '+target;
     }
   } catch {
     return reply({error:'Creative generation unavailable. No generic or unverified asset was created. Check AI provider configuration and retry.'},503);
