@@ -20,7 +20,8 @@ import { useKnowledgeBase } from '@/hooks/use-knowledge-base';
 import { useWhisper } from '@/hooks/useWhisper';
 import { useProductContext } from '@/hooks/useProductContext';
 import { GOOGLE_PRESET_VOICES, SAMPLE_TEXT } from '@/hooks/use-voice-samples';
-import { synthesizeSpeechOnClient } from '@/lib/tts-client';
+import { synthesizeSpeechOnClient, cancelCurrentSynthesis } from '@/lib/tts-client';
+import { synthesizeOrSpeak, cancelDeviceSpeech } from '@/lib/device-speech';
 
 
 import { Product, ConversationTurn, VoiceSupportAgentActivityDetails, KnowledgeFile, VoiceSupportAgentFlowInput, ScoreCallOutput, ProductObject } from '@/types';
@@ -346,6 +347,8 @@ export default function VoiceSupportAgentPage() {
   }, [currentRecordingDataUri]);
 
   const cancelAudio = useCallback(() => {
+    cancelCurrentSynthesis();
+    cancelDeviceSpeech();
     if (audioPlayerRef.current) {
         audioPlayerRef.current.pause();
         audioPlayerRef.current.removeAttribute('src');
@@ -469,7 +472,9 @@ export default function VoiceSupportAgentPage() {
     const synthesizeAndPlay = async (text: string, turnId: string) => {
         try {
             const textToSynthesize = text.replace(/\bET\b/g, 'E T');
-            const synthesisResult = await synthesizeSpeechOnClient({ text: textToSynthesize, voice: selectedVoiceId });
+            setCallState('AI_SPEAKING');
+        const synthesisResult = await synthesizeOrSpeak({text:textToSynthesize,voice:selectedVoiceId},synthesizeSpeechOnClient);
+        if (!synthesisResult) { if(callStateRef.current==='AI_SPEAKING')setCallState('LISTENING'); return; }
             setConversationLog(prev => prev.map(turn => turn.id === turnId ? { ...turn, audioDataUri: synthesisResult.audioDataUri } : turn));
             if (audioPlayerRef.current) {
                 audioPlayerRef.current.pause();
@@ -658,7 +663,8 @@ export default function VoiceSupportAgentPage() {
   const handlePreviewVoice = useCallback(async () => {
     setIsVoicePreviewPlaying(true);
     try {
-        const result = await synthesizeSpeechOnClient({ text: SAMPLE_TEXT, voice: selectedVoiceId });
+        const result = await synthesizeOrSpeak({text:SAMPLE_TEXT,voice:selectedVoiceId},synthesizeSpeechOnClient);
+        if (!result) {setIsVoicePreviewPlaying(false);return;}
         const tempAudio = new Audio(result.audioDataUri);
         const playPromise = tempAudio.play();
         if (playPromise && typeof playPromise.catch === 'function') {
@@ -715,7 +721,9 @@ export default function VoiceSupportAgentPage() {
     currentActivityId.current = activityId;
 
     try {
-        const synthesisResult = await synthesizeSpeechOnClient({ text: welcomeText, voice: selectedVoiceId });
+        setCallState('AI_SPEAKING');
+        const synthesisResult = await synthesizeOrSpeak({text:welcomeText,voice:selectedVoiceId},synthesizeSpeechOnClient);
+        if (!synthesisResult) { if(callStateRef.current==='AI_SPEAKING')setCallState('LISTENING'); return; }
         setConversationLog(prev => prev.map(turn => turn.id === welcomeTurn.id ? { ...turn, audioDataUri: synthesisResult.audioDataUri } : turn));
         if (audioPlayerRef.current) {
             audioPlayerRef.current.pause();
