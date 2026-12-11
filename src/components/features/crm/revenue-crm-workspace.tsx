@@ -138,6 +138,7 @@ export function RevenueCrmWorkspace() {
   const [oppTitle, setOppTitle] = useState('');
   const [oppValue, setOppValue] = useState('0');
   const [oppCrossSell, setOppCrossSell] = useState(false);
+  const [assignAgentInput, setAssignAgentInput] = useState('');
   const [csvText, setCsvText] = useState('');
   const [fileBusy, setFileBusy] = useState(false);
   const [uploadedFileName, setUploadedFileName] = useState('');
@@ -152,6 +153,8 @@ export function RevenueCrmWorkspace() {
   const [dbTableOrEndpoint, setDbTableOrEndpoint] = useState('');
   const [dbCustomQuery, setDbCustomQuery] = useState('');
   const [dbDataPath, setDbDataPath] = useState('');
+  const [dbSchema, setDbSchema] = useState('public');
+  const [apiKeyHeader, setApiKeyHeader] = useState('Authorization');
   const [dbLimit, setDbLimit] = useState('100');
   const [dbMapping, setDbMapping] = useState({
     name: '',
@@ -493,6 +496,8 @@ export function RevenueCrmWorkspace() {
           tableOrEndpoint: dbTableOrEndpoint,
           customQuery: dbCustomQuery,
           dataPath: dbDataPath,
+          dbSchema,
+          apiKeyHeader,
           columnMapping: dbMapping,
           product,
           defaultSource: `Database Sync (${dbLinkName || dbType})`,
@@ -556,6 +561,32 @@ export function RevenueCrmWorkspace() {
       });
     } finally {
       setDbBusy(false);
+    }
+  };
+
+  const handleAssignLead = async (leadId: string, assignedAgent: string) => {
+    const trimmed = assignedAgent.trim();
+    if (!trimmed) return;
+    setBusy(true);
+    try {
+      const res = await fetch('/api/crm-360', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ kind: 'assign_leads', leadIds: [leadId], assignedAgent: trimmed }),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data.error || 'Failed to assign lead');
+      setAssignAgentInput('');
+      await loadAll();
+      toast({ title: 'Lead Assigned', description: `Assigned to ${trimmed}` });
+    } catch (err) {
+      toast({
+        variant: 'destructive',
+        title: 'Assignment Failed',
+        description: err instanceof Error ? err.message : 'Unable to assign lead',
+      });
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -1498,15 +1529,34 @@ export function RevenueCrmWorkspace() {
                       />
                     </div>
                   ) : dbType === 'rest_json' ? (
+                    <>
+                      <div>
+                        <Label>JSON Data Path (Optional, e.g., data.leads)</Label>
+                        <Input
+                          value={dbDataPath}
+                          onChange={(e) => setDbDataPath(e.target.value)}
+                          placeholder="data.leads"
+                        />
+                      </div>
+                      <div>
+                        <Label>Auth Header Name (Default: Authorization)</Label>
+                        <Input
+                          value={apiKeyHeader}
+                          onChange={(e) => setApiKeyHeader(e.target.value)}
+                          placeholder="Authorization or x-api-key"
+                        />
+                      </div>
+                    </>
+                  ) : (
                     <div>
-                      <Label>JSON Data Path (Optional, e.g., data.leads)</Label>
+                      <Label>Supabase Schema (Default: public)</Label>
                       <Input
-                        value={dbDataPath}
-                        onChange={(e) => setDbDataPath(e.target.value)}
-                        placeholder="data.leads"
+                        value={dbSchema}
+                        onChange={(e) => setDbSchema(e.target.value)}
+                        placeholder="public"
                       />
                     </div>
-                  ) : null}
+                  )}
                 </div>
 
                 <details className="rounded border p-3">
