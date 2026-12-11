@@ -41,7 +41,7 @@ export function useWhisper({
   onTranscribe,
   onTranscriptionComplete,
   onRecognitionError,
-  silenceTimeout = 30, // Faster hand-off after speech ends.
+  silenceTimeout = 1100, // Faster hand-off after speech ends.
   inactivityTimeout = 9000, // Triple the reminder window.
   vadConfig,
   enableVAD = true,
@@ -125,7 +125,7 @@ export function useWhisper({
     inactivityTimeoutRef.current = setTimeout(() => {
       // This is the INACTIVITY reminder. It fires only if no speech is ever detected.
       if (recognitionRef.current && stateRef.current === 'recording' && finalTranscriptRef.current === '') {
-        onTranscriptionCompleteRef.current(""); // Pass empty string to signal inactivity
+        // Remain silent until the customer actually speaks.
       }
     }, inactivityTimeout);
   }, [inactivityTimeout]);
@@ -186,7 +186,7 @@ export function useWhisper({
         }
         
         // This is for barge-in. Pass interim results immediately (if VAD approves)
-        const currentTranscript = (finalTranscriptRef.current + interimTranscript).trim();
+        const currentTranscript = (finalTranscriptRef.current + finalTranscriptForThisResult + interimTranscript).trim();
         if (currentTranscript) {
           onTranscribeRef.current(currentTranscript);
         }
