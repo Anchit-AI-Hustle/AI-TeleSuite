@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { clientKey, rateLimit, rateLimited } from '@/lib/rate-limit';
 import { getCrmDb } from '@/lib/crm/db';
 import { SESSION_COOKIE, sessionSecret, verifySessionToken } from '@/lib/auth/session';
 import type { KnowledgeFile } from '@/types';
@@ -11,6 +12,9 @@ async function requireUserId(req: NextRequest): Promise<string | null> {
 }
 
 export async function GET(req: NextRequest) {
+  const _rl = rateLimit(clientKey(req, 'knowledge-base'), 60, 60_000);
+  if (!_rl.ok) return rateLimited(_rl.retryAfter);
+
   try {
     const userId = await requireUserId(req);
     if (!userId) {

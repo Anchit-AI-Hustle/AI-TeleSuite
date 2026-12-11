@@ -1,12 +1,26 @@
 // Every page and API route needs a signed-in session, except the sign-in
 // page, the sign-in route itself, and the daily cache-cleanup cron.
 //
-// This file must live in src/ because the app uses src/app: Next.js ignores a
-// middleware.ts at the project root in that layout.
+// This file lives in src/ because the app uses src/app: Next.js ignores a
+// proxy.ts at the project root in that layout.
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 import { SESSION_COOKIE, sessionSecret, verifySessionToken } from '@/lib/auth/session';
 import { safeNextPath } from '@/lib/auth/next-path';
+import { rateLimit, rateLimited, clientKey } from '@/lib/rate-limit';
+
+// The data routes a looping tab can hammer. They get a generous per-IP window
+// before any auth work happens, so a runaway client is throttled even when it
+// has no session. 60 requests a minute per route is far above a normal page
+// load (one or two calls each) and far below a loop (thousands a minute).
+const LIMITED_PATHS = new Set([
+  '/api/knowledge-base',
+  '/api/products',
+  '/api/activity-log',
+  '/api/product-knowledge',
+]);
+const RATE_LIMIT = 60;
+const RATE_WINDOW_MS = 60_000;
 
 const PUBLIC_PATHS = new Set([
   '/login',
@@ -26,8 +40,12 @@ export const DEMO_COOKIE = 'ats_demo';
 const DEMO_MAX_AGE = 6 * 60 * 60; // seconds
 const DEMO_MESSAGE = 'This is the public demo with sample data. Sign up free to run this on your own calls.';
 
-export async function middleware(request: NextRequest) {
+export async function proxy(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
+  if (LIMITED_PATHS.has(pathname)) {
+    const rl = rateLimit(clientKey(request, pathname), RATE_LIMIT, RATE_WINDOW_MS);
+    if (!rl.ok) return rateLimited(rl.retryAfter);
+  }
   // verifySessionToken returns the user id now, so null is the only "no".
   const signedIn = (await verifySessionToken(request.cookies.get(SESSION_COOKIE)?.value, sessionSecret())) !== null;
 

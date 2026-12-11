@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useState } from 'react';
+import React, { useState, useEffect } from 'react';
 import { Button } from '@/components/ui/button';
 import { Textarea } from '@/components/ui/textarea';
 import { Label } from '@/components/ui/label';
@@ -37,6 +37,12 @@ export function TranscriptFeedbackComponent({
   const [languageIssues, setLanguageIssues] = useState(existingFeedback?.languageIssues || false);
   const [comments, setComments] = useState(existingFeedback?.comments || '');
   const [isSubmitting, setIsSubmitting] = useState(false);
+  const [reviewedBy, setReviewedBy] = useState('');
+
+  useEffect(() => {
+    const stored = localStorage.getItem('userName') || localStorage.getItem('userEmail') || '';
+    setReviewedBy(stored);
+  }, []);
 
   const handleSubmit = async () => {
     setIsSubmitting(true);
@@ -48,7 +54,7 @@ export function TranscriptFeedbackComponent({
       languageIssues,
       comments,
       timestamp: new Date().toISOString(),
-      reviewedBy: 'Anchit', // TODO: Get from auth context
+      reviewedBy: reviewedBy,
     };
 
     try {

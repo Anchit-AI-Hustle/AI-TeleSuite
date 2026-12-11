@@ -47,3 +47,11 @@ next-env.d.ts
 
 # Written by `npm run lint`; it was committed once by accident.
 .eslintcache
+
+# cloudflare / open-next
+.open-next/
+.wrangler/
+
+# cloudflare / open-next
+.open-next/
+.wrangler/

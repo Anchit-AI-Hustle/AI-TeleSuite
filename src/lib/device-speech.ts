@@ -395,10 +395,13 @@ export async function synthesizeOrSpeak(
   request: { text: string; voice: string },
   synthesize: (r: { text: string; voice: string }) => Promise<{ audioDataUri: string }>
 ): Promise<SynthesisOrSpeakResult> {
+  const generationAtRequest = speechGeneration;
   const cloudEnabled = await isCloudTtsAvailable();
+  if (generationAtRequest !== speechGeneration) throw new DOMException('Speech cancelled','AbortError');
   if (cloudEnabled) {
     try {
       const result = await synthesize(request);
+      if (generationAtRequest !== speechGeneration) throw new DOMException('Speech cancelled','AbortError');
       return { mode: 'audio', audioDataUri: result.audioDataUri };
     } catch (e) {
       if (e instanceof Error && (e.name === 'AbortError' || /cancel/i.test(e.message))) {
@@ -411,6 +414,7 @@ export async function synthesizeOrSpeak(
     }
   }
 
+  if (generationAtRequest !== speechGeneration) throw new DOMException('Speech cancelled','AbortError');
   await speakOnDevice(request.text, request.voice);
   return { mode: 'device' };
 }
