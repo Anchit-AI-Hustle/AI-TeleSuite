@@ -64,6 +64,8 @@ export default function CreativeStudioPage() {
   useEffect(()=>{let active=true;fetch('/api/revenue-crm',{cache:'no-store'}).then(async r=>{if(r.ok){const b=await r.json();if(active)setLeads(Array.isArray(b.leads)?b.leads:[])}}).catch(()=>{});return()=>{active=false}},[]);
   const [crossSellProduct, setCrossSellProduct] = useState<string>('none');
   const [approvedFacts, setApprovedFacts] = useState('');
+  const targetProduct = availableProducts.find(p=>p.name===crossSellProduct);
+  const targetFacts = targetProduct ? [ ...(targetProduct.approvedBenefits||[]), buildProductKnowledgeBaseContext(kbFiles,targetProduct,{maxLength:10000}) ].filter(Boolean).join('\n') : '';
   const [isGenerating, setIsGenerating] = useState(false);
   const [assets, setAssets] = useState<CreativeAsset[]>([]);
   const [selectedAsset, setSelectedAsset] = useState<CreativeAsset | null>(null);
@@ -210,7 +212,10 @@ export default function CreativeStudioPage() {
           goal,
           purpose, conversation, language, approvedUrl, leadId:leadId||undefined,
           approvedFacts,
-          crossSellProduct: crossSellProduct !== 'none' ? crossSellProduct : undefined,
+          crossSellProduct: targetProduct?.name,
+          crossSellFacts: targetFacts,
+          crossSellName: targetProduct?.displayName,
+          crossSellUrl: targetProduct?.brandUrl,
         }),
       });
       const data = await res.json();
@@ -366,7 +371,7 @@ export default function CreativeStudioPage() {
                       {availableProducts
                         .filter((p) => p.name !== activeProduct?.name)
                         .map((p) => (
-                          <SelectItem key={p.name} value={p.displayName}>
+                          <SelectItem key={p.name} value={p.name}>
                             {p.displayName} {p.vertical ? `· ${p.vertical}` : ''}
                           </SelectItem>
                         ))}
@@ -374,6 +379,7 @@ export default function CreativeStudioPage() {
                   </Select>
                 </div>
 
+                {targetProduct && <div className="rounded-lg border bg-muted/20 p-3 space-y-2"><h3 className="font-semibold text-sm">Cross-sell context · {targetProduct.displayName}</h3><p className="text-xs text-muted-foreground">Separate product knowledge included in generation. No bundled price or eligibility is assumed.</p><Textarea readOnly rows={4} value={targetFacts || 'No target product knowledge available. Add verified facts before generating.'}/></div>}
                 <div className="space-y-1.5">
                   <Label>Campaign / Message Goal</Label>
                   <Input
@@ -394,7 +400,7 @@ export default function CreativeStudioPage() {
                   />
                 </div>
 
-                <Button type="submit" className="w-full" disabled={isGenerating}>
+                <Button type="submit" className="w-full" disabled={isGenerating || (!!targetProduct && !targetFacts.trim())}>
                   {isGenerating ? (
                     <>
                       <Loader2 className="mr-2 h-4 w-4 animate-spin" /> Generating Creative...
