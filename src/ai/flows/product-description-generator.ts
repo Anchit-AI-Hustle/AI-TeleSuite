@@ -74,8 +74,8 @@ export async function generateProductDescription(
     } else if (error.message?.toLowerCase().includes('permission denied') || error.message?.toLowerCase().includes('authentication')) {
       userMessage = "AI service authentication failed. Please check the server configuration.";
     }
-    return {
-      description: `[Error: ${userMessage}]`
-    };
+    throw new Error(userMessage);
+
+
   }
 }

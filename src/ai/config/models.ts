@@ -4,13 +4,13 @@
  */
 
 const PRIMARY_MULTIMODAL_MODEL =
-  process.env.GOOGLE_AI_MULTIMODAL_MODEL || 'gemini-1.5-pro-latest';
+  process.env.GOOGLE_AI_MULTIMODAL_MODEL || 'gemini-3.8-flash';
 const SECONDARY_MULTIMODAL_MODEL =
-  process.env.GOOGLE_AI_MULTIMODAL_FALLBACK_MODEL || 'gemini-1.5-flash-latest';
+  process.env.GOOGLE_AI_MULTIMODAL_FALLBACK_MODEL || 'gemini-3.8-flash';
 const COST_EFFICIENT_MODEL =
-  process.env.GOOGLE_AI_TEXT_MODEL || 'gemini-1.5-flash-latest';
+  process.env.GOOGLE_AI_TEXT_MODEL || 'gemini-3.8-flash';
 const BASIC_TEXT_MODEL =
-  process.env.GOOGLE_AI_TEXT_FALLBACK_MODEL || 'gemini-1.5-flash-8b';
+  process.env.GOOGLE_AI_TEXT_FALLBACK_MODEL || 'gemini-3.8-flash';
 
 export const AI_MODELS = {
   /**

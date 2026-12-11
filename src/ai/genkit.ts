@@ -212,7 +212,7 @@ class GoogleAIClient {
 
   async generate<TOutput = unknown>(options: GenerateOptions): Promise<{ output: TOutput; usage?: unknown }> {
     const model = this.ensureModel(options.model);
-    const wantsJson = options.output?.format === 'json';
+    const wantsJson = options.output?.format === 'json' || Boolean(options.output?.schema);
     const contents = [
       {
         role: 'user',
