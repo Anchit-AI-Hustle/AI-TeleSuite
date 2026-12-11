@@ -20,6 +20,8 @@ interface ProductContextType {
 
 const ProductContext = createContext<ProductContextType | undefined>(undefined);
 
+const GENERAL_COHORTS = ["New Prospect Outreach", "Inbound Enquiry", "Payment Dropoff", "Paywall Dropoff", "Plan Page Dropoff", "Follow-up", "Expired Users", "Renewal", "Loyalty & Retention", "Consented Cross-sell", "Customer Support", "Other / General Enquiry"];
+
 const defaultProducts: ProductObject[] = [
     {
         name: "ET",
@@ -81,7 +83,7 @@ const defaultProducts: ProductObject[] = [
         description: "For general purpose use across features.",
         brandName: "",
         brandUrl: "",
-        customerCohorts: [],
+        customerCohorts: [...GENERAL_COHORTS],
         salesPlans: [],
         specialPlanConfigurations: ["1, 2 and 3 year plans"],
     }
@@ -112,8 +114,8 @@ export const ProductProvider: React.FC<{ children: React.ReactNode }> = ({ child
                 existingProd.displayName = defaultProd.displayName;
                 needsUpdate = true;
             }
-            if (!('customerCohorts' in existingProd)) {
-              existingProd.customerCohorts = defaultProd.customerCohorts;
+            if (!Array.isArray(existingProd.customerCohorts) || existingProd.customerCohorts.length === 0) {
+              existingProd.customerCohorts = [...(defaultProd.customerCohorts || GENERAL_COHORTS)];
               needsUpdate = true;
             }
             if (!('salesPlans' in existingProd)) {
@@ -159,6 +161,7 @@ export const ProductProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
     const newProduct: ProductObject = {
         ...product,
+        customerCohorts: product.customerCohorts?.length ? product.customerCohorts : [...GENERAL_COHORTS],
         name: newNameKey,
     };
     const newProductList = [...storedProducts, newProduct];
@@ -175,7 +178,7 @@ export const ProductProvider: React.FC<{ children: React.ReactNode }> = ({ child
     }
 
     setStoredProducts(prev => 
-      prev.map(p => p.name === originalName ? { ...p, ...updatedProductData } : p)
+      prev.map(p => p.name === originalName ? { ...p, ...updatedProductData, customerCohorts: updatedProductData.customerCohorts?.length ? updatedProductData.customerCohorts : [...GENERAL_COHORTS] } : p)
     );
     
     toast({ title: "Product Updated", description: `"${updatedProductData.displayName}" has been updated.` });

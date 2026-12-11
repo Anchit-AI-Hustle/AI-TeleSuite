@@ -90,7 +90,7 @@ export function PitchForm({ onSubmit, isLoading }: PitchFormProps) {
     const currentSalesPlan = form.getValues("salesPlan");
 
     if (availableCohorts.length > 0 && !availableCohorts.includes(currentCohort)) {
-      form.setValue("customerCohort", availableCohorts[0]);
+      form.setValue("customerCohort", availableCohorts[0], { shouldValidate: true });
     } else if (availableCohorts.length === 0) {
       form.setValue("customerCohort", "");
     }
