@@ -192,6 +192,7 @@ Return JSON with headline, subheadline, bulletPoints (1-3 concise points), ctaTe
       const name=norm(target), benefit=norm(copy.crossSellBenefit||'');
       const hasTarget=(x:string)=>norm(x).includes(name);
       if(!benefit || !copy.crossSellReason?.trim() || !hasTarget(copy.headline+' '+copy.subheadline) || !copy.bulletPoints.some(b=>hasTarget(b)&&norm(b).includes(benefit)) || !hasTarget(copy.emailBody) || !norm(copy.emailBody).includes(benefit)) return reply({error:'Generated creative omitted the selected cross-sell product or its benefit. No asset saved. Retry with clearer verified facts.'},422);
+      if(!norm(v.crossSellFacts).includes(benefit)) copy.missingFacts.push('Confirm the secondary product benefit against its approved source before sending');
       if(!safeUrl)copy.missingFacts.push('Verify a destination for the cross-sell product before sending');
     }
   } catch {
@@ -213,7 +214,7 @@ Return JSON with headline, subheadline, bulletPoints (1-3 concise points), ctaTe
         owner_id, product, lead_id, template_type, channel, title, copy_json, html_content, status
       ) values (
         ${owner}, ${v.product}, ${v.leadId ?? null}, ${v.templateType}, ${v.channel},
-        ${copy.headline}, ${JSON.stringify({...copy, crossSellProduct:v.crossSellProduct||null,crossSellName:target||null,destinationUrl:safeUrl})}::jsonb, ${htmlContent}, 'draft'
+        ${copy.headline}, ${JSON.stringify({...copy, crossSellProduct:v.crossSellProduct||null,crossSellName:target||null,destinationUrl:safeUrl, generationContext:{purpose:v.purpose,language:v.language,goal:v.goal,template:v.templateType,channel:v.channel,primaryColor:v.primaryColor,accentColor:v.accentColor}})}::jsonb, ${htmlContent}, 'draft'
       )
       returning *
     `;
@@ -240,8 +241,8 @@ export async function PATCH(req: NextRequest) {
 
   try {
     const q = await getCrmDb();
-    const rows=await q`update ats_creative_assets set status=${parsed.data.status}, updated_at=now() where owner_id=${owner} and id=${parsed.data.id} and (${parsed.data.status} <> 'approved' or (jsonb_typeof(copy_json->'missingFacts')='array' and jsonb_array_length(copy_json->'missingFacts')=0)) returning id`;
-    if(!rows.length)return reply({error:'Asset not found or factual verification is still required. Regenerate with verified facts before approval.'},409);
+    const rows=await q`update ats_creative_assets set status=${parsed.data.status}, updated_at=now() where owner_id=${owner} and id=${parsed.data.id} and (${parsed.data.status} <> 'approved' or (case when jsonb_typeof(copy_json->'missingFacts')='array' then jsonb_array_length(copy_json->'missingFacts')=0 else false end and (lead_id is null or exists(select 1 from ats_crm_leads l where l.id=ats_creative_assets.lead_id and l.owner_id=ats_creative_assets.owner_id and l.product=ats_creative_assets.product and l.consent and l.stage <> 'opted-out' and l.archived_at is null)))) returning id`;
+    if(!rows.length)return reply({error:'Asset not found, factual verification required, or customer consent unavailable. Review facts and current consent before approval.'},409);
     return reply({ ok: true });
   } catch {
     return reply({ error: 'Failed to update asset' }, 503);
