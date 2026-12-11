@@ -39,7 +39,6 @@ export async function POST(request: NextRequest) {
 
     const quota = {identifier:'call-scoring:'+auth.auth.userId,...RATE_LIMITS.EXPENSIVE};
     if(!rateLimiter.check(quota).allowed)return NextResponse.json({error:'Call scoring rate limit reached. Retry later.'},{status:429});
-    rateLimiter.incrementOnly(quota);
     const result: ScoreCallOutput = await scoreCall(parsed.data);
 
     return NextResponse.json(result);
