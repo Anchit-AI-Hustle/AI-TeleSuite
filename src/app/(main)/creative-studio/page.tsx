@@ -1,0 +1,483 @@
+"use client";
+
+import React, { useState, useEffect, useRef } from 'react';
+import { PageHeader } from '@/components/layout/page-header';
+import { useProductContext } from '@/hooks/useProductContext';
+import { useKnowledgeBase } from '@/hooks/use-knowledge-base';
+import { buildProductKnowledgeBaseContext } from '@/lib/knowledge-base-context';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Textarea } from '@/components/ui/textarea';
+import { Badge } from '@/components/ui/badge';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import { useToast } from '@/hooks/use-toast';
+import { Sparkles, Download, Code, CheckCircle, AlertTriangle, Palette, Loader2 } from 'lucide-react';
+
+interface CreativeCopy {
+  headline: string;
+  subheadline: string;
+  bulletPoints: string[];
+  ctaText: string;
+  preheader: string;
+  emailBody: string;
+  missingFacts: string[];
+}
+
+interface CreativeAsset {
+  id: string;
+  product: string;
+  template_type: string;
+  channel: string;
+  title: string;
+  copy_json: CreativeCopy;
+  html_content: string;
+  status: string;
+  created_at: string;
+}
+
+export default function CreativeStudioPage() {
+  const { selectedProduct, getProductByName, availableProducts } = useProductContext();
+  const { files: kbFiles } = useKnowledgeBase();
+  const { toast } = useToast();
+
+  const activeProduct = getProductByName(selectedProduct || availableProducts[0]?.name || 'ET');
+
+  const [templateType, setTemplateType] = useState<
+    'whatsapp_card' | 'email_hero' | 'product_comparison' | 'renewal_reminder'
+  >('whatsapp_card');
+  const [channel, setChannel] = useState<'whatsapp' | 'email' | 'sms'>('whatsapp');
+  const [goal, setGoal] = useState('Highlight subscription value and assist checkout completion');
+  const [crossSellProduct, setCrossSellProduct] = useState<string>('none');
+  const [approvedFacts, setApprovedFacts] = useState('');
+  const [isGenerating, setIsGenerating] = useState(false);
+  const [assets, setAssets] = useState<CreativeAsset[]>([]);
+  const [selectedAsset, setSelectedAsset] = useState<CreativeAsset | null>(null);
+  const canvasRef = useRef<HTMLCanvasElement | null>(null);
+
+  const loadAssets = async () => {
+    try {
+      const res = await fetch('/api/creative-studio', { cache: 'no-store' });
+      if (!res.ok) return;
+      const data = (await res.json()) as { assets?: CreativeAsset[] };
+      if (data.assets) {
+        setAssets(data.assets);
+        if (!selectedAsset && data.assets.length > 0) {
+          setSelectedAsset(data.assets[0]);
+        }
+      }
+    } catch {
+      // Ignore unauthenticated/offline
+    }
+  };
+
+  useEffect(() => {
+    void loadAssets();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+
+  useEffect(() => {
+    if (activeProduct) {
+      const ctx = buildProductKnowledgeBaseContext(kbFiles, activeProduct, { maxLength: 15000 });
+      const benefits = activeProduct.approvedBenefits?.length
+        ? `Approved Benefits:\n- ${activeProduct.approvedBenefits.join('\n- ')}\n\n`
+        : '';
+      setApprovedFacts(`${benefits}${ctx}`);
+    }
+  }, [activeProduct, kbFiles]);
+
+  // Render branded PNG card on canvas whenever selectedAsset or activeProduct changes
+  useEffect(() => {
+    const canvas = canvasRef.current;
+    if (!canvas || !selectedAsset) return;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const prod = getProductByName(selectedAsset.product) || activeProduct;
+    const primary = prod?.brandIdentity?.primaryColor || '#0F766E';
+    const accent = prod?.brandIdentity?.accentColor || '#F59E0B';
+    const copy = selectedAsset.copy_json;
+
+    const w = 1080;
+    const h = 1080;
+    canvas.width = w;
+    canvas.height = h;
+
+    // Background
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(0, 0, w, h);
+
+    // Top brand header band
+    ctx.fillStyle = primary;
+    ctx.fillRect(0, 0, w, 340);
+
+    // Accent bar
+    ctx.fillStyle = accent;
+    ctx.fillRect(0, 340, w, 12);
+
+    // Brand tag
+    ctx.fillStyle = 'rgba(255,255,255,0.85)';
+    ctx.font = '600 26px system-ui, -apple-system, sans-serif';
+    ctx.fillText((prod?.brandName || prod?.displayName || selectedAsset.product).toUpperCase(), 72, 92);
+
+    // Headline (wrapped)
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = 'bold 48px system-ui, -apple-system, sans-serif';
+    const wrapText = (text: string, x: number, startY: number, maxWidth: number, lineHeight: number) => {
+      const words = text.split(/\s+/);
+      let line = '';
+      let y = startY;
+      for (const word of words) {
+        const test = line ? `${line} ${word}` : word;
+        if (ctx.measureText(test).width > maxWidth && line) {
+          ctx.fillText(line, x, y);
+          line = word;
+          y += lineHeight;
+        } else {
+          line = test;
+        }
+      }
+      if (line) ctx.fillText(line, x, y);
+      return y + lineHeight;
+    };
+
+    wrapText(copy.headline, 72, 165, w - 144, 58);
+
+    // Subheadline
+    ctx.fillStyle = '#1E293B';
+    ctx.font = '600 32px system-ui, -apple-system, sans-serif';
+    let nextY = wrapText(copy.subheadline, 72, 430, w - 144, 42);
+
+    // Bullet points
+    nextY += 24;
+    ctx.font = '400 28px system-ui, -apple-system, sans-serif';
+    for (const bullet of copy.bulletPoints.slice(0, 4)) {
+      ctx.fillStyle = accent;
+      ctx.beginPath();
+      ctx.arc(84, nextY - 9, 8, 0, Math.PI * 2);
+      ctx.fill();
+
+      ctx.fillStyle = '#334155';
+      nextY = wrapText(bullet, 112, nextY, w - 184, 38) + 14;
+    }
+
+    // CTA Pill
+    const ctaY = 900;
+    ctx.fillStyle = primary;
+    ctx.beginPath();
+    ctx.roundRect(72, ctaY, 420, 78, 16);
+    ctx.fill();
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = 'bold 30px system-ui, -apple-system, sans-serif';
+    ctx.fillText(copy.ctaText, 112, ctaY + 49);
+
+    // Footer compliance note
+    ctx.fillStyle = '#64748B';
+    ctx.font = '400 22px system-ui, -apple-system, sans-serif';
+    ctx.fillText(prod?.brandUrl || 'Consented Lifecycle Communication · AI TeleSuite', 72, 1028);
+  }, [selectedAsset, activeProduct, getProductByName]);
+
+  const handleGenerate = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeProduct) return;
+    setIsGenerating(true);
+    try {
+      const res = await fetch('/api/creative-studio', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          product: activeProduct.name,
+          brandName: activeProduct.brandName || activeProduct.displayName,
+          brandUrl: activeProduct.brandUrl || '',
+          primaryColor: activeProduct.brandIdentity?.primaryColor || '#0F766E',
+          accentColor: activeProduct.brandIdentity?.accentColor || '#F59E0B',
+          tone: activeProduct.brandIdentity?.tone || 'Clear, trustworthy, helpful',
+          templateType,
+          channel,
+          goal,
+          approvedFacts,
+          crossSellProduct: crossSellProduct !== 'none' ? crossSellProduct : undefined,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Generation failed');
+      setSelectedAsset(data.asset);
+      setAssets((prev) => [data.asset, ...prev]);
+      toast({ title: 'Creative Asset Generated', description: 'Review facts and export as PNG or HTML.' });
+    } catch (err) {
+      toast({
+        variant: 'destructive',
+        title: 'Creative Generation Failed',
+        description: err instanceof Error ? err.message : 'Unable to generate creative',
+      });
+    } finally {
+      setIsGenerating(false);
+    }
+  };
+
+  const handleDownloadPng = () => {
+    const canvas = canvasRef.current;
+    if (!canvas || !selectedAsset) return;
+    const url = canvas.toDataURL('image/png');
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${selectedAsset.product}-${selectedAsset.template_type}.png`;
+    a.click();
+  };
+
+  const handleDownloadHtml = () => {
+    if (!selectedAsset?.html_content) return;
+    const blob = new Blob([selectedAsset.html_content], { type: 'text/html' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `${selectedAsset.product}-mailer.html`;
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
+  const handleApprove = async () => {
+    if (!selectedAsset) return;
+    const res = await fetch('/api/creative-studio', {
+      method: 'PATCH',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ id: selectedAsset.id, status: 'approved' }),
+    });
+    if (res.ok) {
+      const updated = { ...selectedAsset, status: 'approved' };
+      setSelectedAsset(updated);
+      setAssets((prev) => prev.map((a) => (a.id === updated.id ? updated : a)));
+      toast({ title: 'Asset Approved', description: 'Ready for authorized campaign handoff.' });
+    }
+  };
+
+  return (
+    <div className="flex flex-col h-full">
+      <PageHeader title="Lifecycle Creative & Asset Studio" />
+      <main className="flex-1 overflow-y-auto p-4 md:p-6 space-y-6">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <h1 className="text-2xl font-bold flex items-center gap-2">
+              <Palette className="h-6 w-6 text-primary" />
+              Brand-Scoped Creative Studio
+            </h1>
+            <p className="text-sm text-muted-foreground">
+              Active Brand: <strong>{activeProduct?.displayName}</strong>{' '}
+              {activeProduct?.vertical ? `(${activeProduct.vertical})` : ''} — Generate WhatsApp cards, responsive email mailers, and cross-sell creatives.
+            </p>
+          </div>
+          {activeProduct?.brandIdentity && (
+            <div className="flex items-center gap-2 text-xs">
+              <span
+                className="inline-block h-4 w-4 rounded-full border"
+                style={{ backgroundColor: activeProduct.brandIdentity.primaryColor }}
+                title="Primary Brand Color"
+              />
+              <span
+                className="inline-block h-4 w-4 rounded-full border"
+                style={{ backgroundColor: activeProduct.brandIdentity.accentColor }}
+                title="Accent Brand Color"
+              />
+              <Badge variant="outline">{activeProduct.brandIdentity.tone}</Badge>
+            </div>
+          )}
+        </div>
+
+        <div className="grid gap-6 lg:grid-cols-2">
+          <Card>
+            <CardHeader>
+              <CardTitle>Configure Branded Creative</CardTitle>
+              <CardDescription>
+                Grounded in {activeProduct?.displayName}&apos;s approved benefits and Knowledge Base.
+              </CardDescription>
+            </CardHeader>
+            <CardContent>
+              <form onSubmit={handleGenerate} className="space-y-4">
+                <div className="grid gap-3 sm:grid-cols-2">
+                  <div className="space-y-1.5">
+                    <Label>Template Type</Label>
+                    <Select
+                      value={templateType}
+                      onValueChange={(v) => setTemplateType(v as typeof templateType)}
+                    >
+                      <SelectTrigger>
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="whatsapp_card">WhatsApp Promo / Info Card</SelectItem>
+                        <SelectItem value="email_hero">Email Hero & Responsive Mailer</SelectItem>
+                        <SelectItem value="product_comparison">Cross-Sell / Plan Comparison</SelectItem>
+                        <SelectItem value="renewal_reminder">Subscription Renewal Reminder</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="space-y-1.5">
+                    <Label>Target Channel</Label>
+                    <Select value={channel} onValueChange={(v) => setChannel(v as typeof channel)}>
+                      <SelectTrigger>
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="whatsapp">WhatsApp</SelectItem>
+                        <SelectItem value="email">Email</SelectItem>
+                        <SelectItem value="sms">SMS</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label>Cross-Sell Target Product (Optional)</Label>
+                  <Select value={crossSellProduct} onValueChange={setCrossSellProduct}>
+                    <SelectTrigger>
+                      <SelectValue placeholder="None (single product)" />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="none">None (Single Product)</SelectItem>
+                      {availableProducts
+                        .filter((p) => p.name !== activeProduct?.name)
+                        .map((p) => (
+                          <SelectItem key={p.name} value={p.displayName}>
+                            {p.displayName} {p.vertical ? `· ${p.vertical}` : ''}
+                          </SelectItem>
+                        ))}
+                    </SelectContent>
+                  </Select>
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label>Campaign / Message Goal</Label>
+                  <Input
+                    required
+                    value={goal}
+                    onChange={(e) => setGoal(e.target.value)}
+                    placeholder="e.g., Recover payment dropoff with annual plan clarity"
+                  />
+                </div>
+
+                <div className="space-y-1.5">
+                  <Label>Approved Brand & Product Facts</Label>
+                  <Textarea
+                    rows={6}
+                    value={approvedFacts}
+                    onChange={(e) => setApprovedFacts(e.target.value)}
+                    placeholder="Approved benefits, pricing rules, and disclaimers..."
+                  />
+                </div>
+
+                <Button type="submit" className="w-full" disabled={isGenerating}>
+                  {isGenerating ? (
+                    <>
+                      <Loader2 className="mr-2 h-4 w-4 animate-spin" /> Generating Creative...
+                    </>
+                  ) : (
+                    <>
+                      <Sparkles className="mr-2 h-4 w-4" /> Generate Branded Asset
+                    </>
+                  )}
+                </Button>
+              </form>
+            </CardContent>
+          </Card>
+
+          <Card>
+            <CardHeader>
+              <div className="flex items-center justify-between">
+                <div>
+                  <CardTitle>Visual & Mailer Preview</CardTitle>
+                  <CardDescription>Export PNG card or responsive HTML email.</CardDescription>
+                </div>
+                {selectedAsset && (
+                  <Badge variant={selectedAsset.status === 'approved' ? 'default' : 'secondary'}>
+                    {selectedAsset.status}
+                  </Badge>
+                )}
+              </div>
+            </CardHeader>
+            <CardContent className="space-y-4">
+              {selectedAsset ? (
+                <>
+                  <div className="overflow-hidden rounded-lg border bg-muted/20 flex justify-center p-2">
+                    <canvas
+                      ref={canvasRef}
+                      className="max-w-full h-auto rounded shadow-sm"
+                      style={{ maxHeight: '360px' }}
+                    />
+                  </div>
+
+                  {selectedAsset.copy_json.missingFacts?.length > 0 && (
+                    <div className="rounded-md border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900 space-y-1">
+                      <p className="font-semibold flex items-center gap-1.5">
+                        <AlertTriangle className="h-4 w-4" /> Factual Verification Required
+                      </p>
+                      <ul className="list-disc pl-4 space-y-0.5">
+                        {selectedAsset.copy_json.missingFacts.map((m, i) => (
+                          <li key={i}>{m}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  )}
+
+                  <div className="flex flex-wrap gap-2">
+                    <Button type="button" variant="outline" size="sm" onClick={handleDownloadPng}>
+                      <Download className="mr-1.5 h-4 w-4" /> Export PNG
+                    </Button>
+                    <Button type="button" variant="outline" size="sm" onClick={handleDownloadHtml}>
+                      <Code className="mr-1.5 h-4 w-4" /> Export HTML Mailer
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      disabled={selectedAsset.status === 'approved'}
+                      onClick={() => void handleApprove()}
+                    >
+                      <CheckCircle className="mr-1.5 h-4 w-4" /> Approve Asset
+                    </Button>
+                  </div>
+                </>
+              ) : (
+                <p className="text-sm text-muted-foreground py-12 text-center">
+                  Generate a branded asset or select a saved asset below to preview and export.
+                </p>
+              )}
+            </CardContent>
+          </Card>
+        </div>
+
+        <Card>
+          <CardHeader>
+            <CardTitle>Saved Creative Library ({assets.length})</CardTitle>
+          </CardHeader>
+          <CardContent className="space-y-2">
+            {assets.length === 0 ? (
+              <p className="text-sm text-muted-foreground">No saved creatives yet.</p>
+            ) : (
+              assets.map((a) => (
+                <button
+                  key={a.id}
+                  onClick={() => setSelectedAsset(a)}
+                  className="w-full flex items-center justify-between rounded-md border p-3 text-left hover:bg-muted/40 transition-colors"
+                >
+                  <div>
+                    <p className="font-medium text-sm">{a.title}</p>
+                    <p className="text-xs text-muted-foreground">
+                      {a.product} · {a.template_type} · {a.channel}
+                    </p>
+                  </div>
+                  <Badge variant={a.status === 'approved' ? 'default' : 'outline'}>{a.status}</Badge>
+                </button>
+              ))
+            )}
+          </CardContent>
+        </Card>
+      </main>
+    </div>
+  );
+}

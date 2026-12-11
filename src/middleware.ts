@@ -8,7 +8,13 @@ import type { NextRequest } from 'next/server';
 import { SESSION_COOKIE, sessionSecret, verifySessionToken } from '@/lib/auth/session';
 import { safeNextPath } from '@/lib/auth/next-path';
 
-const PUBLIC_PATHS = new Set(['/login', '/signup', '/api/auth', '/api/cleanup-cache']);
+const PUBLIC_PATHS = new Set([
+  '/login',
+  '/signup',
+  '/api/auth',
+  '/api/cleanup-cache',
+  '/api/call-automation/webhook',
+]);
 
 // The public demo. /demo sets a short-lived, non-secret cookie that lets a
 // visitor open the app's pages with sample data and nothing else: every API

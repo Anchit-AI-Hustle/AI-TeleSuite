@@ -1,0 +1,237 @@
+import { neon } from '@neondatabase/serverless';
+import { databaseUrl } from '@/lib/auth/users';
+
+export type NeonQueryFn = ReturnType<typeof neon>;
+
+export async function getCrmDb(): Promise<NeonQueryFn> {
+  const url = databaseUrl();
+  if (!url) throw new Error('Database unavailable');
+  const q = neon(url);
+
+  await q`create table if not exists ats_crm_leads (
+    id uuid primary key default gen_random_uuid(),
+    owner_id uuid not null,
+    name text not null,
+    phone text not null,
+    product text not null,
+    source text not null,
+    consent boolean not null default false,
+    stage text not null default 'new',
+    notes text not null default '',
+    details jsonb not null default '{}'::jsonb,
+    created_at timestamptz not null default now(),
+    updated_at timestamptz not null default now(),
+    unique(owner_id, phone, product)
+  )`;
+  await q`alter table ats_crm_leads add column if not exists details jsonb not null default '{}'::jsonb`;
+  await q`alter table ats_crm_leads add column if not exists archived_at timestamptz`;
+  await q`alter table ats_crm_leads add column if not exists account_id uuid`;
+
+  await q`create table if not exists ats_crm_accounts (
+    id uuid primary key default gen_random_uuid(),
+    owner_id uuid not null,
+    name text not null,
+    account_type text not null default 'individual',
+    industry text not null default '',
+    city text not null default '',
+    website text not null default '',
+    notes text not null default '',
+    created_at timestamptz not null default now(),
+    updated_at timestamptz not null default now()
+  )`;
+
+  await q`create table if not exists ats_crm_opportunities (
+    id uuid primary key default gen_random_uuid(),
+    owner_id uuid not null,
+    lead_id uuid not null,
+    account_id uuid,
+    product text not null,
+    title text not null,
+    deal_value numeric(12,2) not null default 0,
+    currency text not null default 'INR',
+    probability integer not null default 25,
+    stage text not null default 'discovery',
+    is_cross_sell boolean not null default false,
+    expected_close_date date,
+    created_at timestamptz not null default now(),
+    updated_at timestamptz not null default now()
+  )`;
+
+  await q`create table if not exists ats_crm_subscriptions (
+    id uuid primary key default gen_random_uuid(),
+    owner_id uuid not null,
+    lead_id uuid not null,
+    product text not null,
+    plan_name text not null,
+    status text not null default 'active',
+    amount numeric(12,2) not null default 0,
+    currency text not null default 'INR',
+    started_at date,
+    renewal_date date,
+    external_subscription_id text not null default '',
+    created_at timestamptz not null default now(),
+    updated_at timestamptz not null default now()
+  )`;
+
+  await q`create table if not exists ats_crm_tasks (
+    id uuid primary key default gen_random_uuid(),
+    owner_id uuid not null,
+    lead_id uuid,
+    product text not null default 'General',
+    title text not null,
+    description text not null default '',
+    priority text not null default 'medium',
+    status text not null default 'open',
+    assigned_agent text not null default '',
+    due_at timestamptz,
+    source text not null default 'manual',
+    created_at timestamptz not null default now(),
+    updated_at timestamptz not null default now()
+  )`;
+
+  await q`create table if not exists ats_crm_events (
+    id uuid primary key default gen_random_uuid(),
+    owner_id uuid not null,
+    lead_id uuid not null,
+    kind text not null,
+    detail jsonb not null default '{}'::jsonb,
+    created_at timestamptz not null default now()
+  )`;
+
+  await q`create table if not exists ats_alert_configs (
+    id uuid primary key default gen_random_uuid(),
+    owner_id uuid not null unique,
+    email_recipients jsonb not null default '[]'::jsonb,
+    whatsapp_recipients jsonb not null default '[]'::jsonb,
+    stagnation_hours integer not null default 24,
+    alert_on_wrong_leads boolean not null default true,
+    alert_on_missing_fields boolean not null default true,
+    alert_on_dialer_stagnation boolean not null default true,
+    alert_on_ingestion_failure boolean not null default true,
+    updated_at timestamptz not null default now()
+  )`;
+
+  await q`create table if not exists ats_crm_alerts (
+    id uuid primary key default gen_random_uuid(),
+    owner_id uuid not null,
+    severity text not null default 'warning',
+    category text not null,
+    title text not null,
+    description text not null,
+    affected_count integer not null default 0,
+    affected_ids jsonb not null default '[]'::jsonb,
+    status text not null default 'open',
+    dispatch_log jsonb not null default '[]'::jsonb,
+    created_at timestamptz not null default now(),
+    resolved_at timestamptz
+  )`;
+
+  await q`create table if not exists ats_ingestion_sources (
+    id uuid primary key default gen_random_uuid(),
+    owner_id uuid not null,
+    name text not null,
+    source_type text not null,
+    source_url text not null,
+    folder_id text not null default '',
+    product text not null default 'ET',
+    auto_transcribe boolean not null default true,
+    auto_score boolean not null default true,
+    auto_create_task boolean not null default true,
+    auto_draft_message boolean not null default false,
+    webhook_secret text not null default '',
+    status text not null default 'active',
+    last_synced_at timestamptz,
+    last_call_at timestamptz,
+    last_error text not null default '',
+    created_at timestamptz not null default now(),
+    updated_at timestamptz not null default now()
+  )`;
+
+  await q`create table if not exists ats_automation_jobs (
+    id uuid primary key default gen_random_uuid(),
+    owner_id uuid not null,
+    source_id uuid,
+    external_file_id text not null default '',
+    file_name text not null,
+    audio_url text not null default '',
+    caller_phone text not null default '',
+    agent_name text not null default '',
+    product text not null,
+    status text not null default 'queued',
+    matched_lead_id uuid,
+    overall_score numeric(4,2),
+    call_categorisation text not null default '',
+    disposition text not null default '',
+    conversion_readiness text not null default '',
+    transcript text not null default '',
+    analysis_json jsonb not null default '{}'::jsonb,
+    error_message text not null default '',
+    created_at timestamptz not null default now(),
+    completed_at timestamptz
+  )`;
+
+  await q`create table if not exists ats_creative_assets (
+    id uuid primary key default gen_random_uuid(),
+    owner_id uuid not null,
+    product text not null,
+    lead_id uuid,
+    template_type text not null,
+    channel text not null,
+    title text not null,
+    copy_json jsonb not null default '{}'::jsonb,
+    html_content text not null default '',
+    status text not null default 'draft',
+    created_at timestamptz not null default now(),
+    updated_at timestamptz not null default now()
+  )`;
+
+  await q`create table if not exists ats_dialer_configs (
+    id uuid primary key default gen_random_uuid(),
+    owner_id uuid not null,
+    name text not null,
+    provider text not null default 'custom_rest',
+    api_endpoint text not null default '',
+    caller_id text not null default '',
+    webhook_secret text not null default '',
+    max_retry_attempts integer not null default 3,
+    cooldown_minutes integer not null default 120,
+    status text not null default 'active',
+    last_heartbeat_at timestamptz,
+    created_at timestamptz not null default now(),
+    updated_at timestamptz not null default now()
+  )`;
+
+  await q`create table if not exists ats_agent_roster (
+    id uuid primary key default gen_random_uuid(),
+    owner_id uuid not null,
+    agent_name text not null,
+    agent_phone text not null default '',
+    extension text not null default '',
+    assigned_products jsonb not null default '[]'::jsonb,
+    languages jsonb not null default '["English","Hindi"]'::jsonb,
+    availability text not null default 'online',
+    daily_call_target integer not null default 50,
+    updated_at timestamptz not null default now(),
+    unique(owner_id, agent_name)
+  )`;
+
+  await q`create table if not exists ats_call_logs (
+    id uuid primary key default gen_random_uuid(),
+    owner_id uuid not null,
+    lead_id uuid,
+    dialer_config_id uuid,
+    product text not null,
+    agent_name text not null,
+    customer_phone text not null,
+    direction text not null default 'outbound',
+    call_status text not null default 'completed',
+    disposition text not null default '',
+    duration_seconds integer not null default 0,
+    recording_url text not null default '',
+    notes text not null default '',
+    callback_at timestamptz,
+    created_at timestamptz not null default now()
+  )`;
+
+  return q;
+}

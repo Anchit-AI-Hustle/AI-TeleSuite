@@ -1,0 +1,337 @@
+import { NextRequest, NextResponse } from 'next/server';
+import crypto from 'node:crypto';
+import { z } from 'zod';
+import { SESSION_COOKIE, sessionSecret, verifySessionToken } from '@/lib/auth/session';
+import { getCrmDb } from '@/lib/crm/db';
+import { scoreLeadPriority, type CrmLeadRecord } from '@/lib/crm/intelligence';
+
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+
+async function access(req: NextRequest) {
+  return verifySessionToken(req.cookies.get(SESSION_COOKIE)?.value, sessionSecret());
+}
+
+function reply(data: unknown, status = 200) {
+  return NextResponse.json(data, { status, headers: { 'Cache-Control': 'no-store' } });
+}
+
+export async function GET(req: NextRequest) {
+  const owner = await access(req);
+  if (!owner) return reply({ error: 'Sign in required' }, 401);
+
+  try {
+    const q = await getCrmDb();
+    const [dialers, agents, callLogs, leads, scoredJobs] = await Promise.all([
+      q`select * from ats_dialer_configs where owner_id=${owner} order by created_at desc limit 20`,
+      q`select * from ats_agent_roster where owner_id=${owner} order by agent_name asc limit 100`,
+      q`select * from ats_call_logs where owner_id=${owner} order by created_at desc limit 200`,
+      q`select id, name, phone, product, source, consent, stage, notes, details, archived_at, created_at, updated_at from ats_crm_leads where owner_id=${owner} and archived_at is null order by updated_at desc limit 500`,
+      q`select agent_name, overall_score, disposition, status from ats_automation_jobs where owner_id=${owner} order by created_at desc limit 300`,
+    ]);
+
+    // Build prioritized smart dial queue (consented, non-won/non-lost/non-opted-out)
+    const prioritizedQueue = (leads as unknown as CrmLeadRecord[])
+      .filter((l) => l.consent && !['won', 'lost', 'opted-out'].includes(l.stage))
+      .map((l) => ({
+        lead: l,
+        intelligence: scoreLeadPriority(l),
+      }))
+      .sort((a, b) => b.intelligence.score - a.intelligence.score);
+
+    // Aggregate real agent-wise performance from ats_call_logs + ats_automation_jobs
+    const agentStatsMap = new Map<
+      string,
+      {
+        agentName: string;
+        totalCalls: number;
+        connectedCalls: number;
+        salesClosed: number;
+        followUps: number;
+        totalDurationSeconds: number;
+        scoredCalls: number;
+        totalAiScore: number;
+      }
+    >();
+
+    const ensureAgent = (name: string) => {
+      const key = name.trim() || 'Unassigned';
+      if (!agentStatsMap.has(key)) {
+        agentStatsMap.set(key, {
+          agentName: key,
+          totalCalls: 0,
+          connectedCalls: 0,
+          salesClosed: 0,
+          followUps: 0,
+          totalDurationSeconds: 0,
+          scoredCalls: 0,
+          totalAiScore: 0,
+        });
+      }
+      return agentStatsMap.get(key)!;
+    };
+
+    for (const a of agents) {
+      ensureAgent(String(a.agent_name));
+    }
+
+    for (const c of callLogs) {
+      const stat = ensureAgent(String(c.agent_name));
+      stat.totalCalls++;
+      if (['completed', 'connected'].includes(String(c.call_status)) && Number(c.duration_seconds) > 0) {
+        stat.connectedCalls++;
+      }
+      stat.totalDurationSeconds += Number(c.duration_seconds || 0);
+      if (c.disposition === 'Sale Completed') stat.salesClosed++;
+      if (['Callback Requested', 'Follow-up Required', 'Interested'].includes(String(c.disposition))) {
+        stat.followUps++;
+      }
+    }
+
+    for (const j of scoredJobs) {
+      if (!j.agent_name || j.overall_score === null) continue;
+      const stat = ensureAgent(String(j.agent_name));
+      stat.scoredCalls++;
+      stat.totalAiScore += Number(j.overall_score);
+    }
+
+    const agentLeaderboard = Array.from(agentStatsMap.values()).map((s) => ({
+      ...s,
+      connectRatePct: s.totalCalls > 0 ? Math.round((s.connectedCalls / s.totalCalls) * 100) : 0,
+      avgDurationSeconds: s.totalCalls > 0 ? Math.round(s.totalDurationSeconds / s.totalCalls) : 0,
+      avgAiScore: s.scoredCalls > 0 ? Number((s.totalAiScore / s.scoredCalls).toFixed(2)) : null,
+    }));
+
+    return reply({ dialers, agents, callLogs, prioritizedQueue, agentLeaderboard });
+  } catch {
+    return reply({ error: 'Dialer database unavailable' }, 503);
+  }
+}
+
+const createDialerSchema = z.object({
+  action: z.literal('save_dialer'),
+  name: z.string().trim().min(1).max(120),
+  provider: z.enum(['exotel', 'knowlarity', 'ozonetel', 'tatatele', 'ameyo', 'twilio', 'custom_rest']),
+  apiEndpoint: z.string().trim().max(500).default(''),
+  callerId: z.string().trim().max(40).default(''),
+  maxRetryAttempts: z.number().int().min(1).max(10).default(3),
+  cooldownMinutes: z.number().int().min(5).max(1440).default(120),
+});
+
+const upsertAgentSchema = z.object({
+  action: z.literal('upsert_agent'),
+  agentName: z.string().trim().min(1).max(120),
+  agentPhone: z.string().trim().max(30).default(''),
+  extension: z.string().trim().max(20).default(''),
+  assignedProducts: z.array(z.string().max(100)).default([]),
+  languages: z.array(z.string().max(60)).default(['English', 'Hindi']),
+  availability: z.enum(['online', 'on-call', 'wrap-up', 'break', 'offline']).default('online'),
+  dailyCallTarget: z.number().int().min(1).max(500).default(50),
+});
+
+const logCallSchema = z.object({
+  action: z.literal('log_call'),
+  leadId: z.string().uuid().optional().nullable(),
+  dialerConfigId: z.string().uuid().optional().nullable(),
+  product: z.string().trim().min(1).max(100),
+  agentName: z.string().trim().min(1).max(120),
+  customerPhone: z.string().trim().min(4).max(30),
+  direction: z.enum(['outbound', 'inbound']).default('outbound'),
+  callStatus: z.enum(['ringing', 'connected', 'completed', 'failed', 'no-answer', 'busy']).default('completed'),
+  disposition: z.string().trim().min(1).max(120),
+  durationSeconds: z.number().int().min(0).max(36000).default(0),
+  recordingUrl: z.string().trim().max(500).default(''),
+  notes: z.string().trim().max(2000).default(''),
+  callbackAt: z.string().optional().nullable(),
+});
+
+const triggerDialSchema = z.object({
+  action: z.literal('click_to_call'),
+  dialerConfigId: z.string().uuid().optional().nullable(),
+  leadId: z.string().uuid(),
+  agentName: z.string().trim().min(1).max(120),
+  customerPhone: z.string().trim().min(4).max(30),
+  product: z.string().trim().min(1).max(100),
+});
+
+const postSchema = z.discriminatedUnion('action', [
+  createDialerSchema,
+  upsertAgentSchema,
+  logCallSchema,
+  triggerDialSchema,
+]);
+
+export async function POST(req: NextRequest) {
+  const owner = await access(req);
+  if (!owner) return reply({ error: 'Sign in required' }, 401);
+  if (req.headers.get('origin') !== req.nextUrl.origin) {
+    return reply({ error: 'Invalid origin' }, 403);
+  }
+
+  const parsed = postSchema.safeParse(await req.json().catch(() => null));
+  if (!parsed.success) {
+    return reply(
+      { error: parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ') },
+      400
+    );
+  }
+
+  const d = parsed.data;
+  try {
+    const q = await getCrmDb();
+
+    if (d.action === 'save_dialer') {
+      const secret = crypto.randomBytes(16).toString('hex');
+      const rows = await q`
+        insert into ats_dialer_configs (
+          owner_id, name, provider, api_endpoint, caller_id, webhook_secret, max_retry_attempts, cooldown_minutes
+        ) values (
+          ${owner}, ${d.name}, ${d.provider}, ${d.apiEndpoint}, ${d.callerId}, ${secret}, ${d.maxRetryAttempts}, ${d.cooldownMinutes}
+        )
+        returning *
+      `;
+      return reply({ dialer: rows[0] }, 201);
+    }
+
+    if (d.action === 'upsert_agent') {
+      const rows = await q`
+        insert into ats_agent_roster (
+          owner_id, agent_name, agent_phone, extension, assigned_products, languages, availability, daily_call_target
+        ) values (
+          ${owner}, ${d.agentName}, ${d.agentPhone}, ${d.extension}, ${JSON.stringify(d.assignedProducts)}::jsonb,
+          ${JSON.stringify(d.languages)}::jsonb, ${d.availability}, ${d.dailyCallTarget}
+        )
+        on conflict (owner_id, agent_name) do update set
+          agent_phone = ${d.agentPhone},
+          extension = ${d.extension},
+          assigned_products = ${JSON.stringify(d.assignedProducts)}::jsonb,
+          languages = ${JSON.stringify(d.languages)}::jsonb,
+          availability = ${d.availability},
+          daily_call_target = ${d.dailyCallTarget},
+          updated_at = now()
+        returning *
+      `;
+      return reply({ agent: rows[0] }, 201);
+    }
+
+    if (d.action === 'click_to_call') {
+      // Check lead consent before dialing
+      const leads = await q`
+        select id, consent, stage from ats_crm_leads
+        where owner_id=${owner} and id=${d.leadId} limit 1
+      `;
+      const lead = leads[0];
+      if (!lead || !lead.consent || lead.stage === 'opted-out') {
+        return reply({ error: 'Cannot dial: contact lacks active consent or is opted out.' }, 403);
+      }
+
+      if (d.dialerConfigId) {
+        const dialers = await q`
+          select * from ats_dialer_configs where owner_id=${owner} and id=${d.dialerConfigId} limit 1
+        `;
+        const dialer = dialers[0];
+        if (dialer?.api_endpoint && String(dialer.api_endpoint).startsWith('http')) {
+          try {
+            const res = await fetch(String(dialer.api_endpoint), {
+              method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({
+                callerId: dialer.caller_id,
+                to: d.customerPhone,
+                agentName: d.agentName,
+                product: d.product,
+                leadId: d.leadId,
+              }),
+            });
+            await q`update ats_dialer_configs set last_heartbeat_at=now() where id=${dialer.id}`;
+            if (!res.ok) {
+              return reply({
+                mode: 'dialer_error',
+                error: `Dialer API returned HTTP ${res.status}`,
+              }, 502);
+            }
+            return reply({ mode: 'dialer_api_connected', ok: true });
+          } catch (err) {
+            return reply({
+              mode: 'dialer_error',
+              error: err instanceof Error ? err.message : 'Dialer endpoint unreachable',
+            }, 502);
+          }
+        }
+      }
+
+      // Honest fallback: return tel: URI for local softphone / mobile dialer handoff
+      return reply({
+        mode: 'softphone_handoff',
+        telUri: `tel:${d.customerPhone}`,
+      });
+    }
+
+    // log_call: Persist call log, update CRM lead stage/consent if DNC, log event, and create callback task
+    const rows = await q`
+      insert into ats_call_logs (
+        owner_id, lead_id, dialer_config_id, product, agent_name, customer_phone,
+        direction, call_status, disposition, duration_seconds, recording_url, notes, callback_at
+      ) values (
+        ${owner}, ${d.leadId ?? null}, ${d.dialerConfigId ?? null}, ${d.product}, ${d.agentName},
+        ${d.customerPhone}, ${d.direction}, ${d.callStatus}, ${d.disposition}, ${d.durationSeconds},
+        ${d.recordingUrl}, ${d.notes}, ${d.callbackAt || null}
+      )
+      returning *
+    `;
+
+    if (d.leadId) {
+      await q`
+        insert into ats_crm_events (owner_id, lead_id, kind, detail)
+        values (
+          ${owner}, ${d.leadId}, 'dialer_call_logged',
+          ${JSON.stringify({
+            agentName: d.agentName,
+            disposition: d.disposition,
+            durationSeconds: d.durationSeconds,
+            callStatus: d.callStatus,
+          })}::jsonb
+        )
+      `;
+
+      // Auto-sync CRM stage & consent based on disposition
+      if (d.disposition === 'DNC - Do Not Call') {
+        await q`
+          update ats_crm_leads set consent=false, stage='opted-out', updated_at=now()
+          where owner_id=${owner} and id=${d.leadId}
+        `;
+      } else if (d.disposition === 'Sale Completed') {
+        await q`
+          update ats_crm_leads set stage='won', updated_at=now()
+          where owner_id=${owner} and id=${d.leadId} and consent
+        `;
+      } else if (['Callback Requested', 'Follow-up Required', 'Interested'].includes(d.disposition)) {
+        await q`
+          update ats_crm_leads set stage='follow-up', updated_at=now()
+          where owner_id=${owner} and id=${d.leadId} and consent
+        `;
+        await q`
+          insert into ats_crm_tasks (owner_id, lead_id, product, title, description, priority, assigned_agent, due_at, source)
+          values (
+            ${owner}, ${d.leadId}, ${d.product},
+            ${`${d.disposition}: ${d.customerPhone}`},
+            ${d.notes || `Follow-up scheduled from dialer disposition (${d.disposition})`},
+            ${d.disposition === 'Interested' ? 'high' : 'medium'},
+            ${d.agentName},
+            ${d.callbackAt || null},
+            'dialer'
+          )
+        `;
+      } else if (d.callStatus === 'completed') {
+        await q`
+          update ats_crm_leads set stage=case when stage='new' then 'contacted' else stage end, updated_at=now()
+          where owner_id=${owner} and id=${d.leadId} and consent
+        `;
+      }
+    }
+
+    return reply({ callLog: rows[0] }, 201);
+  } catch {
+    return reply({ error: 'Dialer operation failed' }, 503);
+  }
+}

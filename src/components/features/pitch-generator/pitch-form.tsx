@@ -25,9 +25,10 @@ import { Input } from "@/components/ui/input";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription as UiCardDescription } from "@/components/ui/card";
 import { useKnowledgeBase } from "@/hooks/use-knowledge-base";
 import React, { useMemo, useState, useEffect } from "react";
-import { FileUp, InfoIcon, Lightbulb } from "lucide-react";
+import { FileUp, InfoIcon, Lightbulb, Sparkles } from "lucide-react";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
 import { useProductContext } from "@/hooks/useProductContext";
+import { getCrossSellRecommendations } from "@/lib/products/catalog";
 
 
 const MAX_DIRECT_UPLOAD_FILE_SIZE = 5 * 1024 * 1024; // 5MB limit for any file type upload for context
@@ -35,6 +36,8 @@ const MAX_DIRECT_UPLOAD_FILE_SIZE = 5 * 1024 * 1024; // 5MB limit for any file t
 const FormSchema = z.object({
   product: z.string().min(1, "Product must be selected."),
   customerCohort: z.string().min(1, "Customer Cohort must be selected."),
+  crossSellProduct: z.string().optional(),
+  crossSellUseCase: z.string().max(300, "Cross-sell use case should be max 300 characters.").optional(),
   specialPlanConfigurations: z.string().optional(),
   salesPlan: z.string().optional(),
   offer: z.string().max(200, "Offer details should be max 200 characters.").optional(),
@@ -61,7 +64,7 @@ interface PitchFormProps {
 }
 
 export function PitchForm({ onSubmit, isLoading }: PitchFormProps) {
-  const { getProductByName, availableProducts } = useProductContext();
+  const { getProductByName, availableProducts, selectedProduct } = useProductContext();
   const directKbFileInputRef = React.useRef<HTMLInputElement>(null);
 
   const form = useForm<z.infer<typeof FormSchema>>({
@@ -69,10 +72,12 @@ export function PitchForm({ onSubmit, isLoading }: PitchFormProps) {
     defaultValues: {
       specialPlanConfigurations: undefined,
       salesPlan: undefined,
+      crossSellProduct: "",
+      crossSellUseCase: "",
       offer: "",
       agentName: "",
       userName: "",
-      product: ""
+      product: selectedProduct || ""
     },
   });
 
@@ -82,6 +87,17 @@ export function PitchForm({ onSubmit, isLoading }: PitchFormProps) {
   const availableCohorts = useMemo(() => selectedProductData?.customerCohorts || [], [selectedProductData]);
   const availableSalesPlans = useMemo(() => selectedProductData?.salesPlans || [], [selectedProductData]);
   const availableSpecialConfigs = useMemo(() => selectedProductData?.specialPlanConfigurations || [], [selectedProductData]);
+  const recommendedCrossSells = useMemo(() => product ? getCrossSellRecommendations(product) : [], [product]);
+  const crossSellOptions = useMemo(
+    () => availableProducts.filter((p) => p.name !== product && p.name !== "General"),
+    [availableProducts, product]
+  );
+
+  useEffect(() => {
+    if (selectedProduct && !form.getValues("product")) {
+      form.setValue("product", selectedProduct, { shouldValidate: true });
+    }
+  }, [selectedProduct, form]);
   
   useEffect(() => {
     // Reset cohort and plan selections if they are no longer valid for the new product
@@ -104,6 +120,10 @@ export function PitchForm({ onSubmit, isLoading }: PitchFormProps) {
         form.setValue("specialPlanConfigurations", undefined);
     }
 
+    if (form.getValues("crossSellProduct") === product) {
+      form.setValue("crossSellProduct", "");
+      form.setValue("crossSellUseCase", "");
+    }
   }, [product, form, availableCohorts, availableSalesPlans, availableSpecialConfigs]);
 
 
@@ -225,6 +245,73 @@ export function PitchForm({ onSubmit, isLoading }: PitchFormProps) {
               )}
             />
             
+            <div className="rounded-md border border-border/70 bg-muted/20 p-3 space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-semibold flex items-center gap-1.5 text-primary">
+                  <Sparkles className="h-3.5 w-3.5" />
+                  Cross-Sell &amp; Bundle Copilot (Optional)
+                </span>
+              </div>
+              <FormField
+                control={form.control}
+                name="crossSellProduct"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel className="text-xs">Cross-Sell Target Product</FormLabel>
+                    <Select
+                      onValueChange={(val) => {
+                        const next = val === "__none__" ? "" : val;
+                        field.onChange(next);
+                        if (next) {
+                          const rec = recommendedCrossSells.find((r) => r.targetProduct === next);
+                          if (rec && !form.getValues("crossSellUseCase")) {
+                            form.setValue("crossSellUseCase", rec.useCase);
+                          }
+                        }
+                      }}
+                      value={field.value || "__none__"}
+                      disabled={!product}
+                    >
+                      <FormControl>
+                        <SelectTrigger>
+                          <SelectValue placeholder="None (Primary pitch only)" />
+                        </SelectTrigger>
+                      </FormControl>
+                      <SelectContent>
+                        <SelectItem value="__none__">None (Primary pitch only)</SelectItem>
+                        {crossSellOptions.map((p) => {
+                          const isRec = recommendedCrossSells.some((r) => r.targetProduct === p.name);
+                          return (
+                            <SelectItem key={p.name} value={p.name}>
+                              {p.displayName}{isRec ? " (Recommended)" : ""}
+                            </SelectItem>
+                          );
+                        })}
+                      </SelectContent>
+                    </Select>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+              <FormField
+                control={form.control}
+                name="crossSellUseCase"
+                render={({ field }) => (
+                  <FormItem>
+                    <FormLabel className="text-xs">Cross-Sell Use Case / Trigger</FormLabel>
+                    <FormControl>
+                      <Input
+                        placeholder="e.g., Business reader looking for wellness or marathon bundle"
+                        {...field}
+                        disabled={!form.watch("crossSellProduct")}
+                      />
+                    </FormControl>
+                    <FormMessage />
+                  </FormItem>
+                )}
+              />
+            </div>
+
             <Accordion type="single" collapsible className="w-full">
               <AccordionItem value="optional-details">
                 <AccordionTrigger className="text-sm py-2 hover:no-underline">

@@ -1,0 +1,233 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { z } from 'zod';
+import { SESSION_COOKIE, sessionSecret, verifySessionToken } from '@/lib/auth/session';
+import { getCrmDb } from '@/lib/crm/db';
+import { ai } from '@/ai/genkit';
+import { AI_MODELS } from '@/ai/config/models';
+import { rateLimiter, RATE_LIMITS } from '@/lib/rate-limiter';
+
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+
+async function access(req: NextRequest) {
+  return verifySessionToken(req.cookies.get(SESSION_COOKIE)?.value, sessionSecret());
+}
+
+function reply(data: unknown, status = 200) {
+  return NextResponse.json(data, { status, headers: { 'Cache-Control': 'no-store' } });
+}
+
+const copySchema = z.object({
+  headline: z.string().min(1).max(120),
+  subheadline: z.string().min(1).max(240),
+  bulletPoints: z.array(z.string().max(160)).min(1).max(5),
+  ctaText: z.string().min(1).max(50),
+  preheader: z.string().max(160),
+  emailBody: z.string().max(3000),
+  missingFacts: z.array(z.string().max(240)).max(10),
+});
+
+const generateSchema = z.object({
+  product: z.string().trim().min(1).max(100),
+  brandName: z.string().trim().max(120).default(''),
+  brandUrl: z.string().trim().max(300).default(''),
+  primaryColor: z.string().trim().max(30).default('#0F766E'),
+  accentColor: z.string().trim().max(30).default('#F59E0B'),
+  tone: z.string().trim().max(200).default('Clear, trustworthy, helpful'),
+  templateType: z.enum([
+    'whatsapp_card',
+    'email_hero',
+    'product_comparison',
+    'renewal_reminder',
+  ]),
+  channel: z.enum(['whatsapp', 'email', 'sms']),
+  leadId: z.string().uuid().optional().nullable(),
+  goal: z.string().trim().min(3).max(500),
+  approvedFacts: z.string().max(20000).default(''),
+  crossSellProduct: z.string().max(100).optional(),
+});
+
+function buildResponsiveEmailHtml(params: {
+  brandName: string;
+  brandUrl: string;
+  primaryColor: string;
+  accentColor: string;
+  copy: z.infer<typeof copySchema>;
+}): string {
+  const esc = (s: string) =>
+    s
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+
+  const bulletsHtml = params.copy.bulletPoints
+    .map(
+      (b) =>
+        `<li style="margin-bottom:8px;color:#334155;font-size:15px;line-height:1.5;">${esc(b)}</li>`
+    )
+    .join('');
+
+  return `<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>${esc(params.copy.headline)}</title>
+</head>
+<body style="margin:0;padding:0;background-color:#f8fafc;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;">
+  <div style="display:none;max-height:0;overflow:hidden;">${esc(params.copy.preheader)}</div>
+  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="padding:24px 12px;">
+    <tr>
+      <td align="center">
+        <table role="presentation" width="600" cellspacing="0" cellpadding="0" style="max-width:600px;width:100%;background:#ffffff;border-radius:12px;overflow:hidden;border:1px solid #e2e8f0;">
+          <tr>
+            <td style="background:${esc(params.primaryColor)};padding:28px 32px;color:#ffffff;">
+              <div style="font-size:12px;letter-spacing:0.08em;text-transform:uppercase;opacity:0.9;margin-bottom:8px;">${esc(params.brandName || 'AI TeleSuite')}</div>
+              <h1 style="margin:0;font-size:24px;line-height:1.25;font-weight:700;">${esc(params.copy.headline)}</h1>
+              <p style="margin:10px 0 0;font-size:15px;line-height:1.5;opacity:0.95;">${esc(params.copy.subheadline)}</p>
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:28px 32px;">
+              <p style="margin:0 0 16px;color:#1e293b;font-size:15px;line-height:1.6;">${esc(params.copy.emailBody).replace(/\n/g, '<br/>')}</p>
+              <ul style="margin:0 0 24px;padding-left:20px;">${bulletsHtml}</ul>
+              ${
+                params.brandUrl
+                  ? `<a href="${esc(params.brandUrl)}" style="display:inline-block;background:${esc(params.accentColor)};color:#ffffff;text-decoration:none;font-weight:600;font-size:15px;padding:12px 24px;border-radius:8px;">${esc(params.copy.ctaText)}</a>`
+                  : `<span style="display:inline-block;background:${esc(params.accentColor)};color:#ffffff;font-weight:600;font-size:15px;padding:12px 24px;border-radius:8px;">${esc(params.copy.ctaText)}</span>`
+              }
+            </td>
+          </tr>
+          <tr>
+            <td style="padding:16px 32px;background:#f1f5f9;color:#64748b;font-size:12px;line-height:1.5;">
+              Sent for consented communication · ${esc(params.brandName || 'Brand Team')}
+            </td>
+          </tr>
+        </table>
+      </td>
+    </tr>
+  </table>
+</body>
+</html>`;
+}
+
+export async function GET(req: NextRequest) {
+  const owner = await access(req);
+  if (!owner) return reply({ error: 'Sign in required' }, 401);
+
+  try {
+    const q = await getCrmDb();
+    const assets = await q`
+      select * from ats_creative_assets
+      where owner_id=${owner}
+      order by created_at desc
+      limit 100
+    `;
+    return reply({ assets });
+  } catch {
+    return reply({ error: 'Creative database unavailable' }, 503);
+  }
+}
+
+export async function POST(req: NextRequest) {
+  const owner = await access(req);
+  if (!owner) return reply({ error: 'Sign in required' }, 401);
+  if (req.headers.get('origin') !== req.nextUrl.origin) {
+    return reply({ error: 'Invalid origin' }, 403);
+  }
+
+  const parsed = generateSchema.safeParse(await req.json().catch(() => null));
+  if (!parsed.success) {
+    return reply(
+      { error: parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ') },
+      400
+    );
+  }
+  const v = parsed.data;
+
+  if (!rateLimiter.check({ identifier: 'creative:' + owner, ...RATE_LIMITS.MODERATE }).allowed) {
+    return reply({ error: 'Creative generation limit reached; try again shortly.' }, 429);
+  }
+
+  let copy: z.infer<typeof copySchema>;
+  try {
+    const result = await ai.generate<z.infer<typeof copySchema>>({
+      model: AI_MODELS.COST_EFFICIENT,
+      prompt: `Generate a brand-accurate lifecycle creative asset for ${v.brandName || v.product}.
+Template: ${v.templateType} | Channel: ${v.channel} | Brand Tone: ${v.tone}
+Goal: ${v.goal}
+Cross-sell target (if any): ${v.crossSellProduct || 'None'}
+Approved Product Facts (ONLY use verified facts from here; never invent prices or discounts; put any missing price/offer details in missingFacts):
+${v.approvedFacts || 'No additional KB facts supplied — keep claims strictly high-level and list missing specifics in missingFacts.'}
+
+Return JSON with headline, subheadline, bulletPoints (2-4 concise points), ctaText, preheader, emailBody, and missingFacts.`,
+      output: { format: 'json', schema: copySchema },
+    });
+    copy = copySchema.parse(result.output);
+  } catch {
+    // Deterministic grounded fallback when AI quota/key is unavailable
+    copy = {
+      headline: `${v.brandName || v.product}: ${v.goal.slice(0, 60)}`,
+      subheadline: `Tailored ${v.channel} update for ${v.brandName || v.product}${v.crossSellProduct ? ` + ${v.crossSellProduct}` : ''}.`,
+      bulletPoints: [
+        'Grounded in your approved product knowledge base',
+        'Verify exact pricing and offer eligibility before publishing',
+      ],
+      ctaText: 'Explore Plans',
+      preheader: `${v.brandName || v.product} update`,
+      emailBody: `Hello,\n\nHere is a summary regarding ${v.goal}. Please verify plan pricing and eligibility details from the official Knowledge Base before sending.`,
+      missingFacts: v.approvedFacts
+        ? ['Verify final commercial pricing & validity dates before external send']
+        : ['Product Knowledge Base facts were not provided — verify all claims manually'],
+    };
+  }
+
+  const htmlContent = buildResponsiveEmailHtml({
+    brandName: v.brandName || v.product,
+    brandUrl: v.brandUrl,
+    primaryColor: v.primaryColor,
+    accentColor: v.accentColor,
+    copy,
+  });
+
+  try {
+    const q = await getCrmDb();
+    const rows = await q`
+      insert into ats_creative_assets (
+        owner_id, product, lead_id, template_type, channel, title, copy_json, html_content, status
+      ) values (
+        ${owner}, ${v.product}, ${v.leadId ?? null}, ${v.templateType}, ${v.channel},
+        ${copy.headline}, ${JSON.stringify(copy)}::jsonb, ${htmlContent}, 'draft'
+      )
+      returning *
+    `;
+    return reply({ asset: rows[0] }, 201);
+  } catch {
+    return reply({ error: 'Failed to save creative asset' }, 503);
+  }
+}
+
+export async function PATCH(req: NextRequest) {
+  const owner = await access(req);
+  if (!owner) return reply({ error: 'Sign in required' }, 401);
+  if (req.headers.get('origin') !== req.nextUrl.origin) {
+    return reply({ error: 'Invalid origin' }, 403);
+  }
+
+  const parsed = z
+    .object({
+      id: z.string().uuid(),
+      status: z.enum(['draft', 'approved', 'archived']),
+    })
+    .safeParse(await req.json().catch(() => null));
+  if (!parsed.success) return reply({ error: 'Invalid status update' }, 400);
+
+  try {
+    const q = await getCrmDb();
+    await q`update ats_creative_assets set status=${parsed.data.status}, updated_at=now() where owner_id=${owner} and id=${parsed.data.id}`;
+    return reply({ ok: true });
+  } catch {
+    return reply({ error: 'Failed to update asset' }, 503);
+  }
+}

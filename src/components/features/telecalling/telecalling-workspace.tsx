@@ -1,0 +1,716 @@
+"use client";
+
+import React, { useState, useEffect, useCallback } from 'react';
+import { PageHeader } from '@/components/layout/page-header';
+import { useProductContext } from '@/hooks/useProductContext';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Button } from '@/components/ui/button';
+import { Input } from '@/components/ui/input';
+import { Label } from '@/components/ui/label';
+import { Badge } from '@/components/ui/badge';
+import { Textarea } from '@/components/ui/textarea';
+import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
+import {
+  Select,
+  SelectContent,
+  SelectItem,
+  SelectTrigger,
+  SelectValue,
+} from '@/components/ui/select';
+import {
+  Table,
+  TableBody,
+  TableCell,
+  TableHead,
+  TableHeader,
+  TableRow,
+} from '@/components/ui/table';
+import { useToast } from '@/hooks/use-toast';
+import {
+  PhoneCall,
+  PhoneOff,
+  Users,
+  Settings,
+  BarChart3,
+  Clock,
+  CheckCircle2,
+  Headset,
+  Sparkles,
+} from 'lucide-react';
+import type { CrmLeadRecord, LeadPriorityResult } from '@/lib/crm/intelligence';
+
+interface DialerConfig {
+  id: string;
+  name: string;
+  provider: string;
+  api_endpoint: string;
+  caller_id: string;
+  max_retry_attempts: number;
+  cooldown_minutes: number;
+  last_heartbeat_at: string | null;
+}
+
+interface AgentRosterRow {
+  id: string;
+  agent_name: string;
+  agent_phone: string;
+  extension: string;
+  availability: string;
+  daily_call_target: number;
+}
+
+interface CallLogRow {
+  id: string;
+  lead_id: string | null;
+  product: string;
+  agent_name: string;
+  customer_phone: string;
+  call_status: string;
+  disposition: string;
+  duration_seconds: number;
+  notes: string;
+  created_at: string;
+}
+
+interface AgentLeaderboardRow {
+  agentName: string;
+  totalCalls: number;
+  connectedCalls: number;
+  connectRatePct: number;
+  avgDurationSeconds: number;
+  salesClosed: number;
+  followUps: number;
+  scoredCalls: number;
+  avgAiScore: number | null;
+}
+
+interface PrioritizedQueueItem {
+  lead: CrmLeadRecord;
+  intelligence: LeadPriorityResult;
+}
+
+const DISPOSITIONS = [
+  'Sale Completed',
+  'Interested',
+  'Callback Requested',
+  'Follow-up Required',
+  'Wants More Information',
+  'Price Too High',
+  'Already Subscribed',
+  'Not Interested',
+  'Busy',
+  'No Answer',
+  'Voicemail',
+  'Wrong Number',
+  'Invalid Number',
+  'DNC - Do Not Call',
+];
+
+export function TelecallingWorkspace() {
+  const { selectedProduct } = useProductContext();
+  const { toast } = useToast();
+
+  const [dialers, setDialers] = useState<DialerConfig[]>([]);
+  const [agents, setAgents] = useState<AgentRosterRow[]>([]);
+  const [callLogs, setCallLogs] = useState<CallLogRow[]>([]);
+  const [queue, setQueue] = useState<PrioritizedQueueItem[]>([]);
+  const [leaderboard, setLeaderboard] = useState<AgentLeaderboardRow[]>([]);
+
+  const [activeAgent, setActiveAgent] = useState('Anchit');
+  const [selectedDialerId, setSelectedDialerId] = useState<string>('');
+  const [activeLead, setActiveLead] = useState<PrioritizedQueueItem | null>(null);
+  const [callTimerSec, setCallTimerSec] = useState(0);
+  const [inCall, setInCall] = useState(false);
+
+  // Disposition form
+  const [callStatus, setCallStatus] = useState<'completed' | 'connected' | 'no-answer' | 'busy' | 'failed'>('completed');
+  const [disposition, setDisposition] = useState('Interested');
+  const [notes, setNotes] = useState('');
+  const [callbackAt, setCallbackAt] = useState('');
+  const [savingCall, setSavingCall] = useState(false);
+
+  // Dialer config form
+  const [dialerName, setDialerName] = useState('');
+  const [provider, setProvider] = useState('custom_rest');
+  const [apiEndpoint, setApiEndpoint] = useState('');
+  const [callerId, setCallerId] = useState('');
+
+  // Agent roster form
+  const [newAgentName, setNewAgentName] = useState('');
+  const [newAgentExt, setNewAgentExt] = useState('');
+  const [newAgentTarget, setNewAgentTarget] = useState('50');
+  const [newAgentAvail, setNewAgentAvail] = useState('online');
+
+  const loadDialerData = useCallback(async () => {
+    try {
+      const res = await fetch('/api/dialer', { cache: 'no-store' });
+      if (!res.ok) return;
+      const data = await res.json();
+      setDialers(data.dialers || []);
+      setAgents(data.agents || []);
+      setCallLogs(data.callLogs || []);
+      setQueue(data.prioritizedQueue || []);
+      setLeaderboard(data.agentLeaderboard || []);
+      if (data.dialers?.length && !selectedDialerId) {
+        setSelectedDialerId(data.dialers[0].id);
+      }
+      if (data.agents?.length && !agents.length) {
+        setActiveAgent(data.agents[0].agent_name);
+      }
+    } catch {
+      // ignore
+    }
+  }, [selectedDialerId, agents.length]);
+
+  useEffect(() => {
+    void loadDialerData();
+  }, [loadDialerData]);
+
+  useEffect(() => {
+    if (!inCall) return;
+    const id = setInterval(() => setCallTimerSec((s) => s + 1), 1000);
+    return () => clearInterval(id);
+  }, [inCall]);
+
+  const filteredQueue = queue.filter(
+    (q) => !selectedProduct || q.lead.product === selectedProduct
+  );
+
+  const handleClickToCall = async (item: PrioritizedQueueItem) => {
+    setActiveLead(item);
+    setCallTimerSec(0);
+    setInCall(true);
+    setNotes('');
+
+    try {
+      const res = await fetch('/api/dialer', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'click_to_call',
+          dialerConfigId: selectedDialerId || null,
+          leadId: item.lead.id,
+          agentName: activeAgent,
+          customerPhone: item.lead.phone,
+          product: item.lead.product,
+        }),
+      });
+      const data = await res.json();
+      if (data.mode === 'dialer_api_connected') {
+        toast({ title: 'Dialer Connected', description: `Calling ${item.lead.name} via configured dialer.` });
+      } else if (data.mode === 'softphone_handoff' && data.telUri) {
+        toast({
+          title: 'Softphone / Mobile Handoff',
+          description: `Timer started for ${item.lead.name} (${item.lead.phone}).`,
+        });
+      } else if (!res.ok) {
+        toast({ variant: 'destructive', title: 'Dialer Error', description: data.error || 'Call failed' });
+      }
+    } catch {
+      toast({ variant: 'destructive', title: 'Dialer Unreachable' });
+    }
+  };
+
+  const handleLogDisposition = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!activeLead) return;
+    setSavingCall(true);
+    setInCall(false);
+    try {
+      const res = await fetch('/api/dialer', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'log_call',
+          leadId: activeLead.lead.id,
+          dialerConfigId: selectedDialerId || null,
+          product: activeLead.lead.product,
+          agentName: activeAgent,
+          customerPhone: activeLead.lead.phone,
+          direction: 'outbound',
+          callStatus,
+          disposition,
+          durationSeconds: callTimerSec,
+          notes,
+          callbackAt: callbackAt ? new Date(callbackAt).toISOString() : null,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Failed to log call');
+      setActiveLead(null);
+      setCallTimerSec(0);
+      await loadDialerData();
+      toast({
+        title: 'Call Logged & CRM Synced',
+        description: `Disposition "${disposition}" saved and pipeline/tasks updated.`,
+      });
+    } catch (err) {
+      toast({
+        variant: 'destructive',
+        title: 'Save Failed',
+        description: err instanceof Error ? err.message : 'Unable to save disposition',
+      });
+    } finally {
+      setSavingCall(false);
+    }
+  };
+
+  const handleSaveDialer = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const res = await fetch('/api/dialer', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'save_dialer',
+        name: dialerName,
+        provider,
+        apiEndpoint,
+        callerId,
+      }),
+    });
+    if (res.ok) {
+      setDialerName('');
+      setApiEndpoint('');
+      setCallerId('');
+      await loadDialerData();
+      toast({ title: 'Dialer Connector Saved' });
+    }
+  };
+
+  const handleSaveAgent = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const res = await fetch('/api/dialer', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        action: 'upsert_agent',
+        agentName: newAgentName,
+        extension: newAgentExt,
+        availability: newAgentAvail,
+        dailyCallTarget: Number(newAgentTarget) || 50,
+      }),
+    });
+    if (res.ok) {
+      setNewAgentName('');
+      setNewAgentExt('');
+      await loadDialerData();
+      toast({ title: 'Agent Roster Updated' });
+    }
+  };
+
+  const formatTimer = (sec: number) =>
+    `${String(Math.floor(sec / 60)).padStart(2, '0')}:${String(sec % 60).padStart(2, '0')}`;
+
+  return (
+    <div className="flex flex-col h-full">
+      <PageHeader title="Dialer & Telecalling Operations" />
+      <main className="flex-1 overflow-y-auto p-4 md:p-6 space-y-6">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <h1 className="text-2xl font-bold flex items-center gap-2">
+              <Headset className="h-6 w-6 text-primary" />
+              Dialer + CRM Calling Console & Agent Syncup
+            </h1>
+            <p className="text-sm text-muted-foreground">
+              Prioritized smart call queue, click-to-call dialer integration, live disposition wrap-up, and real-time agent productivity analytics.
+            </p>
+          </div>
+          <div className="flex items-center gap-3">
+            <div className="space-y-1">
+              <Label className="text-xs">Active Agent</Label>
+              <Input
+                value={activeAgent}
+                onChange={(e) => setActiveAgent(e.target.value)}
+                className="h-8 w-36 text-xs"
+              />
+            </div>
+            <div className="space-y-1">
+              <Label className="text-xs">Connected Dialer</Label>
+              <Select value={selectedDialerId} onValueChange={setSelectedDialerId}>
+                <SelectTrigger className="h-8 w-44 text-xs">
+                  <SelectValue placeholder="Softphone / Manual" />
+                </SelectTrigger>
+                <SelectContent>
+                  {dialers.map((d) => (
+                    <SelectItem key={d.id} value={d.id}>
+                      {d.name} ({d.provider})
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+            </div>
+          </div>
+        </div>
+
+        <Tabs defaultValue="queue" className="space-y-4">
+          <TabsList>
+            <TabsTrigger value="queue">Smart Dial Queue & Console</TabsTrigger>
+            <TabsTrigger value="agents">Agent-Wise Syncup & Analytics</TabsTrigger>
+            <TabsTrigger value="logs">Call History ({callLogs.length})</TabsTrigger>
+            <TabsTrigger value="setup">Dialer & Roster Setup</TabsTrigger>
+          </TabsList>
+
+          <TabsContent value="queue" className="grid gap-6 lg:grid-cols-5">
+            <Card className="lg:col-span-3">
+              <CardHeader>
+                <CardTitle>Prioritized Call Queue ({filteredQueue.length})</CardTitle>
+                <CardDescription>
+                  Ranked by Lead Intelligence score, payment/renewal urgency, and consent status.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-2 max-h-[540px] overflow-y-auto">
+                {filteredQueue.length === 0 ? (
+                  <p className="text-sm text-muted-foreground py-8 text-center">
+                    No consented active leads in queue for this product. Add leads in Revenue CRM.
+                  </p>
+                ) : (
+                  filteredQueue.map((item) => (
+                    <div
+                      key={item.lead.id}
+                      className="flex flex-wrap items-center justify-between gap-3 rounded-lg border p-3 hover:bg-muted/30"
+                    >
+                      <div className="space-y-1">
+                        <div className="flex items-center gap-2">
+                          <span className="font-semibold text-sm">{item.lead.name}</span>
+                          <Badge
+                            variant={
+                              item.intelligence.tier === 'Hot'
+                                ? 'destructive'
+                                : item.intelligence.tier === 'Warm'
+                                  ? 'default'
+                                  : 'secondary'
+                            }
+                          >
+                            {item.intelligence.score}/100 · {item.intelligence.tier}
+                          </Badge>
+                          <Badge variant="outline">{item.intelligence.recommendedQueue}</Badge>
+                        </div>
+                        <p className="text-xs text-muted-foreground">
+                          {item.lead.phone} · {item.lead.product} · {item.intelligence.nextBestAction}
+                        </p>
+                      </div>
+                      <Button size="sm" onClick={() => void handleClickToCall(item)}>
+                        <PhoneCall className="mr-1.5 h-3.5 w-3.5" /> Dial
+                      </Button>
+                    </div>
+                  ))
+                )}
+              </CardContent>
+            </Card>
+
+            <Card className="lg:col-span-2">
+              <CardHeader>
+                <div className="flex items-center justify-between">
+                  <CardTitle className="flex items-center gap-2">
+                    <Clock className="h-5 w-5 text-primary" /> Live Call & Wrap-Up
+                  </CardTitle>
+                  <Badge variant={inCall ? 'destructive' : 'outline'} className="font-mono">
+                    {formatTimer(callTimerSec)}
+                  </Badge>
+                </div>
+              </CardHeader>
+              <CardContent>
+                {activeLead ? (
+                  <form onSubmit={handleLogDisposition} className="space-y-4">
+                    <div className="rounded-md bg-muted/40 p-3 text-xs space-y-1">
+                      <p className="font-semibold text-sm">{activeLead.lead.name}</p>
+                      <p>{activeLead.lead.phone} · {activeLead.lead.product}</p>
+                      <p className="text-primary flex items-center gap-1">
+                        <Sparkles className="h-3.5 w-3.5" /> {activeLead.intelligence.nextBestAction}
+                      </p>
+                    </div>
+
+                    {inCall && (
+                      <Button
+                        type="button"
+                        variant="destructive"
+                        size="sm"
+                        className="w-full"
+                        onClick={() => setInCall(false)}
+                      >
+                        <PhoneOff className="mr-1.5 h-4 w-4" /> End Call & Enter Wrap-Up
+                      </Button>
+                    )}
+
+                    <div className="grid gap-3 sm:grid-cols-2">
+                      <div className="space-y-1">
+                        <Label className="text-xs">Call Status</Label>
+                        <Select
+                          value={callStatus}
+                          onValueChange={(v) => setCallStatus(v as typeof callStatus)}
+                        >
+                          <SelectTrigger>
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            <SelectItem value="completed">Completed</SelectItem>
+                            <SelectItem value="connected">Connected</SelectItem>
+                            <SelectItem value="no-answer">No Answer</SelectItem>
+                            <SelectItem value="busy">Busy</SelectItem>
+                            <SelectItem value="failed">Failed</SelectItem>
+                          </SelectContent>
+                        </Select>
+                      </div>
+                      <div className="space-y-1">
+                        <Label className="text-xs">Disposition</Label>
+                        <Select value={disposition} onValueChange={setDisposition}>
+                          <SelectTrigger>
+                            <SelectValue />
+                          </SelectTrigger>
+                          <SelectContent>
+                            {DISPOSITIONS.map((d) => (
+                              <SelectItem key={d} value={d}>
+                                {d}
+                              </SelectItem>
+                            ))}
+                          </SelectContent>
+                        </Select>
+                      </div>
+                    </div>
+
+                    <div className="space-y-1">
+                      <Label className="text-xs">Schedule Callback (Optional)</Label>
+                      <Input
+                        type="datetime-local"
+                        value={callbackAt}
+                        onChange={(e) => setCallbackAt(e.target.value)}
+                      />
+                    </div>
+
+                    <div className="space-y-1">
+                      <Label className="text-xs">Call Notes & Commitments</Label>
+                      <Textarea
+                        rows={3}
+                        value={notes}
+                        onChange={(e) => setNotes(e.target.value)}
+                        placeholder="Summarize customer requirements, objections, or next steps..."
+                      />
+                    </div>
+
+                    <Button type="submit" disabled={savingCall} className="w-full">
+                      <CheckCircle2 className="mr-1.5 h-4 w-4" />
+                      {savingCall ? 'Syncing to CRM...' : 'Save Disposition & Sync CRM'}
+                    </Button>
+                  </form>
+                ) : (
+                  <p className="text-sm text-muted-foreground py-12 text-center">
+                    Click <strong>Dial</strong> on any lead in the prioritized queue to start a call and log disposition.
+                  </p>
+                )}
+              </CardContent>
+            </Card>
+          </TabsContent>
+
+          <TabsContent value="agents">
+            <Card>
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2">
+                  <BarChart3 className="h-5 w-5 text-primary" /> Agent-Wise Calling & Quality Syncup
+                </CardTitle>
+                <CardDescription>
+                  Live aggregation across dialer call logs and AI-scored call recordings.
+                </CardDescription>
+              </CardHeader>
+              <CardContent>
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Agent</TableHead>
+                      <TableHead>Calls</TableHead>
+                      <TableHead>Connected</TableHead>
+                      <TableHead>Connect Rate</TableHead>
+                      <TableHead>Avg Talk Time</TableHead>
+                      <TableHead>Sales Closed</TableHead>
+                      <TableHead>Follow-ups</TableHead>
+                      <TableHead>Avg AI Score</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {leaderboard.length === 0 ? (
+                      <TableRow>
+                        <TableCell colSpan={8} className="text-center text-muted-foreground">
+                          No agent call activity recorded yet.
+                        </TableCell>
+                      </TableRow>
+                    ) : (
+                      leaderboard.map((row) => (
+                        <TableRow key={row.agentName}>
+                          <TableCell className="font-medium">{row.agentName}</TableCell>
+                          <TableCell>{row.totalCalls}</TableCell>
+                          <TableCell>{row.connectedCalls}</TableCell>
+                          <TableCell>{row.connectRatePct}%</TableCell>
+                          <TableCell>{formatTimer(row.avgDurationSeconds)}</TableCell>
+                          <TableCell>{row.salesClosed}</TableCell>
+                          <TableCell>{row.followUps}</TableCell>
+                          <TableCell>
+                            {row.avgAiScore !== null ? `${row.avgAiScore}/5` : '—'}
+                          </TableCell>
+                        </TableRow>
+                      ))
+                    )}
+                  </TableBody>
+                </Table>
+              </CardContent>
+            </Card>
+          </TabsContent>
+
+          <TabsContent value="logs">
+            <Card>
+              <CardHeader>
+                <CardTitle>Recent Dialer Call Logs</CardTitle>
+              </CardHeader>
+              <CardContent>
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Agent</TableHead>
+                      <TableHead>Phone</TableHead>
+                      <TableHead>Product</TableHead>
+                      <TableHead>Status</TableHead>
+                      <TableHead>Disposition</TableHead>
+                      <TableHead>Duration</TableHead>
+                      <TableHead>Notes</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {callLogs.map((c) => (
+                      <TableRow key={c.id}>
+                        <TableCell className="text-xs font-medium">{c.agent_name}</TableCell>
+                        <TableCell className="text-xs">{c.customer_phone}</TableCell>
+                        <TableCell className="text-xs">{c.product}</TableCell>
+                        <TableCell className="text-xs">{c.call_status}</TableCell>
+                        <TableCell className="text-xs">{c.disposition}</TableCell>
+                        <TableCell className="text-xs">{formatTimer(c.duration_seconds)}</TableCell>
+                        <TableCell className="text-xs max-w-xs truncate">{c.notes || '—'}</TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              </CardContent>
+            </Card>
+          </TabsContent>
+
+          <TabsContent value="setup" className="grid gap-6 lg:grid-cols-2">
+            <Card>
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2">
+                  <Settings className="h-5 w-5 text-primary" /> Connect Cloud Dialer
+                </CardTitle>
+                <CardDescription>
+                  Configure Exotel, Knowlarity, Ozonetel, Tata Tele, Ameyo, Twilio, or Custom REST Dialer.
+                </CardDescription>
+              </CardHeader>
+              <CardContent>
+                <form onSubmit={handleSaveDialer} className="space-y-3">
+                  <div className="space-y-1">
+                    <Label>Dialer Connection Name</Label>
+                    <Input
+                      required
+                      value={dialerName}
+                      onChange={(e) => setDialerName(e.target.value)}
+                      placeholder="e.g., Primary Sales Dialer"
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label>Provider</Label>
+                    <Select value={provider} onValueChange={setProvider}>
+                      <SelectTrigger>
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent>
+                        <SelectItem value="exotel">Exotel</SelectItem>
+                        <SelectItem value="knowlarity">Knowlarity</SelectItem>
+                        <SelectItem value="ozonetel">Ozonetel</SelectItem>
+                        <SelectItem value="tatatele">Tata Tele</SelectItem>
+                        <SelectItem value="ameyo">Ameyo</SelectItem>
+                        <SelectItem value="twilio">Twilio</SelectItem>
+                        <SelectItem value="custom_rest">Custom REST / Webhook</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="space-y-1">
+                    <Label>Click-to-Call API Endpoint URL</Label>
+                    <Input
+                      value={apiEndpoint}
+                      onChange={(e) => setApiEndpoint(e.target.value)}
+                      placeholder="https://..."
+                    />
+                  </div>
+                  <div className="space-y-1">
+                    <Label>Caller ID / DID</Label>
+                    <Input
+                      value={callerId}
+                      onChange={(e) => setCallerId(e.target.value)}
+                      placeholder="+91..."
+                    />
+                  </div>
+                  <Button type="submit" className="w-full">
+                    Save Dialer Connection
+                  </Button>
+                </form>
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2">
+                  <Users className="h-5 w-5 text-primary" /> Agent Roster & Availability
+                </CardTitle>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <form onSubmit={handleSaveAgent} className="grid gap-3 sm:grid-cols-2">
+                  <Input
+                    required
+                    placeholder="Agent Name"
+                    value={newAgentName}
+                    onChange={(e) => setNewAgentName(e.target.value)}
+                  />
+                  <Input
+                    placeholder="Extension / Phone"
+                    value={newAgentExt}
+                    onChange={(e) => setNewAgentExt(e.target.value)}
+                  />
+                  <Select value={newAgentAvail} onValueChange={setNewAgentAvail}>
+                    <SelectTrigger>
+                      <SelectValue />
+                    </SelectTrigger>
+                    <SelectContent>
+                      <SelectItem value="online">Online</SelectItem>
+                      <SelectItem value="on-call">On Call</SelectItem>
+                      <SelectItem value="wrap-up">Wrap-Up</SelectItem>
+                      <SelectItem value="break">Break</SelectItem>
+                      <SelectItem value="offline">Offline</SelectItem>
+                    </SelectContent>
+                  </Select>
+                  <Input
+                    type="number"
+                    placeholder="Daily Call Target"
+                    value={newAgentTarget}
+                    onChange={(e) => setNewAgentTarget(e.target.value)}
+                  />
+                  <Button type="submit" className="sm:col-span-2">
+                    Add / Update Agent
+                  </Button>
+                </form>
+
+                <div className="space-y-2">
+                  {agents.map((a) => (
+                    <div key={a.id} className="flex items-center justify-between rounded border p-2 text-xs">
+                      <span className="font-medium">
+                        {a.agent_name} {a.extension ? `(Ext ${a.extension})` : ''}
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <Badge variant="outline">{a.availability}</Badge>
+                        <span className="text-muted-foreground">Target: {a.daily_call_target}</span>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </CardContent>
+            </Card>
+          </TabsContent>
+        </Tabs>
+      </main>
+    </div>
+  );
+}

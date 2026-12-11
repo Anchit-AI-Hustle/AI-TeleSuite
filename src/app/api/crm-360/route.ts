@@ -1,0 +1,295 @@
+import { NextRequest, NextResponse } from 'next/server';
+import { z } from 'zod';
+import { SESSION_COOKIE, sessionSecret, verifySessionToken } from '@/lib/auth/session';
+import { getCrmDb } from '@/lib/crm/db';
+import { normalizeCrmPhone } from '@/lib/crm-phone';
+
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+
+async function access(req: NextRequest) {
+  return verifySessionToken(req.cookies.get(SESSION_COOKIE)?.value, sessionSecret());
+}
+
+function reply(data: unknown, status = 200) {
+  return NextResponse.json(data, { status, headers: { 'Cache-Control': 'no-store' } });
+}
+
+export async function GET(req: NextRequest) {
+  const owner = await access(req);
+  if (!owner) return reply({ error: 'Sign in required' }, 401);
+
+  const leadId = req.nextUrl.searchParams.get('leadId');
+
+  try {
+    const q = await getCrmDb();
+    const [accounts, opportunities, subscriptions, tasks, events] = await Promise.all([
+      q`select * from ats_crm_accounts where owner_id=${owner} order by updated_at desc limit 200`,
+      leadId
+        ? q`select * from ats_crm_opportunities where owner_id=${owner} and lead_id=${leadId} order by updated_at desc limit 100`
+        : q`select * from ats_crm_opportunities where owner_id=${owner} order by updated_at desc limit 300`,
+      leadId
+        ? q`select * from ats_crm_subscriptions where owner_id=${owner} and lead_id=${leadId} order by updated_at desc limit 100`
+        : q`select * from ats_crm_subscriptions where owner_id=${owner} order by updated_at desc limit 300`,
+      leadId
+        ? q`select * from ats_crm_tasks where owner_id=${owner} and lead_id=${leadId} order by created_at desc limit 100`
+        : q`select * from ats_crm_tasks where owner_id=${owner} order by created_at desc limit 300`,
+      leadId
+        ? q`select * from ats_crm_events where owner_id=${owner} and lead_id=${leadId} order by created_at desc limit 100`
+        : q`select * from ats_crm_events where owner_id=${owner} order by created_at desc limit 200`,
+    ]);
+
+    return reply({ accounts, opportunities, subscriptions, tasks, events });
+  } catch {
+    return reply({ error: 'CRM 360 database unavailable' }, 503);
+  }
+}
+
+const accountInput = z.object({
+  kind: z.literal('account'),
+  name: z.string().trim().min(1).max(160),
+  accountType: z.enum(['individual', 'household', 'corporate']).default('individual'),
+  industry: z.string().trim().max(120).default(''),
+  city: z.string().trim().max(100).default(''),
+  website: z.string().trim().max(200).default(''),
+  notes: z.string().trim().max(1000).default(''),
+});
+
+const opportunityInput = z.object({
+  kind: z.literal('opportunity'),
+  leadId: z.string().uuid(),
+  accountId: z.string().uuid().optional().nullable(),
+  product: z.string().trim().min(1).max(100),
+  title: z.string().trim().min(1).max(160),
+  dealValue: z.number().min(0).max(100000000).default(0),
+  currency: z.string().trim().max(10).default('INR'),
+  probability: z.number().int().min(0).max(100).default(30),
+  stage: z
+    .enum(['discovery', 'proposal', 'negotiation', 'closed-won', 'closed-lost'])
+    .default('discovery'),
+  isCrossSell: z.boolean().default(false),
+  expectedCloseDate: z.string().optional().nullable(),
+});
+
+const subscriptionInput = z.object({
+  kind: z.literal('subscription'),
+  leadId: z.string().uuid(),
+  product: z.string().trim().min(1).max(100),
+  planName: z.string().trim().min(1).max(120),
+  status: z.enum(['active', 'expiring', 'expired', 'cancelled']).default('active'),
+  amount: z.number().min(0).max(100000000).default(0),
+  currency: z.string().trim().max(10).default('INR'),
+  startedAt: z.string().optional().nullable(),
+  renewalDate: z.string().optional().nullable(),
+  externalSubscriptionId: z.string().trim().max(120).default(''),
+});
+
+const taskInput = z.object({
+  kind: z.literal('task'),
+  leadId: z.string().uuid().optional().nullable(),
+  product: z.string().trim().min(1).max(100).default('General'),
+  title: z.string().trim().min(1).max(200),
+  description: z.string().trim().max(1000).default(''),
+  priority: z.enum(['high', 'medium', 'low']).default('medium'),
+  assignedAgent: z.string().trim().max(120).default(''),
+  dueAt: z.string().optional().nullable(),
+});
+
+const bulkLeadsInput = z.object({
+  kind: z.literal('bulk_leads'),
+  product: z.string().trim().min(1).max(100),
+  rows: z
+    .array(
+      z.object({
+        name: z.string().trim().default(''),
+        phone: z.string().trim().default(''),
+        source: z.string().trim().default('CSV Import'),
+        consent: z.boolean().default(false),
+        email: z.string().trim().default(''),
+        city: z.string().trim().default(''),
+        language: z.string().trim().default(''),
+        cohort: z.string().trim().default(''),
+        plan: z.string().trim().default(''),
+        company: z.string().trim().default(''),
+        profession: z.string().trim().default(''),
+      })
+    )
+    .min(1)
+    .max(500),
+});
+
+const postSchema = z.discriminatedUnion('kind', [
+  accountInput,
+  opportunityInput,
+  subscriptionInput,
+  taskInput,
+  bulkLeadsInput,
+]);
+
+export async function POST(req: NextRequest) {
+  const owner = await access(req);
+  if (!owner) return reply({ error: 'Sign in required' }, 401);
+  if (req.headers.get('origin') !== req.nextUrl.origin) {
+    return reply({ error: 'Invalid origin' }, 403);
+  }
+
+  const parsed = postSchema.safeParse(await req.json().catch(() => null));
+  if (!parsed.success) {
+    return reply(
+      { error: parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ') },
+      400
+    );
+  }
+
+  const d = parsed.data;
+  try {
+    const q = await getCrmDb();
+
+    if (d.kind === 'account') {
+      const rows = await q`
+        insert into ats_crm_accounts (owner_id, name, account_type, industry, city, website, notes)
+        values (${owner}, ${d.name}, ${d.accountType}, ${d.industry}, ${d.city}, ${d.website}, ${d.notes})
+        returning *
+      `;
+      return reply({ account: rows[0] }, 201);
+    }
+
+    if (d.kind === 'opportunity') {
+      const rows = await q`
+        insert into ats_crm_opportunities (owner_id, lead_id, account_id, product, title, deal_value, currency, probability, stage, is_cross_sell, expected_close_date)
+        values (${owner}, ${d.leadId}, ${d.accountId ?? null}, ${d.product}, ${d.title}, ${d.dealValue}, ${d.currency}, ${d.probability}, ${d.stage}, ${d.isCrossSell}, ${d.expectedCloseDate || null})
+        returning *
+      `;
+      await q`
+        insert into ats_crm_events (owner_id, lead_id, kind, detail)
+        values (${owner}, ${d.leadId}, 'opportunity_created', ${JSON.stringify({ title: d.title, product: d.product, dealValue: d.dealValue, isCrossSell: d.isCrossSell })}::jsonb)
+      `;
+      return reply({ opportunity: rows[0] }, 201);
+    }
+
+    if (d.kind === 'subscription') {
+      const rows = await q`
+        insert into ats_crm_subscriptions (owner_id, lead_id, product, plan_name, status, amount, currency, started_at, renewal_date, external_subscription_id)
+        values (${owner}, ${d.leadId}, ${d.product}, ${d.planName}, ${d.status}, ${d.amount}, ${d.currency}, ${d.startedAt || null}, ${d.renewalDate || null}, ${d.externalSubscriptionId})
+        returning *
+      `;
+      await q`
+        insert into ats_crm_events (owner_id, lead_id, kind, detail)
+        values (${owner}, ${d.leadId}, 'subscription_recorded', ${JSON.stringify({ product: d.product, planName: d.planName, status: d.status })}::jsonb)
+      `;
+      return reply({ subscription: rows[0] }, 201);
+    }
+
+    if (d.kind === 'task') {
+      const rows = await q`
+        insert into ats_crm_tasks (owner_id, lead_id, product, title, description, priority, assigned_agent, due_at, source)
+        values (${owner}, ${d.leadId ?? null}, ${d.product}, ${d.title}, ${d.description}, ${d.priority}, ${d.assignedAgent}, ${d.dueAt || null}, 'manual')
+        returning *
+      `;
+      if (d.leadId) {
+        await q`
+          insert into ats_crm_events (owner_id, lead_id, kind, detail)
+          values (${owner}, ${d.leadId}, 'task_created', ${JSON.stringify({ title: d.title, priority: d.priority })}::jsonb)
+        `;
+      }
+      return reply({ task: rows[0] }, 201);
+    }
+
+    // Bulk lead import with strict phone validation & deduplication
+    let inserted = 0;
+    let duplicates = 0;
+    const errors: Array<{ row: number; name: string; phone: string; reason: string }> = [];
+
+    for (let i = 0; i < d.rows.length; i++) {
+      const row = d.rows[i];
+      const canonical = normalizeCrmPhone(row.phone);
+      if (!row.name || row.name.length < 2) {
+        errors.push({ row: i + 1, name: row.name, phone: row.phone, reason: 'Missing or invalid name' });
+        continue;
+      }
+      if (!canonical) {
+        errors.push({ row: i + 1, name: row.name, phone: row.phone, reason: 'Invalid phone number' });
+        continue;
+      }
+      const details = {
+        email: row.email,
+        city: row.city,
+        language: row.language,
+        cohort: row.cohort,
+        plan: row.plan,
+        company: row.company,
+        profession: row.profession,
+      };
+      const res = await q`
+        insert into ats_crm_leads (owner_id, name, phone, product, source, consent, stage, details)
+        values (${owner}, ${row.name}, ${canonical}, ${d.product}, ${row.source || 'CSV Import'}, ${row.consent}, 'new', ${JSON.stringify(details)}::jsonb)
+        on conflict (owner_id, phone, product) do nothing
+        returning id
+      `;
+      if (res.length) {
+        inserted++;
+      } else {
+        duplicates++;
+      }
+    }
+
+    return reply({ inserted, duplicates, errors }, 201);
+  } catch {
+    return reply({ error: 'CRM 360 operation failed' }, 503);
+  }
+}
+
+const patchSchema = z.discriminatedUnion('kind', [
+  z.object({
+    kind: z.literal('task'),
+    id: z.string().uuid(),
+    status: z.enum(['open', 'in-progress', 'completed', 'cancelled']),
+  }),
+  z.object({
+    kind: z.literal('opportunity'),
+    id: z.string().uuid(),
+    stage: z.enum(['discovery', 'proposal', 'negotiation', 'closed-won', 'closed-lost']),
+    probability: z.number().int().min(0).max(100).optional(),
+  }),
+  z.object({
+    kind: z.literal('archive_lead'),
+    id: z.string().uuid(),
+    archived: z.boolean(),
+  }),
+]);
+
+export async function PATCH(req: NextRequest) {
+  const owner = await access(req);
+  if (!owner) return reply({ error: 'Sign in required' }, 401);
+  if (req.headers.get('origin') !== req.nextUrl.origin) {
+    return reply({ error: 'Invalid origin' }, 403);
+  }
+
+  const parsed = patchSchema.safeParse(await req.json().catch(() => null));
+  if (!parsed.success) return reply({ error: 'Invalid update payload' }, 400);
+
+  const d = parsed.data;
+  try {
+    const q = await getCrmDb();
+    if (d.kind === 'task') {
+      await q`update ats_crm_tasks set status=${d.status}, updated_at=now() where owner_id=${owner} and id=${d.id}`;
+      return reply({ ok: true });
+    }
+    if (d.kind === 'opportunity') {
+      await q`
+        update ats_crm_opportunities
+        set stage=${d.stage}, probability=coalesce(${d.probability ?? null}, probability), updated_at=now()
+        where owner_id=${owner} and id=${d.id}
+      `;
+      return reply({ ok: true });
+    }
+    await q`
+      update ats_crm_leads
+      set archived_at=${d.archived ? new Date().toISOString() : null}, updated_at=now()
+      where owner_id=${owner} and id=${d.id}
+    `;
+    return reply({ ok: true });
+  } catch {
+    return reply({ error: 'Update failed' }, 503);
+  }
+}

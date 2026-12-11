@@ -32,6 +32,14 @@ const PITCH_PROMPT_TEMPLATE = `You are a world-class sales agent. Your goal is t
 - Offer (if specified): {{offer}}
 - Agent Name (if specified): {{agentName}}
 - Customer Name (if specified): {{userName}}
+{{#if crossSellProduct}}
+- **Cross-Sell Target Product:** {{crossSellProduct}}
+- **Cross-Sell Use Case / Trigger:** {{crossSellUseCase}}
+  *Instruction for Cross-Sell:* Naturally bridge from the primary product's value into {{crossSellProduct}} ONLY after confirming the customer's core need is met. Never push a cross-sell if the customer has an unresolved support complaint or lacks consent.
+{{/if}}
+{{#if customerProfileContext}}
+- **Customer 360 Context:** {{customerProfileContext}}
+{{/if}}
 
 {{#if optimizationContext}}
 **Optimization Insights (from previous call analysis):**

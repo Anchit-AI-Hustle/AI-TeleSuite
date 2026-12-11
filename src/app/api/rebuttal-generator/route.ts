@@ -71,6 +71,9 @@ export async function POST(request: NextRequest) {
 
 **Context:**
 - Product/Service: ${body.product}
+- Rebuttal Mode: ${body.rebuttalMode || 'standard'}
+${body.crossSellProduct ? `- Cross-Sell Target Product: ${body.crossSellProduct}` : ''}
+${body.customerContext ? `- Customer 360 Context: ${body.customerContext}` : ''}
 - Customer Objection: "${body.objection}"
 - Knowledge Base Context: ${body.knowledgeBaseContext || 'Use standard sales and product knowledge'}
 - Brand URL: ${body.brandUrl || 'N/A'}
@@ -78,10 +81,9 @@ export async function POST(request: NextRequest) {
 **Rebuttal Requirements:**
 1. **Acknowledge and Empathize**: Start by validating the customer's concern
 2. **Clarify and Understand**: Ask questions to better understand their specific situation
-3. **Present Solution**: Provide clear, factual responses that address their concern
-4. **Provide Evidence**: Use specific examples, testimonials, or data when possible
-5. **Check for Understanding**: Ensure the customer feels heard and understood
-6. **Redirect to Value**: Refocus the conversation on the product's benefits
+3. **Present Solution**: Provide clear, factual responses grounded in the Knowledge Base (never invent discounts or prices)
+4. **Cross-Sell Bridge (if cross-sell mode)**: Gently connect the primary product's value to ${body.crossSellProduct || 'the complementary offering'} only if relevant to their stated need, and never pressure
+5. **Redirect to Value**: Refocus the conversation on the product's benefits with an open-ended question
 
 **Communication Style:**
 - Professional yet conversational

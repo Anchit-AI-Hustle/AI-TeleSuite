@@ -8,7 +8,8 @@ import {
     Home, Lightbulb, MessageSquareReply, LayoutDashboard, Database, BookOpen, 
     ListChecks, Mic2, AreaChart, UserCircle, FileSearch, BarChart3, 
     Presentation, ListTree, Voicemail, Ear, Users as UsersIcon, BarChartHorizontalIcon,
-    Briefcase, Headset, FileLock2, BarChartBig, Activity, ChevronDown, DownloadCloud, PieChart, ShoppingBag, CodeSquare, Workflow
+    Briefcase, Headset, FileLock2, BarChartBig, Activity, ChevronDown, DownloadCloud, PieChart, ShoppingBag, CodeSquare, Workflow,
+    PhoneCall, Sparkles, AlertTriangle, CheckCircle2
 } from "lucide-react";
 import { useActivityLogger } from '@/hooks/use-activity-logger';
 import { useKnowledgeBase } from '@/hooks/use-knowledge-base';
@@ -57,6 +58,46 @@ const getNumber = (value: unknown): number | undefined =>
 
 // Order matches the new sidebar navigation with dashboards after respective features
 const featureWidgetsConfig: FeatureWidgetConfig[] = [
+  {
+    href: "/revenue-operations",
+    icon: UsersIcon,
+    title: "CRM & Revenue Operations",
+    description: "Manage leads, accounts, opportunities, subscriptions & anomaly alerts.",
+    dataFetcher: () => ({
+      stats: [{ label: "Relational CRM", value: "360°", icon: UsersIcon }],
+      lastActivity: "Contacts, pipeline & anomaly alerts"
+    })
+  },
+  {
+    href: "/telecalling-operations",
+    icon: PhoneCall,
+    title: "Dialer & Agent Console",
+    description: "Cloud dialer sync, smart dial queue, call timer & agent leaderboard.",
+    dataFetcher: () => ({
+      stats: [{ label: "Dialer Sync", value: "Live", icon: PhoneCall }],
+      lastActivity: "Agent-wise calling & dispositions"
+    })
+  },
+  {
+    href: "/call-automation",
+    icon: Workflow,
+    title: "Automated Call Ingestion",
+    description: "Auto-score & transcribe Drive folder or Dialer feed recordings.",
+    dataFetcher: () => ({
+      stats: [{ label: "Ingestion Pipeline", value: "Auto", icon: Workflow }],
+      lastActivity: "Drive folders, dialer URLs & webhooks"
+    })
+  },
+  {
+    href: "/creative-studio",
+    icon: Sparkles,
+    title: "Creative & Asset Studio",
+    description: "Brand-scoped WhatsApp cards, HTML email mailers & renewal creatives.",
+    dataFetcher: () => ({
+      stats: [{ label: "Lifecycle OS", value: "PNG/HTML", icon: Sparkles }],
+      lastActivity: "Brand-accurate campaign assets"
+    })
+  },
   {
     href: "/products",
     icon: ShoppingBag,
@@ -404,15 +445,54 @@ const featureWidgetsConfig: FeatureWidgetConfig[] = [
 ];
 
 
+interface LiveCommandMetrics {
+  eligibleLeads: number;
+  consentedLeads: number;
+  wonConversions: number;
+  dialerCalls: number;
+  openAlerts: number;
+}
+
 export default function HomePage() {
   const { activities } = useActivityLogger();
   const { files: knowledgeBaseFiles } = useKnowledgeBase();
   const { availableProducts } = useProductContext();
   const { logFeature } = useFeatureLogger();
   const [isClient, setIsClient] = useState(false);
+  const [liveMetrics, setLiveMetrics] = useState<LiveCommandMetrics | null>(null);
 
   useEffect(() => {
     setIsClient(true);
+    let active = true;
+    const loadLiveMetrics = async () => {
+      try {
+        const [crmRes, dialerRes, alertsRes] = await Promise.all([
+          fetch("/api/revenue-crm").catch(() => null),
+          fetch("/api/dialer").catch(() => null),
+          fetch("/api/crm-alerts").catch(() => null),
+        ]);
+        if (!active) return;
+        const crmJson = crmRes && crmRes.ok ? await crmRes.json() : null;
+        const dialerJson = dialerRes && dialerRes.ok ? await dialerRes.json() : null;
+        const alertsJson = alertsRes && alertsRes.ok ? await alertsRes.json() : null;
+
+        const leads = Array.isArray(crmJson?.leads) ? crmJson.leads : [];
+        const eligibleLeads = leads.filter((l: { status?: string }) => l.status !== "archived").length;
+        const consentedLeads = leads.filter((l: { whatsapp_consent?: boolean; email?: string }) => Boolean(l.whatsapp_consent || l.email)).length;
+        const wonConversions = leads.filter((l: { status?: string }) => l.status === "won").length;
+        const dialerCalls = Array.isArray(dialerJson?.callLogs) ? dialerJson.callLogs.length : 0;
+        const openAlerts = Array.isArray(alertsJson?.alerts)
+          ? alertsJson.alerts.filter((a: { status?: string }) => a.status === "open").length
+          : 0;
+
+        setLiveMetrics({ eligibleLeads, consentedLeads, wonConversions, dialerCalls, openAlerts });
+      } catch {
+        // Keep null when unauthenticated or DB unavailable
+      }
+    };
+    void loadLiveMetrics();
+    return () => { active = false; };
+  }, []);
     // Log page view
     logFeature({
       featureName: 'HomePage',
@@ -471,55 +551,81 @@ export default function HomePage() {
               </CardDescription>
             </CardHeader>
             {isClient && homeOverviewData ? (
-                 <CardContent className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 pt-2 pb-6">
-                    {homeOverviewData.stats.map((stat, index) => {
-                        const StatIcon = stat.icon;
-                        return (
-                            <div 
-                              key={index} 
-                              className="flex items-center p-3 bg-background/50 rounded-lg shadow-xs border border-border/50 cursor-pointer hover:bg-background/70 transition-colors"
-                              onClick={() => {
-                                logFeature({
-                                  featureName: 'OverviewStat',
-                                  moduleType: 'component',
-                                  action: 'interaction',
-                                  details: {
-                                    statLabel: stat.label,
-                                    statValue: stat.value,
-                                    statIndex: index,
-                                  }
-                                });
-                              }}
-                            >
-                                <StatIcon className="mr-3 h-6 w-6 text-primary" />
-                                <div>
-                                    <p className="text-2xl font-semibold text-foreground">{stat.value}</p>
-                                    <p className="text-xs text-muted-foreground">{stat.label}</p>
-                                </div>
-                            </div>
-                        );
-                    })}
-                    <div 
-                      className="flex items-center p-3 bg-background/50 rounded-lg shadow-xs border border-border/50 col-span-1 sm:col-span-2 lg:col-span-1 lg:col-start-3 cursor-pointer hover:bg-background/70 transition-colors"
-                      onClick={() => {
-                        logFeature({
-                          featureName: 'SystemStatus',
-                          moduleType: 'component',
-                          action: 'interaction',
-                          details: {
-                            lastActivity: homeOverviewData.lastActivity,
-                            hasActivity: activities.length > 0,
-                          }
-                        });
-                      }}
-                    >
-                        <Activity className="mr-3 h-6 w-6 text-primary" />
-                         <div>
-                            <p className="text-sm font-medium text-foreground truncate" title={homeOverviewData.lastActivity}>{homeOverviewData.lastActivity}</p>
-                            <p className="text-xs text-muted-foreground">System Status</p>
-                        </div>
-                    </div>
-                </CardContent>
+                 <CardContent className="space-y-4 pt-2 pb-6">
+                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                     {homeOverviewData.stats.map((stat, index) => {
+                         const StatIcon = stat.icon;
+                         return (
+                             <div 
+                               key={index} 
+                               className="flex items-center p-3 bg-background/50 rounded-lg shadow-xs border border-border/50 cursor-pointer hover:bg-background/70 transition-colors"
+                               onClick={() => {
+                                 logFeature({
+                                   featureName: 'OverviewStat',
+                                   moduleType: 'component',
+                                   action: 'interaction',
+                                   details: {
+                                     statLabel: stat.label,
+                                     statValue: stat.value,
+                                     statIndex: index,
+                                   }
+                                 });
+                               }}
+                             >
+                                 <StatIcon className="mr-3 h-6 w-6 text-primary" />
+                                 <div>
+                                     <p className="text-2xl font-semibold text-foreground">{stat.value}</p>
+                                     <p className="text-xs text-muted-foreground">{stat.label}</p>
+                                 </div>
+                             </div>
+                         );
+                     })}
+                     <div 
+                       className="flex items-center p-3 bg-background/50 rounded-lg shadow-xs border border-border/50 col-span-1 sm:col-span-2 lg:col-span-1 lg:col-start-3 cursor-pointer hover:bg-background/70 transition-colors"
+                       onClick={() => {
+                         logFeature({
+                           featureName: 'SystemStatus',
+                           moduleType: 'component',
+                           action: 'interaction',
+                           details: {
+                             lastActivity: homeOverviewData.lastActivity,
+                             hasActivity: activities.length > 0,
+                           }
+                         });
+                       }}
+                     >
+                         <Activity className="mr-3 h-6 w-6 text-primary" />
+                          <div>
+                             <p className="text-sm font-medium text-foreground truncate" title={homeOverviewData.lastActivity}>{homeOverviewData.lastActivity}</p>
+                             <p className="text-xs text-muted-foreground">System Status</p>
+                         </div>
+                     </div>
+                   </div>
+                   {liveMetrics && (
+                     <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 pt-2 border-t border-border/40">
+                       <div className="p-2.5 rounded-md bg-background/60 border border-border/50">
+                         <p className="text-xs text-muted-foreground flex items-center gap-1"><UsersIcon className="h-3.5 w-3.5" /> Eligible Leads</p>
+                         <p className="text-xl font-bold">{liveMetrics.eligibleLeads}</p>
+                       </div>
+                       <div className="p-2.5 rounded-md bg-background/60 border border-border/50">
+                         <p className="text-xs text-muted-foreground flex items-center gap-1"><CheckCircle2 className="h-3.5 w-3.5 text-emerald-600" /> Consented</p>
+                         <p className="text-xl font-bold">{liveMetrics.consentedLeads}</p>
+                       </div>
+                       <div className="p-2.5 rounded-md bg-background/60 border border-border/50">
+                         <p className="text-xs text-muted-foreground flex items-center gap-1"><Briefcase className="h-3.5 w-3.5 text-primary" /> Won Deals</p>
+                         <p className="text-xl font-bold">{liveMetrics.wonConversions}</p>
+                       </div>
+                       <div className="p-2.5 rounded-md bg-background/60 border border-border/50">
+                         <p className="text-xs text-muted-foreground flex items-center gap-1"><PhoneCall className="h-3.5 w-3.5 text-blue-600" /> Dialer Calls</p>
+                         <p className="text-xl font-bold">{liveMetrics.dialerCalls}</p>
+                       </div>
+                       <div className="p-2.5 rounded-md bg-background/60 border border-border/50">
+                         <p className="text-xs text-muted-foreground flex items-center gap-1"><AlertTriangle className="h-3.5 w-3.5 text-amber-600" /> Open Alerts</p>
+                         <p className="text-xl font-bold">{liveMetrics.openAlerts}</p>
+                       </div>
+                     </div>
+                   )}
+                 </CardContent>
             ) : (
                 <CardContent className="pt-2 pb-6">
                     <Skeleton className="h-10 w-3/4" />

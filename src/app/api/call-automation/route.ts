@@ -1,0 +1,397 @@
+import { NextRequest, NextResponse } from 'next/server';
+import crypto from 'node:crypto';
+import { z } from 'zod';
+import { SESSION_COOKIE, sessionSecret, verifySessionToken } from '@/lib/auth/session';
+import { getCrmDb, type NeonQueryFn } from '@/lib/crm/db';
+import {
+  buildDriveDownloadUrl,
+  extractGoogleDriveFolderId,
+  parseDialerFeedPayload,
+  type ParsedDialerRecording,
+} from '@/lib/automation/drive-parser';
+import { normalizeCrmPhone } from '@/lib/crm-phone';
+import { scoreCall } from '@/ai/flows/call-scoring';
+
+export const runtime = 'nodejs';
+export const dynamic = 'force-dynamic';
+export const maxDuration = 60;
+
+async function access(req: NextRequest) {
+  return verifySessionToken(req.cookies.get(SESSION_COOKIE)?.value, sessionSecret());
+}
+
+function reply(data: unknown, status = 200) {
+  return NextResponse.json(data, { status, headers: { 'Cache-Control': 'no-store' } });
+}
+
+export async function processSingleRecordingJob(params: {
+  q: NeonQueryFn;
+  ownerId: string;
+  sourceId: string | null;
+  product: string;
+  recording: ParsedDialerRecording;
+  autoScore: boolean;
+  autoCreateTask: boolean;
+  productContext?: string;
+}) {
+  const { q, ownerId, sourceId, product, recording, autoScore, autoCreateTask, productContext } =
+    params;
+
+  // Deduplicate by external_file_id for this owner
+  if (recording.externalFileId) {
+    const existing = await q`
+      select id from ats_automation_jobs
+      where owner_id=${ownerId} and external_file_id=${recording.externalFileId}
+      limit 1
+    `;
+    if (existing.length > 0) {
+      return { skipped: true, reason: 'duplicate', jobId: existing[0].id as string };
+    }
+  }
+
+  // Match CRM lead by normalized phone if available
+  let matchedLeadId: string | null = null;
+  const canonicalPhone = recording.callerPhone ? normalizeCrmPhone(recording.callerPhone) : null;
+  if (canonicalPhone) {
+    const leads = await q`
+      select id from ats_crm_leads
+      where owner_id=${ownerId} and phone=${canonicalPhone} and product=${product}
+      limit 1
+    `;
+    if (leads.length > 0) {
+      matchedLeadId = leads[0].id as string;
+    } else {
+      const anyProductLead = await q`
+        select id from ats_crm_leads
+        where owner_id=${ownerId} and phone=${canonicalPhone}
+        limit 1
+      `;
+      if (anyProductLead.length > 0) matchedLeadId = anyProductLead[0].id as string;
+    }
+  }
+
+  const inserted = await q`
+    insert into ats_automation_jobs (
+      owner_id, source_id, external_file_id, file_name, audio_url, caller_phone, agent_name, product, status, matched_lead_id
+    ) values (
+      ${ownerId}, ${sourceId}, ${recording.externalFileId}, ${recording.fileName}, ${recording.audioUrl},
+      ${canonicalPhone || recording.callerPhone}, ${recording.agentName}, ${product},
+      ${autoScore ? 'scoring' : 'queued'}, ${matchedLeadId}
+    )
+    returning id
+  `;
+  const jobId = inserted[0].id as string;
+
+  if (!autoScore) {
+    return { skipped: false, jobId, status: 'queued' };
+  }
+
+  if (!process.env.GOOGLE_API_KEY) {
+    await q`
+      update ats_automation_jobs
+      set status='failed', error_message='GOOGLE_API_KEY not configured on server'
+      where id=${jobId}
+    `;
+    return { skipped: false, jobId, status: 'failed', error: 'GOOGLE_API_KEY not configured' };
+  }
+
+  try {
+    const scoreResult = await scoreCall({
+      product,
+      agentName: recording.agentName || undefined,
+      audioUrl: recording.audioUrl,
+      productContext,
+    });
+
+    await q`
+      update ats_automation_jobs
+      set status='completed',
+          overall_score=${scoreResult.overallScore},
+          call_categorisation=${scoreResult.callCategorisation},
+          disposition=${scoreResult.callDisposition},
+          conversion_readiness=${scoreResult.conversionReadiness},
+          transcript=${scoreResult.transcript},
+          analysis_json=${JSON.stringify({
+            summary: scoreResult.summary,
+            strengths: scoreResult.strengths,
+            areasForImprovement: scoreResult.areasForImprovement,
+            redFlags: scoreResult.redFlags,
+            evidence: scoreResult.evidence,
+            metricScores: scoreResult.metricScores,
+          })}::jsonb,
+          completed_at=now()
+      where id=${jobId}
+    `;
+
+    if (sourceId) {
+      await q`update ats_ingestion_sources set last_call_at=now(), last_error='', updated_at=now() where id=${sourceId}`;
+    }
+
+    if (matchedLeadId) {
+      await q`
+        insert into ats_crm_events (owner_id, lead_id, kind, detail)
+        values (
+          ${ownerId}, ${matchedLeadId}, 'call_scored',
+          ${JSON.stringify({
+            jobId,
+            fileName: recording.fileName,
+            overallScore: scoreResult.overallScore,
+            disposition: scoreResult.callDisposition,
+            conversionReadiness: scoreResult.conversionReadiness,
+          })}::jsonb
+        )
+      `;
+
+      const followUpDispositions = [
+        'Callback Requested',
+        'Follow-up Required',
+        'Wants More Information',
+        'Interested',
+        'Busy',
+      ];
+      if (autoCreateTask && followUpDispositions.includes(scoreResult.callDisposition)) {
+        await q`
+          insert into ats_crm_tasks (owner_id, lead_id, product, title, description, priority, assigned_agent, source)
+          values (
+            ${ownerId}, ${matchedLeadId}, ${product},
+            ${`Follow-up: ${scoreResult.callDisposition} (${recording.fileName})`},
+            ${scoreResult.summary},
+            ${scoreResult.conversionReadiness === 'High' ? 'high' : 'medium'},
+            ${recording.agentName},
+            'call_automation'
+          )
+        `;
+      }
+    }
+
+    return {
+      skipped: false,
+      jobId,
+      status: 'completed',
+      overallScore: scoreResult.overallScore,
+      disposition: scoreResult.callDisposition,
+    };
+  } catch (err) {
+    const message = err instanceof Error ? err.message : 'Scoring failed';
+    await q`
+      update ats_automation_jobs
+      set status='failed', error_message=${message.slice(0, 500)}
+      where id=${jobId}
+    `;
+    if (sourceId) {
+      await q`update ats_ingestion_sources set last_error=${message.slice(0, 300)}, updated_at=now() where id=${sourceId}`;
+    }
+    return { skipped: false, jobId, status: 'failed', error: message };
+  }
+}
+
+export async function GET(req: NextRequest) {
+  const owner = await access(req);
+  if (!owner) return reply({ error: 'Sign in required' }, 401);
+
+  try {
+    const q = await getCrmDb();
+    const [sources, jobs] = await Promise.all([
+      q`select * from ats_ingestion_sources where owner_id=${owner} order by created_at desc limit 50`,
+      q`select * from ats_automation_jobs where owner_id=${owner} order by created_at desc limit 100`,
+    ]);
+    return reply({ sources, jobs });
+  } catch {
+    return reply({ error: 'Call automation database unavailable' }, 503);
+  }
+}
+
+const createSourceSchema = z.object({
+  action: z.literal('create_source'),
+  name: z.string().trim().min(1).max(120),
+  sourceType: z.enum(['google_drive', 'dialer_feed', 'webhook']),
+  sourceUrl: z.string().trim().max(500).default(''),
+  product: z.string().trim().min(1).max(100),
+  autoTranscribe: z.boolean().default(true),
+  autoScore: z.boolean().default(true),
+  autoCreateTask: z.boolean().default(true),
+  autoDraftMessage: z.boolean().default(false),
+});
+
+const syncSourceSchema = z.object({
+  action: z.literal('sync_source'),
+  sourceId: z.string().uuid(),
+});
+
+const ingestSingleSchema = z.object({
+  action: z.literal('ingest_and_score'),
+  sourceId: z.string().uuid().optional().nullable(),
+  product: z.string().trim().min(1).max(100),
+  fileName: z.string().trim().min(1).max(200),
+  audioUrl: z.string().url(),
+  callerPhone: z.string().trim().max(40).default(''),
+  agentName: z.string().trim().max(100).default(''),
+  productContext: z.string().max(30000).optional(),
+});
+
+const postSchema = z.discriminatedUnion('action', [
+  createSourceSchema,
+  syncSourceSchema,
+  ingestSingleSchema,
+]);
+
+export async function POST(req: NextRequest) {
+  const owner = await access(req);
+  if (!owner) return reply({ error: 'Sign in required' }, 401);
+  if (req.headers.get('origin') !== req.nextUrl.origin) {
+    return reply({ error: 'Invalid origin' }, 403);
+  }
+
+  const parsed = postSchema.safeParse(await req.json().catch(() => null));
+  if (!parsed.success) {
+    return reply(
+      { error: parsed.error.issues.map((i) => `${i.path.join('.')}: ${i.message}`).join('; ') },
+      400
+    );
+  }
+
+  const d = parsed.data;
+  try {
+    const q = await getCrmDb();
+
+    if (d.action === 'create_source') {
+      let folderId = '';
+      if (d.sourceType === 'google_drive') {
+        const extracted = extractGoogleDriveFolderId(d.sourceUrl);
+        if (!extracted) {
+          return reply({ error: 'Enter a valid Google Drive folder URL or Folder ID.' }, 400);
+        }
+        folderId = extracted;
+      } else if (d.sourceType === 'dialer_feed' && !d.sourceUrl.startsWith('http')) {
+        return reply({ error: 'Enter a valid http(s) Dialer feed URL.' }, 400);
+      }
+
+      const secret = crypto.randomBytes(16).toString('hex');
+      const rows = await q`
+        insert into ats_ingestion_sources (
+          owner_id, name, source_type, source_url, folder_id, product,
+          auto_transcribe, auto_score, auto_create_task, auto_draft_message, webhook_secret
+        ) values (
+          ${owner}, ${d.name}, ${d.sourceType}, ${d.sourceUrl}, ${folderId}, ${d.product},
+          ${d.autoTranscribe}, ${d.autoScore}, ${d.autoCreateTask}, ${d.autoDraftMessage}, ${secret}
+        )
+        returning *
+      `;
+      return reply({ source: rows[0] }, 201);
+    }
+
+    if (d.action === 'ingest_and_score') {
+      const result = await processSingleRecordingJob({
+        q,
+        ownerId: owner,
+        sourceId: d.sourceId ?? null,
+        product: d.product,
+        recording: {
+          externalFileId: d.audioUrl,
+          fileName: d.fileName,
+          audioUrl: d.audioUrl,
+          callerPhone: d.callerPhone,
+          agentName: d.agentName,
+        },
+        autoScore: true,
+        autoCreateTask: true,
+        productContext: d.productContext,
+      });
+      return reply(result, 201);
+    }
+
+    // sync_source
+    const sources = await q`
+      select * from ats_ingestion_sources where owner_id=${owner} and id=${d.sourceId} limit 1
+    `;
+    const source = sources[0];
+    if (!source) return reply({ error: 'Source not found' }, 404);
+
+    let discovered: ParsedDialerRecording[] = [];
+    if (source.source_type === 'google_drive') {
+      const driveKey = process.env.GOOGLE_DRIVE_API_KEY || process.env.GOOGLE_API_KEY;
+      if (!driveKey) {
+        return reply(
+          {
+            error:
+              'GOOGLE_DRIVE_API_KEY or GOOGLE_API_KEY is required for direct Drive folder polling. You can also use the Webhook URL with Google Apps Script.',
+          },
+          400
+        );
+      }
+      const query = `'${source.folder_id}' in parents and trashed = false`;
+      const apiUrl = `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(query)}&fields=files(id,name,mimeType,createdTime)&orderBy=createdTime desc&pageSize=25&key=${encodeURIComponent(driveKey)}`;
+      const res = await fetch(apiUrl);
+      if (!res.ok) {
+        const msg = `Google Drive API HTTP ${res.status}. Ensure the folder is shared ("Anyone with the link can view") or use the Webhook trigger.`;
+        await q`update ats_ingestion_sources set last_synced_at=now(), last_error=${msg}, updated_at=now() where id=${source.id}`;
+        return reply({ error: msg }, 400);
+      }
+      const payload = (await res.json()) as {
+        files?: Array<{ id: string; name: string; mimeType?: string }>;
+      };
+      discovered = (payload.files || [])
+        .filter((f) => (f.mimeType || '').startsWith('audio/') || /\.(mp3|wav|m4a|ogg|aac|webm)$/i.test(f.name))
+        .map((f) => ({
+          externalFileId: f.id,
+          fileName: f.name,
+          audioUrl: buildDriveDownloadUrl(f.id),
+          callerPhone: '',
+          agentName: '',
+        }));
+    } else if (source.source_type === 'dialer_feed') {
+      const res = await fetch(String(source.source_url));
+      if (!res.ok) {
+        const msg = `Dialer feed HTTP ${res.status}`;
+        await q`update ats_ingestion_sources set last_synced_at=now(), last_error=${msg}, updated_at=now() where id=${source.id}`;
+        return reply({ error: msg }, 400);
+      }
+      const json = await res.json().catch(() => null);
+      discovered = parseDialerFeedPayload(json);
+    }
+
+    await q`update ats_ingestion_sources set last_synced_at=now(), last_error='', updated_at=now() where id=${source.id}`;
+
+    const results = [];
+    for (const rec of discovered.slice(0, 10)) {
+      const r = await processSingleRecordingJob({
+        q,
+        ownerId: owner,
+        sourceId: String(source.id),
+        product: String(source.product),
+        recording: rec,
+        autoScore: Boolean(source.auto_score),
+        autoCreateTask: Boolean(source.auto_create_task),
+      });
+      results.push(r);
+    }
+
+    return reply({
+      discoveredCount: discovered.length,
+      processedCount: results.filter((r) => !r.skipped).length,
+      skippedDuplicates: results.filter((r) => r.skipped).length,
+      results,
+    });
+  } catch {
+    return reply({ error: 'Call automation operation failed' }, 503);
+  }
+}
+
+export async function DELETE(req: NextRequest) {
+  const owner = await access(req);
+  if (!owner) return reply({ error: 'Sign in required' }, 401);
+  if (req.headers.get('origin') !== req.nextUrl.origin) {
+    return reply({ error: 'Invalid origin' }, 403);
+  }
+
+  const parsed = z.object({ id: z.string().uuid() }).safeParse(await req.json().catch(() => null));
+  if (!parsed.success) return reply({ error: 'Invalid source ID' }, 400);
+
+  try {
+    const q = await getCrmDb();
+    await q`delete from ats_ingestion_sources where owner_id=${owner} and id=${parsed.data.id}`;
+    return reply({ ok: true });
+  } catch {
+    return reply({ error: 'Failed to delete source' }, 503);
+  }
+}

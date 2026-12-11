@@ -20,7 +20,8 @@ import {
     Home, Lightbulb, MessageSquareReply, LayoutDashboard, Database, BookOpen, 
     ListChecks, Mic2, AreaChart, UserCircle, FileSearch, BarChart3, 
     Presentation, ListTree, Voicemail, Ear, Users as UsersIcon,
-    Briefcase, Headset, CodeSquare, Settings2, PieChart, ShoppingBag, Activity, Bot, DownloadCloud, BarChartBig, Folder, LogOut
+    Briefcase, Headset, CodeSquare, Settings2, PieChart, ShoppingBag, Activity, Bot, DownloadCloud, BarChartBig, Folder, LogOut,
+    PhoneCall, Workflow, Sparkles
 } from "lucide-react";
 import { Label } from "@/components/ui/label";
 import { LoadingSpinner } from "@/components/common/loading-spinner";
@@ -64,6 +65,7 @@ const navStructure: SidebarNavEntry[] = [
   { type: 'separator' },
   { type: 'group', label: "CRM & Revenue Operations", icon: UsersIcon, items: [
     { href: "/revenue-operations", label: "Contacts & Sales Pipeline", icon: UsersIcon },
+    { href: "/telecalling-operations", label: "Dialer & Agent Console", icon: PhoneCall },
   ]},
   { type: 'group', label: "AI Sales Copilot", icon: Briefcase, items: [
     { href: "/pitch-generator", label: "Pitch Generator", icon: Lightbulb },
@@ -76,6 +78,7 @@ const navStructure: SidebarNavEntry[] = [
     { href: "/voice-support-dashboard", label: "Support Call History", icon: LayoutDashboard },
   ]},
   { type: 'group', label: "Call Intelligence", icon: Mic2, items: [
+    { href: "/call-automation", label: "Automated Call Ingestion", icon: Workflow },
     { href: "/batch-audio-downloader", label: "Recording Downloads", icon: DownloadCloud },
     { href: "/transcription", label: "Transcribe Recording", icon: Mic2 },
     { href: "/transcription-dashboard", label: "Transcript Library", icon: ListTree },
@@ -85,6 +88,7 @@ const navStructure: SidebarNavEntry[] = [
     { href: "/combined-call-analysis-dashboard", label: "Call Analysis History", icon: BarChart3 },
   ]},
   { type: 'group', label: "Lifecycle & Engagement", icon: MessageSquareReply, items: [
+    { href: "/creative-studio", label: "Creative & Asset Studio", icon: Sparkles },
     { href: "/engagement-studio", label: "Post-call Message Studio", icon: MessageSquareReply },
   ]},
   { type: 'group', label: "Training & Enablement", icon: BookOpen, items: [

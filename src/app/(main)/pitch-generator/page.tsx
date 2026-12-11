@@ -98,6 +98,8 @@ export default function PitchGeneratorPage() {
       brandName: productObject.brandName,
       brandUrl: productObject.brandUrl,
       customerCohort: formData.customerCohort,
+      crossSellProduct: formData.crossSellProduct && formData.crossSellProduct !== 'none' ? formData.crossSellProduct : undefined,
+      crossSellUseCase: formData.crossSellUseCase || undefined,
       salesPlan: formData.salesPlan,
       offer: formData.offer,
       agentName: formData.agentName,

@@ -30,15 +30,42 @@ export interface KnowledgeFile {
 
 export type Product = string;
 
+export interface ProductBrandIdentity {
+  primaryColor: string;
+  accentColor: string;
+  tone: string;
+  tagline: string;
+}
+
+export interface ProductOfferRule {
+  code: string;
+  title: string;
+  eligibility: string;
+  discountSummary: string;
+}
+
+export interface CrossSellTarget {
+  targetProduct: string;
+  useCase: string;
+  triggerSignals: string[];
+  pitchAngle: string;
+  suppressionRule: string;
+}
+
 export interface ProductObject {
   name: string; // Unique system identifier
   displayName: string; // User-facing, editable name
+  vertical?: string; // Business vertical (e.g., Business & Finance, Health & Wellness)
   description?: string;
   brandName?: string;
   brandUrl?: string;
+  brandIdentity?: ProductBrandIdentity;
   customerCohorts?: string[]; // Now a flexible string array
   salesPlans?: string[]; // Now a flexible string array
   specialPlanConfigurations?: string[];
+  approvedBenefits?: string[];
+  eligibleOffers?: ProductOfferRule[];
+  crossSellTargets?: CrossSellTarget[];
 }
 
 // This is now a list of *predefined* suggestions, not a strict enum
@@ -279,6 +306,9 @@ export const GeneratePitchInputSchema = z.object({
   userName: z.string().optional(),
   brandName: z.string().optional(),
   brandUrl: z.string().url().optional(),
+  crossSellProduct: z.string().optional().describe("Optional complementary product vertical to cross-sell during the call."),
+  crossSellUseCase: z.string().optional().describe("Specific cross-sell use case or customer trigger signal."),
+  customerProfileContext: z.string().optional().describe("Optional Customer 360 profile context from CRM."),
 });
 export type GeneratePitchInput = z.infer<typeof GeneratePitchInputSchema>;
 
@@ -302,6 +332,9 @@ export const GenerateRebuttalInputSchema = z.object({
   product: z.string().min(1, "Product must be selected."),
   knowledgeBaseContext: z.string().describe('Concatenated relevant knowledge base content for the specified product. This is the sole source for rebuttal generation.'),
   brandUrl: z.string().url().optional(),
+  rebuttalMode: z.enum(['standard', 'cross-sell', 'retention', 'price-objection']).optional(),
+  crossSellProduct: z.string().optional(),
+  customerContext: z.string().optional(),
 });
 export type GenerateRebuttalInput = z.infer<typeof GenerateRebuttalInputSchema>;
 
