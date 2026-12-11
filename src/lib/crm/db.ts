@@ -1,7 +1,7 @@
 import { neon } from '@neondatabase/serverless';
 import { databaseUrl } from '@/lib/auth/users';
 
-export type NeonQueryFn = ReturnType<typeof neon>;
+export type NeonQueryFn = ReturnType<typeof neon<false, false>>;
 
 export async function getCrmDb(): Promise<NeonQueryFn> {
   const url = databaseUrl();

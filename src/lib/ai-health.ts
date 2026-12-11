@@ -38,7 +38,7 @@ export function getProviderHealthReport(): ProviderHealthReport {
     providers: {
       googleAi: {
         configured: hasGoogleKey,
-        primaryTextModel: AI_MODELS.TEXT_PRIMARY,
+        primaryTextModel: AI_MODELS.TEXT_ONLY,
         multimodalModel: AI_MODELS.MULTIMODAL_PRIMARY,
       },
       database: {

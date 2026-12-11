@@ -26,8 +26,8 @@ export async function requireAuthSession(
     };
   }
 
-  const session = await verifySessionToken(token, sessionSecret());
-  if (!session?.userId) {
+  const userId = await verifySessionToken(token, sessionSecret());
+  if (!userId) {
     return {
       ok: false,
       response: NextResponse.json({ ok: false, error: 'Invalid or expired session' }, { status: 401 }),
@@ -51,5 +51,5 @@ export async function requireAuthSession(
     };
   }
 
-  return { ok: true, auth: { userId: session.userId, role } };
+  return { ok: true, auth: { userId, role } };
 }
