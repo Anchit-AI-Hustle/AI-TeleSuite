@@ -61,6 +61,14 @@ export function useLocalStorage<T>(logicalKey: string, initialValueProp: T | (()
         return () => { isMounted.current = false; };
     }, []);
 
+    // The setter must keep ONE identity for the life of the hook. Consumers put it in
+    // effect dependency lists (ProductProvider, KnowledgeBaseProvider, ActivityLogProvider);
+    // when it closed over storedValue its identity changed on every value change, so each
+    // hydration effect re-ran, fetched again, set state again and looped - 28k requests a
+    // day from a single open tab. The latest value comes from a ref instead.
+    const valueRef = useRef(storedValue);
+    valueRef.current = storedValue;
+
     const setValue: SetValue<T> = useCallback(value => {
         // A tab that started in the demo and is no longer in it (someone signed in
         // from another tab) must not save: it would write into the demo's copy,
@@ -70,7 +78,7 @@ export function useLocalStorage<T>(logicalKey: string, initialValueProp: T | (()
             return;
         }
         try {
-            const valueToStore = value instanceof Function ? value(storedValue) : value;
+            const valueToStore = value instanceof Function ? value(valueRef.current) : value;
             setStoredValue(valueToStore);
 
             const saveTask = () => new Promise<void>((resolve, reject) => {
@@ -95,7 +103,7 @@ export function useLocalStorage<T>(logicalKey: string, initialValueProp: T | (()
         } catch(error) {
             console.error(`Error calculating value to store for key “${key}”:`, error);
         }
-    }, [key, logicalKey, storedValue]);
+    }, [key, logicalKey]);
     
     useEffect(() => {
         const handleStorageChange = (e: StorageEvent) => {
