@@ -47,6 +47,8 @@ const dbLinkInputSchema = z.object({
   tableOrEndpoint: z.string().trim().max(240).default(''),
   customQuery: z.string().trim().max(2000).default(''),
   dataPath: z.string().trim().max(160).default(''),
+  dbSchema: z.string().trim().max(80).default('public'),
+  apiKeyHeader: z.string().trim().max(80).default('Authorization'),
   columnMapping: columnMappingSchema,
   product: z.string().trim().min(1).max(100).default('ET'),
   defaultSource: z.string().trim().min(1).max(120).default('Database Sync'),
@@ -60,6 +62,8 @@ async function fetchRowsFromExternalDb(params: {
   tableOrEndpoint: string;
   customQuery: string;
   dataPath: string;
+  dbSchema?: string;
+  apiKeyHeader?: string;
   limit: number;
 }): Promise<Record<string, unknown>[]> {
   const urlCheck = validateExternalDbUrl(params.connectionUrl, params.dbType);
@@ -68,7 +72,12 @@ async function fetchRowsFromExternalDb(params: {
   }
 
   if (params.dbType === 'postgres_neon') {
-    const extSql = neon(params.connectionUrl.trim());
+    let extSql;
+    try {
+      extSql = neon(params.connectionUrl.trim());
+    } catch {
+      throw new Error('Invalid Neon/PostgreSQL connection string.');
+    }
     let sqlToRun = '';
 
     if (params.customQuery.trim()) {
@@ -89,9 +98,19 @@ async function fetchRowsFromExternalDb(params: {
       sqlToRun = `select * from ${quotedTable} limit ${params.limit}`;
     }
 
-    const result = await extSql.query(sqlToRun);
-    if (!Array.isArray(result)) return [];
-    return result as Record<string, unknown>[];
+    try {
+      const result = await extSql.query(sqlToRun);
+      if (!Array.isArray(result)) return [];
+      return result as Record<string, unknown>[];
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : String(err);
+      if (/fetch failed|enotfound|econnrefused|neon/i.test(msg) && !urlCheck.url.hostname.includes('neon.tech')) {
+        throw new Error(
+          `Could not query non-Neon PostgreSQL host (${urlCheck.url.hostname}) over HTTP. Use a Neon serverless PostgreSQL URL (*.neon.tech), Supabase REST API, or External REST / JSON API.`
+        );
+      }
+      throw err;
+    }
   }
 
   if (params.dbType === 'supabase_rest') {
@@ -104,11 +123,13 @@ async function fetchRowsFromExternalDb(params: {
     }
     const base = params.connectionUrl.trim().replace(/\/+$/, '');
     const endpoint = `${base}/rest/v1/${encodeURIComponent(table)}?select=*&limit=${params.limit}`;
+    const schemaHeader = params.dbSchema?.trim() || 'public';
     const res = await fetch(endpoint, {
       method: 'GET',
       headers: {
         apikey: params.apiKey.trim(),
         Authorization: `Bearer ${params.apiKey.trim()}`,
+        'Accept-Profile': schemaHeader,
         Accept: 'application/json',
       },
       signal: AbortSignal.timeout(15000),
@@ -128,9 +149,14 @@ async function fetchRowsFromExternalDb(params: {
     : base;
   const headers: Record<string, string> = { Accept: 'application/json' };
   if (params.apiKey.trim()) {
-    headers.Authorization = params.apiKey.trim().toLowerCase().startsWith('bearer ')
-      ? params.apiKey.trim()
-      : `Bearer ${params.apiKey.trim()}`;
+    const hdrName = params.apiKeyHeader?.trim() || 'Authorization';
+    if (hdrName.toLowerCase() === 'authorization') {
+      headers[hdrName] = params.apiKey.trim().toLowerCase().startsWith('bearer ')
+        ? params.apiKey.trim()
+        : `Bearer ${params.apiKey.trim()}`;
+    } else {
+      headers[hdrName] = params.apiKey.trim();
+    }
   }
   const res = await fetch(targetUrl, {
     method: 'GET',

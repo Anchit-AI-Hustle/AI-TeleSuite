@@ -15,13 +15,6 @@ const transcriptionRateLimitConfig = {
 };
 
 export const maxDuration = 180; // allow longer audio payloads similar to earlier behavior
-export const config = {
-  api: {
-    bodyParser: {
-      sizeLimit: '15mb',
-    },
-  },
-};
 
 export async function POST(request: NextRequest) {
   try {

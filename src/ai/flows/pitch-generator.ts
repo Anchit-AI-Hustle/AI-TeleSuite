@@ -91,7 +91,7 @@ const generatePitchPromptFallback = ai.definePrompt<GeneratePitchInput, Generate
   input: {schema: GeneratePitchInputSchema},
   output: {schema: GeneratePitchOutputSchema},
   prompt: PITCH_PROMPT_TEMPLATE,
-  model: AI_MODELS.MULTIMODAL_PRIMARY, // Only use better model as fallback
+  model: AI_MODELS.MULTIMODAL_SECONDARY, // Distinct fallback model
   config: { temperature: 0.35 },
 });
 
