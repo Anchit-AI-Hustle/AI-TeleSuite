@@ -65,17 +65,20 @@ const navStructure: SidebarNavEntry[] = [
   { type: 'separator' },
   { type: 'group', label: "CRM & Revenue Operations", icon: UsersIcon, items: [
     { href: "/revenue-operations", label: "Contacts & Sales Pipeline", icon: UsersIcon },
-    { href: "/telecalling-operations", label: "Dialer & Agent Console", icon: PhoneCall },
   ]},
   { type: 'group', label: "AI Sales Copilot", icon: Briefcase, items: [
     { href: "/pitch-generator", label: "Pitch Generator", icon: Lightbulb },
     { href: "/rebuttal-generator", label: "Rebuttal Assistant", icon: MessageSquareReply },
   ]},
-  { type: 'group', label: "Dialer & Voice Operations", icon: Headset, items: [
+  { type: 'group', label: "Dialer & Contact Centre", icon: Headset, items: [
+    { href: "/telecalling-operations", label: "Dialer & Agent Console", icon: PhoneCall },
+    { href: "/telecalling-mis", label: "Telecalling MIS", icon: BarChart3 },
+  ]},
+  { type: 'group', label: "AI Voice Agents", icon: Bot, items: [
     { href: "/voice-sales-agent", label: "AI Voice Sales Agent", icon: Voicemail },
-    { href: "/voice-sales-dashboard", label: "Sales Call History", icon: LayoutDashboard },
+    { href: "/voice-sales-dashboard", label: "AI Sales Conversation History", icon: LayoutDashboard },
     { href: "/voice-support-agent", label: "AI Voice Support Agent", icon: Ear },
-    { href: "/voice-support-dashboard", label: "Support Call History", icon: LayoutDashboard },
+    { href: "/voice-support-dashboard", label: "AI Support Conversation History", icon: LayoutDashboard },
   ]},
   { type: 'group', label: "Call Intelligence", icon: Mic2, items: [
     { href: "/call-automation", label: "Automated Call Ingestion", icon: Workflow },
