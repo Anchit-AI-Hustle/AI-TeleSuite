@@ -1,0 +1,117 @@
+import { describe, it } from 'node:test';
+import assert from 'node:assert/strict';
+import {
+  normalizeAudioMimeType,
+  isSupportedAudioFile,
+  parseDataUri,
+} from '../src/ai/utils/media.ts';
+import {
+  DEFAULT_KNOWLEDGE_BASE,
+  mergeWithDefaultKnowledgeBase,
+} from '../src/lib/knowledge-base/defaults.ts';
+import { DEFAULT_PRODUCT_NAMES } from '../src/lib/products/catalog.ts';
+
+describe('Audio & MP4 Container Format Support', () => {
+  it('accepts browser-reported video/mp4 and strips codec parameters', () => {
+    assert.equal(normalizeAudioMimeType('video/mp4', 'call.mp4'), 'video/mp4');
+    assert.equal(
+      normalizeAudioMimeType('audio/webm;codecs=opus', 'recording.webm'),
+      'audio/webm'
+    );
+    assert.equal(normalizeAudioMimeType('audio/x-m4a', 'call.m4a'), 'audio/mp4');
+    assert.equal(normalizeAudioMimeType('audio/mp3', 'call.mp3'), 'audio/mpeg');
+    assert.equal(
+      normalizeAudioMimeType('application/octet-stream', 'call-recording.mp4'),
+      'video/mp4'
+    );
+  });
+
+  it('validates all supported audio and container extensions', () => {
+    const supported = [
+      ['video/mp4', 'call.mp4'],
+      ['audio/mp4', 'call.m4a'],
+      ['audio/mpeg', 'call.mp3'],
+      ['audio/wav', 'call.wav'],
+      ['audio/webm;codecs=opus', 'call.webm'],
+      ['audio/flac', 'call.flac'],
+      ['audio/ogg', 'call.ogg'],
+      ['audio/aac', 'call.aac'],
+      ['audio/opus', 'call.opus'],
+      ['audio/amr', 'call.amr'],
+      ['video/3gpp', 'call.3gp'],
+      ['video/quicktime', 'call.mov'],
+    ];
+
+    for (const [mime, name] of supported) {
+      assert.equal(
+        isSupportedAudioFile(mime, name),
+        true,
+        `Expected ${mime} (${name}) to be supported`
+      );
+    }
+
+    assert.equal(isSupportedAudioFile('text/plain', 'notes.txt'), false);
+    assert.equal(isSupportedAudioFile('application/pdf', 'deck.pdf'), false);
+  });
+
+  it('parses data:video/mp4 and data:audio/webm;codecs=opus URIs cleanly', () => {
+    const sampleBase64 = Buffer.from('mock-mp4-audio-payload').toString('base64');
+    const mp4Parsed = parseDataUri(`data:video/mp4;base64,${sampleBase64}`, 'call.mp4');
+    assert.equal(mp4Parsed.mimeType, 'video/mp4');
+    assert.ok(mp4Parsed.sizeInBytes > 0);
+
+    const opusParsed = parseDataUri(
+      `data:audio/webm;codecs=opus;base64,${sampleBase64}`,
+      'voice.webm'
+    );
+    assert.equal(opusParsed.mimeType, 'audio/webm');
+  });
+});
+
+describe('Knowledge Base & Training Material Completeness', () => {
+  it('provides Product Description and Training Material for all 8 default products', () => {
+    for (const productName of DEFAULT_PRODUCT_NAMES) {
+      const entries = DEFAULT_KNOWLEDGE_BASE.filter((e) => e.product === productName);
+      assert.ok(
+        entries.some((e) => e.category === 'Product Description'),
+        `Missing Product Description KB entry for ${productName}`
+      );
+      assert.ok(
+        entries.some((e) => e.category === 'Training Material'),
+        `Missing Training Material entry for ${productName}`
+      );
+      if (productName !== 'General') {
+        assert.ok(
+          entries.some((e) => e.category === 'Pitch'),
+          `Missing Pitch KB entry for ${productName}`
+        );
+        assert.ok(
+          entries.some((e) => e.category === 'Pricing'),
+          `Missing Pricing KB entry for ${productName}`
+        );
+        assert.ok(
+          entries.some((e) => e.category === 'Rebuttals'),
+          `Missing Rebuttals KB entry for ${productName}`
+        );
+      }
+    }
+  });
+
+  it('merges custom KB entries without losing any default product entries', () => {
+    const merged = mergeWithDefaultKnowledgeBase([
+      {
+        id: 'custom-1',
+        name: 'Custom Q4 Offer',
+        type: 'text/plain',
+        size: 20,
+        product: 'ET',
+        category: 'Pricing',
+        uploadDate: '2026-12-10T00:00:00.000Z',
+        textContent: 'Special Q4 corporate offer',
+        isTextEntry: true,
+      },
+    ]);
+    assert.equal(merged.length, DEFAULT_KNOWLEDGE_BASE.length + 1);
+    assert.ok(merged.some((e) => e.id === 'custom-1'));
+  });
+});

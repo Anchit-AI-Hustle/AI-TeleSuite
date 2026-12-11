@@ -24,9 +24,10 @@ import {
   AccordionTrigger,
 } from "@/components/ui/accordion";
 import { BatchProgressList, BatchProgressItem } from '@/components/common/batch-progress-list';
+import { AUDIO_FILE_ACCEPT, MAX_AUDIO_FILE_SIZE_BYTES, MAX_AUDIO_FILE_SIZE_MB } from '@/config/media';
+import { isSupportedAudioFile } from '@/ai/utils/media';
 
-// Increase the timeout for this page and its server actions
-export const maxDuration = 300; // 5 minutes (Vercel Hobby limit)
+export const maxDuration = 300;
 
 interface TranscriptionResultItem {
   id: string;
@@ -37,11 +38,8 @@ interface TranscriptionResultItem {
   error?: string;
 }
 
-const MAX_AUDIO_FILE_SIZE = 100 * 1024 * 1024; // 100MB - aligned with Vercel limits
-const LARGE_FILE_THRESHOLD = 50 * 1024 * 1024; // 50MB - warn for large files
-const ALLOWED_AUDIO_TYPES = [
-  "audio/mpeg", "audio/wav", "audio/mp4", "audio/x-m4a", "audio/ogg", "audio/webm", "audio/aac", "audio/flac"
-];
+const MAX_AUDIO_FILE_SIZE = MAX_AUDIO_FILE_SIZE_BYTES;
+const LARGE_FILE_THRESHOLD = 50 * 1024 * 1024;
 
 export default function TranscriptionPage() {
   const [results, setResults] = useState<TranscriptionResultItem[]>([]);
@@ -84,10 +82,10 @@ export default function TranscriptionPage() {
         if (file.size > LARGE_FILE_THRESHOLD) {
           console.warn(`Large file detected: ${file.name} (${(file.size / (1024*1024)).toFixed(1)}MB). Processing may take longer.`);
         }
-        if (file.type !== "" && !ALLOWED_AUDIO_TYPES.includes(file.type)) {
-           if (file.type !== "") {
-                console.warn(`Potentially unsupported audio type for ${file.name}: ${file.type}. Transcription may fail.`);
-           }
+        if (!isSupportedAudioFile(file.type, file.name)) {
+          setError(`Unsupported file format for "${file.name}" (${file.type || 'unknown'}). Supported: MP3, MP4, M4A, WAV, WEBM, FLAC, OGG, AAC, OPUS, AMR, 3GP, MOV.`);
+          fileErrorFound = true;
+          break;
         }
         validFiles.push(file);
       }
@@ -149,7 +147,8 @@ export default function TranscriptionPage() {
           body: JSON.stringify(input),
         });
         if (!response.ok) {
-          throw new Error(`Transcription API failed: ${response.statusText}`);
+          const errBody = await response.json().catch(() => null);
+          throw new Error(errBody?.error || errBody?.details?.message || `Transcription API failed: ${response.statusText}`);
         }
         const transcriptionOutput: TranscriptionOutput = await response.json();
         updateProgress(audioFile.name, {
@@ -258,7 +257,7 @@ export default function TranscriptionPage() {
               <Input
                 id="audio-upload"
                 type="file"
-                accept={ALLOWED_AUDIO_TYPES.join(",")}
+                accept={AUDIO_FILE_ACCEPT}
                 onChange={handleFileChange}
                 multiple
                 className="pt-1.5"
@@ -271,7 +270,7 @@ export default function TranscriptionPage() {
                   </p>
                 </div>
               )}
-              <p className="text-xs text-muted-foreground">Supported: MP3, WAV, M4A, etc. (Max ${MAX_AUDIO_FILE_SIZE / (1024*1024)}MB per file).</p>
+              <p className="text-xs text-muted-foreground">Supported: MP3, MP4, M4A, WAV, WEBM, FLAC, OGG, AAC, OPUS, AMR, 3GP, MOV (Max {MAX_AUDIO_FILE_SIZE_MB}MB per file).</p>
             </div>
             {error && !isLoading && (
               <Alert variant="destructive" className="mt-4">

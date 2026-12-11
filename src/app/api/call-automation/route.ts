@@ -331,7 +331,7 @@ export async function POST(req: NextRequest) {
         files?: Array<{ id: string; name: string; mimeType?: string }>;
       };
       discovered = (payload.files || [])
-        .filter((f) => (f.mimeType || '').startsWith('audio/') || /\.(mp3|wav|m4a|ogg|aac|webm)$/i.test(f.name))
+        .filter((f) => (f.mimeType || '').startsWith('audio/') || (f.mimeType || '').startsWith('video/mp4') || (f.mimeType || '').startsWith('video/webm') || (f.mimeType || '').startsWith('video/ogg') || /\.(mp3|mp4|wav|m4a|ogg|aac|webm|flac|opus|amr|3gp|mov)$/i.test(f.name))
         .map((f) => ({
           externalFileId: f.id,
           fileName: f.name,

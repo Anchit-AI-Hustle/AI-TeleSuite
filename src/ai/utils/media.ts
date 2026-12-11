@@ -1,33 +1,99 @@
 /**
- * Utilities for preparing large audio files for Gemini multimodal prompts.
- * Large inputs must be uploaded via the Gemini Files API to bypass inline size limits.
+ * Utilities for preparing large audio/video-container files (including .mp4)
+ * for Gemini multimodal prompts. Large inputs are uploaded via Gemini Files API.
  */
 
 const INLINE_MEDIA_SIZE_LIMIT_BYTES = 18 * 1024 * 1024; // 18MB keeps us below Gemini's inline 20MB cap.
 const GEMINI_UPLOAD_ENDPOINT = "https://generativelanguage.googleapis.com/upload/v1beta/files";
 const GEMINI_FILES_BASE_URL = "https://generativelanguage.googleapis.com/v1beta";
-const GEMINI_FILE_STATUS_TIMEOUT_MS = 120_000; // Reduced timeout for cost savings (2 minutes)
-const GEMINI_FILE_STATUS_INITIAL_DELAY_MS = 1000; // Slightly longer initial delay
-const GEMINI_FILE_STATUS_MAX_DELAY_MS = 3_000; // Allow longer delays
+const GEMINI_FILE_STATUS_TIMEOUT_MS = 120_000;
+const GEMINI_FILE_STATUS_INITIAL_DELAY_MS = 1000;
+const GEMINI_FILE_STATUS_MAX_DELAY_MS = 3_000;
 
-// Supported audio MIME types for Gemini multimodal models
-const SUPPORTED_AUDIO_MIME_TYPES = new Set([
-  'audio/mpeg',      // MP3
-  'audio/mp4',       // M4A, MP4
-  'audio/wav',       // WAV
-  'audio/webm',      // WEBM
-  'audio/flac',      // FLAC
-  'audio/ogg',       // OGG
-  'audio/aac',       // AAC
-  'audio/m4a',       // M4A
-  'audio/x-m4a',     // M4A variant
-  'audio/mp3',       // MP3 variant
-  'audio/x-wav',     // WAV variant
-  'audio/3gpp',      // 3GPP
-  'audio/3gpp2',     // 3GPP2
-  'audio/amr',       // AMR
-  'audio/opus',      // OPUS
+const SUPPORTED_MIME_SET = new Set<string>([
+  'audio/mpeg',
+  'audio/mp3',
+  'audio/x-mpeg',
+  'audio/mp4',
+  'audio/m4a',
+  'audio/x-m4a',
+  'audio/mp4a-latm',
+  'audio/wav',
+  'audio/x-wav',
+  'audio/wave',
+  'audio/vnd.wave',
+  'audio/webm',
+  'audio/flac',
+  'audio/x-flac',
+  'audio/ogg',
+  'audio/x-ogg',
+  'audio/opus',
+  'audio/aac',
+  'audio/x-aac',
+  'audio/3gpp',
+  'audio/3gpp2',
+  'audio/amr',
+  'audio/x-ms-wma',
+  'application/ogg',
+  'video/mp4',
+  'video/webm',
+  'video/ogg',
+  'video/3gpp',
+  'video/3gpp2',
+  'video/quicktime',
 ]);
+
+const EXTENSION_TO_MIME: Record<string, string> = {
+  mp3: 'audio/mpeg',
+  mp4: 'video/mp4',
+  m4a: 'audio/mp4',
+  wav: 'audio/wav',
+  webm: 'audio/webm',
+  flac: 'audio/flac',
+  ogg: 'audio/ogg',
+  aac: 'audio/aac',
+  amr: 'audio/amr',
+  opus: 'audio/opus',
+  '3gp': 'audio/3gpp',
+  mov: 'video/quicktime',
+};
+
+const MIME_ALIASES: Record<string, string> = {
+  'audio/mp3': 'audio/mpeg',
+  'audio/x-mpeg': 'audio/mpeg',
+  'audio/m4a': 'audio/mp4',
+  'audio/x-m4a': 'audio/mp4',
+  'audio/mp4a-latm': 'audio/mp4',
+  'audio/x-wav': 'audio/wav',
+  'audio/wave': 'audio/wav',
+  'audio/vnd.wave': 'audio/wav',
+  'audio/x-flac': 'audio/flac',
+  'audio/x-ogg': 'audio/ogg',
+  'application/ogg': 'audio/ogg',
+  'audio/x-aac': 'audio/aac',
+};
+
+export function normalizeAudioMimeType(rawMime: string, fileName?: string): string {
+  const baseMime = (rawMime || '').split(';')[0].trim().toLowerCase();
+
+  if (baseMime === 'application/octet-stream' || !baseMime) {
+    const ext = fileName?.split('.').pop()?.toLowerCase() || '';
+    if (ext && EXTENSION_TO_MIME[ext]) {
+      return EXTENSION_TO_MIME[ext];
+    }
+  }
+
+  return MIME_ALIASES[baseMime] || baseMime;
+}
+
+export function isSupportedAudioFile(mimeType?: string, fileName?: string): boolean {
+  const normalized = normalizeAudioMimeType(mimeType || '', fileName);
+  if (SUPPORTED_MIME_SET.has(normalized) || normalized.startsWith('audio/')) {
+    return true;
+  }
+  const ext = (fileName || '').split('.').pop()?.toLowerCase() || '';
+  return Boolean(ext && EXTENSION_TO_MIME[ext]);
+}
 
 interface ParsedDataUri {
   mimeType: string;
@@ -71,24 +137,23 @@ const pickFilePayload = (parsed?: JsonRecord): JsonRecord | undefined => {
 /**
  * Parse a Base64 data URI and return metadata + plain Base64 payload.
  */
-function parseDataUri(dataUri: string): ParsedDataUri {
-  const match = dataUri.match(/^data:(?<mime>.+?);base64,(?<data>.+)$/);
+export function parseDataUri(dataUri: string, displayName?: string): ParsedDataUri {
+  const match = dataUri.match(/^data:(?<mime>[^;,]+)(?:;[^,]+)*;base64,(?<data>.+)$/);
   if (!match?.groups?.mime || !match?.groups?.data) {
     throw new Error("Invalid audio data URI provided.");
   }
 
   const base64Data = match.groups.data;
-  const mimeType = match.groups.mime;
+  const rawMime = match.groups.mime;
+  const mimeType = normalizeAudioMimeType(rawMime, displayName);
 
-  console.log(`Parsing data URI with MIME type: ${mimeType}`);
-
-  // Validate supported audio format
-  if (!SUPPORTED_AUDIO_MIME_TYPES.has(mimeType.toLowerCase())) {
-    throw new Error(`Unsupported audio format: ${mimeType}. Supported formats include MP3, M4A, MP4, WAV, WEBM, FLAC, OGG, AAC, AMR, OPUS, 3GPP.`);
+  if (!SUPPORTED_MIME_SET.has(mimeType) && !mimeType.startsWith('audio/')) {
+    throw new Error(
+      `Unsupported audio format: ${rawMime}. Supported formats include MP3, MP4, M4A, WAV, WEBM, FLAC, OGG, AAC, AMR, OPUS, 3GPP, MOV.`
+    );
   }
 
-  // Base64 length -> bytes: (len * 3) / 4 minus padding.
-  const padding = (base64Data.endsWith("==") ? 2 : base64Data.endsWith("=") ? 1 : 0);
+  const padding = base64Data.endsWith("==") ? 2 : base64Data.endsWith("=") ? 1 : 0;
   const sizeInBytes = Math.floor(base64Data.length * 0.75) - padding;
 
   return { mimeType, base64Data, sizeInBytes };
@@ -107,16 +172,14 @@ async function uploadToGeminiFiles(
   const buffer = Buffer.from(base64Data, "base64");
   const fileSize = buffer.byteLength;
 
-  // Use resumable upload for larger files to support up to 2GB
   const endpoint = `${GEMINI_UPLOAD_ENDPOINT}?uploadType=resumable&key=${encodeURIComponent(apiKey)}`;
 
-  // Step 1: Initiate resumable upload
   const initHeaders: Record<string, string> = {
     "Content-Type": mimeType,
     "X-Goog-Upload-File-Name": displayName ?? `call-audio-${Date.now()}`,
     "X-Goog-Upload-Protocol": "resumable",
     "X-Goog-Upload-Command": "start",
-    "Content-Length": "0", // No body for initiation
+    "Content-Length": "0",
   };
 
   const initResponse = await fetch(endpoint, {
@@ -135,7 +198,6 @@ async function uploadToGeminiFiles(
     throw new Error("Gemini resumable upload initiation did not return an upload URL.");
   }
 
-  // Step 2: Upload the file data
   const uploadHeaders: Record<string, string> = {
     "Content-Type": mimeType,
     "Content-Range": `bytes 0-${fileSize - 1}/${fileSize}`,
@@ -184,9 +246,7 @@ async function uploadToGeminiFiles(
   if (!fileUri) {
     const keys = Object.keys(parsed);
     throw new Error(
-      `Gemini file upload succeeded but no file URI was returned. Response keys: [${keys.join(
-        ', '
-      )}]`
+      `Gemini file upload succeeded but no file URI was returned. Response keys: [${keys.join(', ')}]`
     );
   }
 
@@ -199,14 +259,6 @@ async function uploadToGeminiFiles(
   return fileUri;
 }
 
-/**
- * Ensure the provided audio is referenced in a way Gemini can consume.
- * Inline small files, upload larger ones automatically.
- * 
- * Supported audio formats: MP3, M4A, MP4, WAV, WEBM, FLAC, OGG, AAC, AMR, OPUS, 3GPP.
- * For data URIs, the MIME type must match one of the supported formats.
- * For URLs, ensure the linked file is in a supported format.
- */
 export async function resolveGeminiAudioReference(
   audioUrlOrDataUri: string,
   options?: { inlineSizeLimitBytes?: number; displayName?: string }
@@ -215,7 +267,6 @@ export async function resolveGeminiAudioReference(
     throw new Error("Audio input is required for transcription or scoring.");
   }
 
-  // Already a remote Gemini file or external URL.
   if (audioUrlOrDataUri.startsWith("http://") || audioUrlOrDataUri.startsWith("https://")) {
     return { url: audioUrlOrDataUri };
   }
@@ -225,10 +276,13 @@ export async function resolveGeminiAudioReference(
   }
 
   const targetLimit = options?.inlineSizeLimitBytes ?? INLINE_MEDIA_SIZE_LIMIT_BYTES;
-  const { base64Data, mimeType, sizeInBytes } = parseDataUri(audioUrlOrDataUri);
+  const { base64Data, mimeType, sizeInBytes } = parseDataUri(audioUrlOrDataUri, options?.displayName);
 
   if (sizeInBytes <= targetLimit) {
-    return { url: audioUrlOrDataUri, contentType: mimeType };
+    return {
+      url: `data:${mimeType};base64,${base64Data}`,
+      contentType: mimeType,
+    };
   }
 
   const fileUri = await uploadToGeminiFiles(base64Data, mimeType, options?.displayName);
@@ -253,9 +307,7 @@ async function waitForGeminiFileActivation(params: {
       return url.toString();
     } catch {
       const sanitized = fileUri.startsWith("/") ? fileUri.slice(1) : fileUri;
-      const candidate = sanitized.startsWith("files/")
-        ? sanitized
-        : `files/${sanitized}`;
+      const candidate = sanitized.startsWith("files/") ? sanitized : `files/${sanitized}`;
       const url = new URL(`${GEMINI_FILES_BASE_URL}/${candidate}`);
       url.searchParams.set("key", apiKey);
       return url.toString();
@@ -273,26 +325,19 @@ async function waitForGeminiFileActivation(params: {
 
     const responseText = await response.text();
     if (!response.ok) {
-      throw new Error(
-        `Gemini file status poll failed (${response.status}): ${responseText}`
-      );
+      throw new Error(`Gemini file status poll failed (${response.status}): ${responseText}`);
     }
 
     let parsed: JsonRecord | undefined;
     try {
       parsed = responseText ? toRecord(JSON.parse(responseText)) : undefined;
     } catch {
-      throw new Error(
-        `Gemini file status poll returned non-JSON payload: ${responseText}`
-      );
+      throw new Error(`Gemini file status poll returned non-JSON payload: ${responseText}`);
     }
 
     const filePayload = pickFilePayload(parsed);
 
-    const state =
-      getStringValue(parsed?.state) ||
-      getStringValue(filePayload?.state);
-
+    const state = getStringValue(parsed?.state) || getStringValue(filePayload?.state);
     lastState = state;
     lastPayload = filePayload ?? parsed;
 
@@ -306,9 +351,7 @@ async function waitForGeminiFileActivation(params: {
         getStringValue(filePayload?.name) ||
         fallbackFileName ||
         "unknown";
-      throw new Error(
-        `Gemini file processing failed for ${name}. Details: ${JSON.stringify(lastPayload ?? {})}`
-      );
+      throw new Error(`Gemini file processing failed for ${name}. Details: ${JSON.stringify(lastPayload ?? {})}`);
     }
 
     await new Promise((resolve) => setTimeout(resolve, delayMs));

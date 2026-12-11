@@ -247,5 +247,22 @@ export async function getCrmDb(): Promise<NeonQueryFn> {
     is_text_entry boolean not null default true
   )`;
 
+  await q`create table if not exists ats_activity_logs (
+    id text primary key,
+    owner_id uuid not null,
+    agent_name text not null default '',
+    module text not null,
+    product text not null default 'General',
+    details jsonb not null default '{}'::jsonb,
+    created_at timestamptz not null default now()
+  )`;
+
+  await q`create table if not exists schema_migrations (
+    version text primary key,
+    applied_at timestamptz not null default now()
+  )`;
+
+  await q`insert into schema_migrations (version) values ('0001_crm_dialer_kb_schema'), ('0002_activity_logs_and_rbac') on conflict (version) do nothing`;
+
   return q;
 }

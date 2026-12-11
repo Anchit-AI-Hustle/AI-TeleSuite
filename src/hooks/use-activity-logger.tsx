@@ -4,7 +4,7 @@
 import type { ActivityLogEntry } from '@/types';
 import { useLocalStorage } from './use-local-storage';
 import { useUserProfile } from './useUserProfile';
-import { useCallback, createContext, useContext, ReactNode } from 'react';
+import { useCallback, useEffect, createContext, useContext, ReactNode } from 'react';
 
 const ACTIVITY_LOG_KEY = 'aiTeleSuiteActivityLog';
 export const MAX_ACTIVITIES_TO_STORE = 50;
@@ -64,6 +64,28 @@ export const ActivityLogProvider = ({ children }: { children: ReactNode }) => {
     const [activities, setActivities] = useLocalStorage<ActivityLogEntry[]>(ACTIVITY_LOG_KEY, []);
     const { currentProfile } = useUserProfile();
 
+    // Hydrate enterprise audit trail from Postgres /api/activity-log
+    useEffect(() => {
+        let active = true;
+        fetch('/api/activity-log', { cache: 'no-store' })
+            .then(async (res) => (res.ok ? (res.json() as Promise<{ activities?: ActivityLogEntry[] }>) : null))
+            .then((data) => {
+                if (!active || !data?.activities || data.activities.length === 0) return;
+                setActivities((prev) => {
+                    const map = new Map<string, ActivityLogEntry>();
+                    for (const item of prev || []) map.set(item.id, item);
+                    for (const item of data.activities!) map.set(item.id, item);
+                    return Array.from(map.values())
+                        .sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime())
+                        .slice(0, MAX_ACTIVITIES_TO_STORE);
+                });
+            })
+            .catch(() => undefined);
+        return () => {
+            active = false;
+        };
+    }, [setActivities]);
+
     const logActivity = useCallback((activityPayload: Omit<ActivityLogEntry, 'id' | 'timestamp' | 'agentName'>): string => {
         const newActivity: ActivityLogEntry = {
             ...activityPayload,
@@ -77,6 +99,11 @@ export const ActivityLogProvider = ({ children }: { children: ReactNode }) => {
             const updatedActivities = [newActivity, ...currentItems];
             return updatedActivities.slice(0, MAX_ACTIVITIES_TO_STORE);
         });
+        void fetch('/api/activity-log', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ entries: [newActivity] }),
+        }).catch(() => undefined);
         return newActivity.id;
     }, [setActivities, currentProfile]);
 
@@ -97,6 +124,11 @@ export const ActivityLogProvider = ({ children }: { children: ReactNode }) => {
             const updatedActivities = [...newActivities.reverse(), ...currentItems];
             return updatedActivities.slice(0, MAX_ACTIVITIES_TO_STORE);
         });
+        void fetch('/api/activity-log', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ entries: newActivities }),
+        }).catch(() => undefined);
     }, [setActivities, currentProfile]);
     
     const updateActivity = useCallback((activityId: string, updatedDetails: Partial<ActivityLogEntry['details']>) => {

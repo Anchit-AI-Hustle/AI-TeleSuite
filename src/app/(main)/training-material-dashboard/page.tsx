@@ -3,13 +3,16 @@
 
 import { useState, useMemo, useEffect } from 'react';
 import { useActivityLogger, MAX_ACTIVITIES_TO_STORE } from '@/hooks/use-activity-logger';
+import { useKnowledgeBase } from '@/hooks/use-knowledge-base';
 import { PageHeader } from '@/components/layout/page-header';
 import { TrainingMaterialDashboardTable } from '@/components/features/training-material-dashboard/dashboard-table';
 import type { HistoricalMaterialItem, ActivityLogEntry } from '@/types';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Button } from '@/components/ui/button';
-import { FileText, List, FileSpreadsheet } from 'lucide-react';
-import { exportToCsv, exportTableDataToPdf, exportTableDataForDoc } from '@/lib/export';
+import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
+import { Badge } from '@/components/ui/badge';
+import { BookOpen, Download, FileText, List, FileSpreadsheet } from 'lucide-react';
+import { exportToCsv, exportTableDataToPdf, exportTableDataForDoc, exportPlainTextFile } from '@/lib/export';
 import { useToast } from '@/hooks/use-toast';
 import { format, parseISO } from 'date-fns';
 import {
@@ -31,12 +34,20 @@ const isTrainingMaterialHistoryEntry = (activity: ActivityLogEntry): activity is
 
 export default function TrainingMaterialDashboardPage() {
   const { activities } = useActivityLogger();
+  const { files: kbFiles } = useKnowledgeBase();
   const [isClient, setIsClient] = useState(false);
   const { toast } = useToast();
 
   useEffect(() => {
     setIsClient(true);
   }, []);
+
+  const builtInPlaybooks = useMemo(() => {
+    if (!isClient) return [];
+    return (kbFiles || []).filter(
+      (f) => f.category === 'Training Material' || f.name.toLowerCase().includes('training playbook')
+    );
+  }, [kbFiles, isClient]);
 
   const trainingMaterialHistory: HistoricalMaterialItem[] = useMemo(() => {
     if (!isClient) return [];
@@ -123,6 +134,42 @@ export default function TrainingMaterialDashboardPage() {
             </DropdownMenuContent>
           </DropdownMenu>
         </div>
+        {isClient && builtInPlaybooks.length > 0 && (
+          <Card>
+            <CardHeader className="pb-3">
+              <CardTitle className="text-base flex items-center gap-2">
+                <BookOpen className="h-4 w-4 text-primary" />
+                Product Training Playbooks ({builtInPlaybooks.length} Products Ready)
+              </CardTitle>
+              <CardDescription>
+                Pre-built, database-synced training material across all product verticals.
+              </CardDescription>
+            </CardHeader>
+            <CardContent className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-3">
+              {builtInPlaybooks.map((playbook) => (
+                <div key={playbook.id} className="border rounded-lg p-3 space-y-2 bg-muted/20">
+                  <div className="flex items-center justify-between gap-2">
+                    <Badge variant="secondary">{playbook.product}</Badge>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() => {
+                        exportPlainTextFile(`${playbook.product}_Training_Playbook.txt`, `${playbook.name}\n\n${playbook.textContent || ''}`);
+                        toast({ title: 'Playbook Downloaded', description: `${playbook.name} exported.` });
+                      }}
+                    >
+                      <Download className="h-3.5 w-3.5" />
+                    </Button>
+                  </div>
+                  <p className="text-sm font-medium">{playbook.name}</p>
+                  <p className="text-xs text-muted-foreground whitespace-pre-line line-clamp-4">
+                    {playbook.textContent}
+                  </p>
+                </div>
+              ))}
+            </CardContent>
+          </Card>
+        )}
         {isClient ? (
           <TrainingMaterialDashboardTable history={trainingMaterialHistory} />
         ) : (

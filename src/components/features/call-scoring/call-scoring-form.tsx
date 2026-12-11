@@ -27,7 +27,7 @@ import { Product } from "@/types";
 import React from "react";
 import { ListChecks } from "lucide-react";
 import { useProductContext } from "@/hooks/useProductContext";
-import { MAX_AUDIO_FILE_SIZE_MB, MAX_AUDIO_FILE_SIZE_BYTES } from '@/config/media';
+import { MAX_AUDIO_FILE_SIZE_MB, MAX_AUDIO_FILE_SIZE_BYTES, AUDIO_FILE_ACCEPT } from '@/config/media';
 
 const CallScoringFormSchema = z.object({
   audioFiles: z
@@ -133,7 +133,7 @@ export function CallScoringForm({
                   <FormControl>
                       <Input
                           type="file"
-                          accept="audio/*"
+                          accept={AUDIO_FILE_ACCEPT}
                           multiple
                           ref={audioFileInputRef}
                           onChange={(e) => field.onChange(e.target.files)}
@@ -141,7 +141,7 @@ export function CallScoringForm({
                           disabled={isFormDisabled}
                       />
                   </FormControl>
-                  <FormDescription>Select one or more audio files (max {MAX_AUDIO_FILE_SIZE_MB}MB each). Tonality and content will be analyzed.</FormDescription>
+                  <FormDescription>Select one or more audio/MP4 call files (MP3, MP4, M4A, WAV, WEBM, OGG, FLAC, AAC, OPUS, AMR, 3GP; max {MAX_AUDIO_FILE_SIZE_MB}MB each). Tonality and content will be analyzed.</FormDescription>
                   <FormMessage />
                   </FormItem>
               )}
