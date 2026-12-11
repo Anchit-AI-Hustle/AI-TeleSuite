@@ -29,6 +29,10 @@ interface CreativeCopy {
   preheader: string;
   emailBody: string;
   missingFacts: string[];
+  crossSellProduct?: string;
+  crossSellName?: string;
+  destinationUrl?: string;
+  generationContext?: {primaryColor?:string;accentColor?:string};
 }
 
 interface CreativeAsset {
@@ -65,7 +69,8 @@ export default function CreativeStudioPage() {
   const [crossSellProduct, setCrossSellProduct] = useState<string>('none');
   const [approvedFacts, setApprovedFacts] = useState('');
   const targetProduct = availableProducts.find(p=>p.name===crossSellProduct);
-  const targetFacts = targetProduct ? [ ...(targetProduct.approvedBenefits||[]), buildProductKnowledgeBaseContext(kbFiles,targetProduct,{maxLength:10000}) ].filter(Boolean).join('\n') : '';
+  const hasTargetFacts = !!targetProduct && (!!targetProduct.approvedBenefits?.some(b=>b.trim()) || kbFiles.some(f=>f.product===targetProduct.name && f.textContent?.trim()));
+  const targetFacts = targetProduct && hasTargetFacts ? [ ...(targetProduct.approvedBenefits||[]), buildProductKnowledgeBaseContext(kbFiles,targetProduct,{maxLength:10000}) ].filter(Boolean).join('\n') : '';
   const [isGenerating, setIsGenerating] = useState(false);
   const [assets, setAssets] = useState<CreativeAsset[]>([]);
   const [selectedAsset, setSelectedAsset] = useState<CreativeAsset | null>(null);
@@ -118,78 +123,56 @@ export default function CreativeStudioPage() {
     canvas.width = w;
     canvas.height = h;
 
-    // Background
-    ctx.fillStyle = '#FFFFFF';
-    ctx.fillRect(0, 0, w, h);
-
-    // Top brand header band
-    ctx.fillStyle = primary;
-    ctx.fillRect(0, 0, w, 340);
-
-    // Accent bar
-    ctx.fillStyle = accent;
-    ctx.fillRect(0, 340, w, 12);
-
-    // Brand tag
-    ctx.fillStyle = 'rgba(255,255,255,0.85)';
-    ctx.font = '600 26px system-ui, -apple-system, sans-serif';
-    ctx.fillText((prod?.brandName || prod?.displayName || selectedAsset.product).toUpperCase(), 72, 92);
-
-    // Headline (wrapped)
-    ctx.fillStyle = '#FFFFFF';
-    ctx.font = 'bold 48px system-ui, -apple-system, sans-serif';
-    const wrapText = (text: string, x: number, startY: number, maxWidth: number, lineHeight: number) => {
-      const words = text.split(/\s+/);
-      let line = '';
-      let y = startY;
-      for (const word of words) {
-        const test = line ? `${line} ${word}` : word;
-        if (ctx.measureText(test).width > maxWidth && line) {
-          ctx.fillText(line, x, y);
-          line = word;
-          y += lineHeight;
-        } else {
-          line = test;
-        }
+    const target = copy.crossSellProduct ? getProductByName(copy.crossSellProduct) : undefined;
+    const secondary = target?.brandIdentity?.primaryColor || primary;
+    const brand = prod?.displayName || selectedAsset.product;
+    const ink = '#172334';
+    const font = (weight:number,size:number)=>`${weight} ${size}px system-ui, -apple-system, sans-serif`;
+    const lines = (text:string,width:number) => {
+      const result:string[]=[]; let line='';
+      for(const word of text.trim().split(/\s+/)){
+        if(line && ctx.measureText(line+' '+word).width>width){result.push(line);line='';}
+        if(ctx.measureText(word).width>width){
+          if(line){result.push(line);line='';}
+          for(const char of Array.from(word)){if(line && ctx.measureText(line+char).width>width){result.push(line);line='';}line+=char;}
+        }else line=line?line+' '+word:word;
       }
-      if (line) ctx.fillText(line, x, y);
-      return y + lineHeight;
+      if(line)result.push(line);return result;
     };
+    const paint = (text:string,x:number,y:number,width:number,size:number,weight:number,color:string)=>{
+      ctx.font=font(weight,size);ctx.fillStyle=color;
+      const ls=lines(text,width);for(const line of ls){ctx.fillText(line,x,y);y+=size*1.3;}return y;
+    };
+    const isCross=!!copy.crossSellName;
+    const blocks=copy.bulletPoints.map(text=>({text,color:isCross&&text.toLowerCase().includes(copy.crossSellName!.toLowerCase())?secondary:primary}));
+    const headerColor=copy.generationContext?.primaryColor||primary;
+    const accentColor=copy.generationContext?.accentColor||accent;
+    const layout = (scale:number,draw:boolean)=>{
+      let y=0;
+      if(draw){ctx.fillStyle='#FFFFFF';ctx.fillRect(0,0,w,h);ctx.fillStyle=headerColor;ctx.fillRect(0,0,w,16);if(isCross){ctx.fillStyle=secondary;ctx.fillRect(w/2,0,w/2,16);}}
+      const block=(text:string,x:number,width:number,size:number,weight:number,color:string)=>{
+        ctx.font=font(weight,size*scale); const count=lines(text,width).length; if(draw)paint(text,x,y,width,size*scale,weight,color);y+=count*size*scale*1.3;};
+      y=85;block(isCross?brand+'  ×  '+copy.crossSellName:brand,64,952,30,700,headerColor);
+      y+=32;block(copy.headline,64,952,64,800,ink);
+      y+=18;block(copy.subheadline,64,952,34,500,'#475569');
+      y+=26;
+      for(const item of blocks){
+        if(draw){ctx.fillStyle=item.color;ctx.fillRect(64,y-22*scale,7,34*scale);}
+        block(item.text,90,926,32,600,ink);y+=16;
+      }
+      return y;
+    };
+    let scale=1;while(layout(scale,false)>850&&scale>0.55)scale-=0.05;
+    layout(scale,true);
+    const ctaColor=isCross?secondary:headerColor;
+    ctx.font=font(700,30);const ctaWidth=Math.min(952,Math.max(320,ctx.measureText(copy.ctaText).width+64));
+    ctx.fillStyle=ctaColor;ctx.beginPath();ctx.roundRect(64,900,ctaWidth,74,14);ctx.fill();
+    ctx.font=font(700,Math.min(30,30*(ctaWidth-48)/Math.max(1,ctx.measureText(copy.ctaText).width)));ctx.fillStyle='#FFFFFF';ctx.fillText(copy.ctaText,88,947);
+    ctx.font=font(400,20);ctx.fillStyle='#475569';
+    const destination=copy.destinationUrl ?? prod?.brandUrl ?? '';
+    if(destination){let label=destination;try{label=new URL(destination).hostname}catch{}ctx.fillText(label,64,1024);}
+    ctx.fillStyle=accentColor;ctx.fillRect(64,1060,952,4);
 
-    wrapText(copy.headline, 72, 165, w - 144, 58);
-
-    // Subheadline
-    ctx.fillStyle = '#1E293B';
-    ctx.font = '600 32px system-ui, -apple-system, sans-serif';
-    let nextY = wrapText(copy.subheadline, 72, 430, w - 144, 42);
-
-    // Bullet points
-    nextY += 24;
-    ctx.font = '400 28px system-ui, -apple-system, sans-serif';
-    for (const bullet of copy.bulletPoints.slice(0, 4)) {
-      ctx.fillStyle = accent;
-      ctx.beginPath();
-      ctx.arc(84, nextY - 9, 8, 0, Math.PI * 2);
-      ctx.fill();
-
-      ctx.fillStyle = '#334155';
-      nextY = wrapText(bullet, 112, nextY, w - 184, 38) + 14;
-    }
-
-    // CTA Pill
-    const ctaY = 900;
-    ctx.fillStyle = primary;
-    ctx.beginPath();
-    ctx.roundRect(72, ctaY, 420, 78, 16);
-    ctx.fill();
-    ctx.fillStyle = '#FFFFFF';
-    ctx.font = 'bold 30px system-ui, -apple-system, sans-serif';
-    ctx.fillText(copy.ctaText, 112, ctaY + 49);
-
-    // Footer compliance note
-    ctx.fillStyle = '#64748B';
-    ctx.font = '400 22px system-ui, -apple-system, sans-serif';
-    ctx.fillText(prod?.brandUrl || 'Consented Lifecycle Communication · AI TeleSuite', 72, 1028);
   }, [selectedAsset, activeProduct, getProductByName]);
 
   const handleGenerate = async (e: React.FormEvent) => {
@@ -482,10 +465,10 @@ export default function CreativeStudioPage() {
 
         <Card>
           <CardHeader>
-            <CardTitle>Saved Creative Library ({assets.length})</CardTitle>
+            <CardTitle>Saved Creative Library ({assets.filter(a=>a.product===activeProduct?.name).length})</CardTitle>
           </CardHeader>
           <CardContent className="space-y-2">
-            {assets.length === 0 ? (
+            {!assets.some(a=>a.product===activeProduct?.name) ? (
               <p className="text-sm text-muted-foreground">No saved creatives yet.</p>
             ) : (
               assets.filter(a=>a.product===activeProduct?.name).map((a) => (
