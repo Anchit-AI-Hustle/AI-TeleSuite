@@ -58,7 +58,9 @@ export default function PitchGeneratorPage() {
     let contextSourceMessage: string;
     let usedDirectFileContext = false;
     
-    const generalKbContent = buildProductKnowledgeBaseContext(knowledgeBaseFiles, productObject, {
+    let liveEntries = [];
+    try { const response = await fetch("/api/product-knowledge?product="+encodeURIComponent(productToUse), {cache:"no-store"}); if(response.ok) liveEntries = (await response.json()).files || []; } catch {}
+    const generalKbContent = buildProductKnowledgeBaseContext([...liveEntries,...knowledgeBaseFiles.filter(f=>!f.id.startsWith("official-live:"))], productObject, {
       customerCohort: formData.customerCohort,
     });
 
@@ -87,7 +89,7 @@ export default function PitchGeneratorPage() {
           toast({
             variant: "default",
             title: "Knowledge Base Incomplete",
-            description: `No KB content for ${productToUse}. AI generation will be based on general knowledge.`,
+            description: `No KB content for ${productToUse}. Product-specific facts are unavailable. Do not quote unverified benefits or prices.`,
             duration: 7000,
           });
        }

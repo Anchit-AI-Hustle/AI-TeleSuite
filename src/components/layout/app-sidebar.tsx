@@ -71,7 +71,8 @@ const navStructure: SidebarNavEntry[] = [
     { href: "/pitch-generator", label: "Pitch Generator", icon: Lightbulb },
     { href: "/rebuttal-generator", label: "Rebuttal Assistant", icon: MessageSquareReply },
   ]},
-  { type: 'group', label: "Voice & Customer Support", icon: Headset, items: [
+  { type: 'group', label: "Dialer & Voice Operations", icon: Headset, items: [
+    { href: "/dialer-operations", label: "Calling & Agent Dashboard", icon: Headset },
     { href: "/voice-sales-agent", label: "AI Voice Sales Agent", icon: Voicemail },
     { href: "/voice-sales-dashboard", label: "Sales Call History", icon: LayoutDashboard },
     { href: "/voice-support-agent", label: "AI Voice Support Agent", icon: Ear },
