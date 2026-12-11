@@ -242,3 +242,11 @@ describe('Drive Folder & Dialer Feed Parser', () => {
     }
   });
 });
+
+
+import { test as regressionTest } from "node:test";
+regressionTest("pitch form can retrieve cross-sell suggestions without customer context", () => {
+  const suggestions = getCrossSellRecommendations("ET");
+  assert.ok(Array.isArray(suggestions));
+  assert.ok(suggestions.length > 0);
+});

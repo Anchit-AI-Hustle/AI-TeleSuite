@@ -455,7 +455,7 @@ export function getCrossSellRecommendations(
     requirements?: string;
     existingProducts?: string[];
     hasUnresolvedSupportIssue?: boolean;
-  },
+  } = {},
   catalog: ProductObject[] = DEFAULT_PRODUCTS
 ): CrossSellSuggestion[] {
   const source = catalog.find((p) => p.name === productName);

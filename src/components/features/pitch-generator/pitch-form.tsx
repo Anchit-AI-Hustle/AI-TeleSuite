@@ -87,7 +87,7 @@ export function PitchForm({ onSubmit, isLoading }: PitchFormProps) {
   const availableCohorts = useMemo(() => selectedProductData?.customerCohorts || [], [selectedProductData]);
   const availableSalesPlans = useMemo(() => selectedProductData?.salesPlans || [], [selectedProductData]);
   const availableSpecialConfigs = useMemo(() => selectedProductData?.specialPlanConfigurations || [], [selectedProductData]);
-  const recommendedCrossSells = useMemo(() => product ? getCrossSellRecommendations(product) : [], [product]);
+  const recommendedCrossSells = useMemo(() => product ? getCrossSellRecommendations(product, {}, availableProducts) : [], [product, availableProducts]);
   const crossSellOptions = useMemo(
     () => availableProducts.filter((p) => p.name !== product && p.name !== "General"),
     [availableProducts, product]
