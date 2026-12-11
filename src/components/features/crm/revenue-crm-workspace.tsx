@@ -114,6 +114,7 @@ export function RevenueCrmWorkspace() {
   const [selectedLead360, setSelectedLead360] = useState<Lead | null>(null);
 
   // Lead editor state
+  const [activeTab, setActiveTab] = useState('pipeline');
   const [editing, setEditing] = useState<Lead | null>(null);
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
@@ -214,6 +215,7 @@ export function RevenueCrmWorkspace() {
       setDetails(emptyDetails);
       setEditing(null);
       setEvidence('');
+      setActiveTab('pipeline');
       await loadAll();
       toast({ title: 'Lead Saved to Database' });
     } catch (err) {
@@ -265,8 +267,20 @@ export function RevenueCrmWorkspace() {
         : new Date(dt.getTime() - dt.getTimezoneOffset() * 60000).toISOString().slice(0, 16);
     }
     setDetails({ ...d, followUpAt: d.followUpAt || '' });
-    document.getElementById('contact-editor')?.scrollIntoView({ behavior: 'smooth', block: 'start' });
+    setActiveTab("import");
   };
+
+  useEffect(() => {
+    if (activeTab !== "import" || !editing) return;
+    const frame = requestAnimationFrame(() => {
+      const editor = document.getElementById("contact-editor");
+      editor?.scrollIntoView({ behavior: "smooth", block: "start" });
+      editor?.querySelector<HTMLInputElement>("input")?.focus({ preventScroll: true });
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [activeTab, editing]);
+
+  const openCustomer360 = (lead: Lead) => { setSelectedLead360(lead); setActiveTab("customer360"); };
 
   const handleBulkCsvImport = async () => {
     const lines = csvText
@@ -276,7 +290,7 @@ export function RevenueCrmWorkspace() {
     if (lines.length === 0) return;
 
     const rows = lines.map((line) => {
-      const [cName = '', cPhone = '', cSource = 'CSV Import', cConsent = 'true', cCohort = '', cCity = ''] =
+      const [cName = '', cPhone = '', cSource = 'CSV Import', cConsent = 'false', cCohort = '', cCity = ''] =
         line.split(',').map((s) => s.trim());
       return {
         name: cName,
@@ -470,7 +484,7 @@ export function RevenueCrmWorkspace() {
           </div>
         </div>
 
-        <Tabs defaultValue="pipeline" className="space-y-4">
+        <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-4">
           <TabsList className="flex-wrap">
             <TabsTrigger value="pipeline">Pipeline & Leads ({productLeads.length})</TabsTrigger>
             <TabsTrigger value="customer360">Customer 360 & Cross-Sell</TabsTrigger>
@@ -578,7 +592,7 @@ export function RevenueCrmWorkspace() {
                           <td className="p-2 text-xs space-x-2 whitespace-nowrap">
                             <button
                               className="underline text-primary"
-                              onClick={() => setSelectedLead360(l)}
+                              onClick={() => openCustomer360(l)}
                             >
                               360°
                             </button>
@@ -621,7 +635,7 @@ export function RevenueCrmWorkspace() {
                         {items.map(({ lead: l, intel }) => (
                           <div
                             key={l.id}
-                            onClick={() => setSelectedLead360(l)}
+                            onClick={() => openCustomer360(l)}
                             className="cursor-pointer rounded border bg-card p-2 text-xs space-y-1 hover:border-primary"
                           >
                             <p className="font-semibold truncate">{l.name}</p>
@@ -1014,6 +1028,18 @@ export function RevenueCrmWorkspace() {
                     </div>
                   </div>
 
+                  <details className="rounded border p-3" open={editing ? true : undefined}>
+                    <summary className="cursor-pointer font-medium text-sm">Complete customer profile</summary>
+                    <div className="mt-3 grid gap-3 sm:grid-cols-2">
+                      {(Object.keys(emptyDetails) as Array<keyof typeof emptyDetails>).filter(key => !['email','cohort','city','language','company'].includes(key)).map(key => (
+                        <div key={key}>
+                          <Label htmlFor={`crm-detail-${key}`}>{key.replace(/([A-Z])/g, ' $1').replace(/^./, c => c.toUpperCase())}</Label>
+                          <Input id={`crm-detail-${key}`} type={key === 'followUpAt' ? 'datetime-local' : key === 'renewalDate' || key === 'customerSince' ? 'date' : key === 'alternatePhone' ? 'tel' : 'text'} value={details[key] || ''} onChange={e => setDetails(d => ({...d, [key]:e.target.value}))} maxLength={['interests','requirements','objections'].includes(key) ? 500 : 160} />
+                        </div>
+                      ))}
+                    </div>
+                  </details>
+
                   <div>
                     <Label>Notes</Label>
                     <Textarea value={notes} onChange={(e) => setNotes(e.target.value)} rows={2} />
@@ -1055,6 +1081,8 @@ export function RevenueCrmWorkspace() {
                           setNotes('');
                           setDetails(emptyDetails);
                           setConsent(false);
+                          setEvidence('');
+                          setActiveTab('pipeline');
                         }}
                       >
                         Cancel
