@@ -1,6 +1,6 @@
 "use client";
 
-import { useState, useEffect, useCallback, Dispatch, SetStateAction, useRef } from 'react';
+import { useState, useEffect, useCallback, type Dispatch, type SetStateAction, useRef } from 'react';
 import { storageKeyFor } from '@/lib/demo';
 
 type SetValue<T> = Dispatch<SetStateAction<T>>;
@@ -54,6 +54,9 @@ export function useLocalStorage<T>(logicalKey: string, initialValueProp: T | (()
         }
     });
 
+    // Keep the dispatch stable. Providers depend on it for one-time hydration;
+    // tying its identity to storedValue turns a hydration write into a new fetch.
+    const latestValue = useRef(storedValue);
     const isMounted = useRef(false);
 
     useEffect(() => {
@@ -78,7 +81,10 @@ export function useLocalStorage<T>(logicalKey: string, initialValueProp: T | (()
             return;
         }
         try {
-            const valueToStore = value instanceof Function ? value(valueRef.current) : value;
+            const current = latestValue.current;
+            const valueToStore = value instanceof Function ? value(current) : value;
+            if (Object.is(current, valueToStore)) return;
+            latestValue.current = valueToStore;
             setStoredValue(valueToStore);
 
             const saveTask = () => new Promise<void>((resolve, reject) => {
@@ -109,7 +115,9 @@ export function useLocalStorage<T>(logicalKey: string, initialValueProp: T | (()
         const handleStorageChange = (e: StorageEvent) => {
             if (e.key === key && e.newValue && isMounted.current) {
                 try {
-                    setStoredValue(JSON.parse(e.newValue));
+                    const nextValue = JSON.parse(e.newValue) as T;
+                    latestValue.current = nextValue;
+                    setStoredValue(nextValue);
                 } catch(err) {
                     console.error('Error parsing storage update:', err);
                 }
