@@ -150,7 +150,8 @@ export default function VoiceSupportDashboardPage() {
   };
 
   const handleScoreCall = useCallback(async (item: HistoricalSupportInteractionItem) => {
-    if (!item.details.fullTranscriptText || !item.product) {
+    const transcript = item.details.fullTranscriptText?.trim() || (item.details.fullConversation || []).filter(t=>!t.isLive && t.text?.trim()).map(t=>`${t.speaker === 'AI' ? 'AGENT' : 'USER'}: ${t.text}`).join('\n');
+    if (!transcript || !item.product) {
         toast({ variant: 'destructive', title: 'Scoring Error', description: 'Transcript or product context is missing.'});
         return;
     }
@@ -166,7 +167,7 @@ export default function VoiceSupportDashboardPage() {
                 'Content-Type': 'application/json',
             },
             body: JSON.stringify({
-                transcriptOverride: item.details.fullTranscriptText,
+                transcriptOverride: transcript,
                 product: item.product,
                 agentName: item.details.flowInput.agentName,
                 productContext: productContext,
@@ -298,7 +299,7 @@ export default function VoiceSupportDashboardPage() {
                                     ) : item.details.error ? (
                                     'N/A'
                                     ) : (
-                                    <Button size="xs" variant="secondary" onClick={() => handleScoreCall(item)} disabled={scoringInProgress === item.id}>
+                                    <Button size="xs" variant="secondary" onClick={() => handleScoreCall(item)} disabled={scoringInProgress === item.id || !(item.details.fullTranscriptText?.trim() || item.details.fullConversation?.some(t=>!t.isLive && t.text?.trim()))}>
                                         {scoringInProgress === item.id ? <Loader2 className="mr-1 h-3 w-3 animate-spin"/> : <Star className="mr-1 h-3 w-3" />}
                                         Score
                                     </Button>
@@ -350,14 +351,14 @@ export default function VoiceSupportDashboardPage() {
 
         {selectedInteraction && (
             <Dialog open={isDialogOpen} onOpenChange={setIsDialogOpen}>
-            <DialogContent className="sm:max-w-3xl md:max-w-4xl lg:max-w-5xl max-h-[90vh] flex flex-col p-0">
-                <DialogHeader className="p-4 pb-3 border-b sticky top-0 bg-background z-10">
+            <DialogContent className="w-[calc(100%-2rem)] sm:max-w-3xl md:max-w-4xl lg:max-w-5xl max-h-[90dvh] flex flex-col overflow-hidden p-0">
+                <DialogHeader className="shrink-0 p-4 pb-3 border-b bg-background">
                 <DialogTitle className="text-lg text-primary">Support Interaction Details</DialogTitle>
                 <DialogDesc className="text-xs">
                     Customer: {selectedInteraction.details.flowInput.userName || "N/A"} | Product: {selectedInteraction.details.flowInput.product} | Date: {format(parseISO(selectedInteraction.timestamp), 'PPPP pppp')}
                 </DialogDesc>
                 </DialogHeader>
-                <ScrollArea className="grow p-4 overflow-y-auto">
+                <ScrollArea className="flex-1 min-h-0 overflow-y-auto grow p-4 overflow-y-auto">
                     {selectedInteraction.details.error && (
                         <Alert variant="destructive" className="mb-4">
                             <AlertCircleIcon className="h-4 w-4" />
@@ -445,7 +446,7 @@ export default function VoiceSupportDashboardPage() {
                         />
                      )}
                 </ScrollArea>
-                <DialogFooter className="p-3 border-t bg-muted/50 sticky bottom-0">
+                <DialogFooter className="shrink-0 p-3 border-t bg-background">
                     <Button onClick={() => setIsDialogOpen(false)} size="sm">Close</Button>
                 </DialogFooter>
             </DialogContent>
