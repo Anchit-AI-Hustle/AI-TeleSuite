@@ -72,6 +72,7 @@ const navStructure: SidebarNavEntry[] = [
     items: [
       { href: "/pitch-generator", label: "AI Pitch Generator", icon: Lightbulb },
       { href: "/rebuttal-generator", label: "AI Rebuttal Assistant", icon: MessageSquareReply },
+      { href: "/engagement-studio", label: "Post-call Engagement Studio", icon: MessageSquareReply },
     ]
   },
   { 
