@@ -1,6 +1,7 @@
 "use client";
 
 import type { KnowledgeFile, CustomerCohort } from '@/types';
+import { guardedFetch } from '@/lib/client-rate-limit';
 import { useLocalStorage } from './use-local-storage';
 import { useCallback, useEffect, useMemo, useState, createContext, useContext, ReactNode } from 'react';
 import { LIVE_KB_PREFIX } from '@/lib/product-sources';
@@ -66,7 +67,7 @@ export const KnowledgeBaseProvider = ({ children }: { children: ReactNode }) => 
   // Hydrate from Postgres /api/knowledge-base when authenticated and merge all default product KBs
   useEffect(() => {
     let active = true;
-    fetch('/api/knowledge-base', { cache: 'no-store' })
+    guardedFetch('/api/knowledge-base', { cache: 'no-store' })
       .then(async (res) => (res.ok ? (res.json() as Promise<{ files?: KnowledgeFile[] }>) : null))
       .then((data) => {
         if (!active) return;
@@ -102,7 +103,7 @@ export const KnowledgeBaseProvider = ({ children }: { children: ReactNode }) => 
     let active = true;
     async function sync() {
       try {
-        const r = await fetch('/api/product-knowledge', { cache: 'no-store' });
+        const r = await guardedFetch('/api/product-knowledge', { cache: 'no-store' });
         if (!r.ok) return;
         const b = await r.json();
         if (active && Array.isArray(b.files)) setLiveFiles(b.files);
