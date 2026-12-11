@@ -498,6 +498,7 @@ export default function HomePage() {
     void loadLiveMetrics();
     return () => { active = false; };
   }, []);
+  useEffect(() => {
     // Log page view
     logFeature({
       featureName: 'HomePage',
