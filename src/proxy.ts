@@ -1,8 +1,8 @@
 // Every page and API route needs a signed-in session, except the sign-in
 // page, the sign-in route itself, and the daily cache-cleanup cron.
 //
-// This file must live in src/ because the app uses src/app: Next.js ignores a
-// middleware.ts at the project root in that layout.
+// This file lives in src/ because the app uses src/app: Next.js ignores a
+// proxy.ts at the project root in that layout.
 import { NextResponse } from 'next/server';
 import type { NextRequest } from 'next/server';
 import { SESSION_COOKIE, sessionSecret, verifySessionToken } from '@/lib/auth/session';
@@ -40,7 +40,7 @@ export const DEMO_COOKIE = 'ats_demo';
 const DEMO_MAX_AGE = 6 * 60 * 60; // seconds
 const DEMO_MESSAGE = 'This is the public demo with sample data. Sign up free to run this on your own calls.';
 
-export async function middleware(request: NextRequest) {
+export async function proxy(request: NextRequest) {
   const { pathname, search } = request.nextUrl;
   if (LIMITED_PATHS.has(pathname)) {
     const rl = rateLimit(clientKey(request, pathname), RATE_LIMIT, RATE_WINDOW_MS);
