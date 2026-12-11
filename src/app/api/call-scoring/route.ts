@@ -3,10 +3,13 @@ import { scoreCall } from '@/ai/flows/call-scoring';
 import { ScoreCallInputSchema, ScoreCallOutput } from '@/types';
 import { rateLimiter, RATE_LIMITS } from '@/lib/rate-limiter';
 import { AI_MODELS } from '@/ai/config/models';
+import { requireAuthSession } from '@/lib/auth/require-auth';
 
 export const maxDuration = 180;
 
 export async function POST(request: NextRequest) {
+  const auth = await requireAuthSession(request,'agent');
+  if (!auth.ok) return auth.response;
   try {
     // Accept request and process call scoring first
     const rawBody = await request.json();
@@ -34,24 +37,10 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Perform call scoring
+    const quota = {identifier:'call-scoring:'+auth.auth.userId,...RATE_LIMITS.EXPENSIVE};
+    if(!rateLimiter.check(quota).allowed)return NextResponse.json({error:'Call scoring rate limit reached. Retry later.'},{status:429});
+    rateLimiter.incrementOnly(quota);
     const result: ScoreCallOutput = await scoreCall(parsed.data);
-
-    // After successful scoring, update quota usage
-    const rateLimitCheck = rateLimiter.check({
-      identifier: 'call-scoring',
-      ...RATE_LIMITS.EXPENSIVE,
-    });
-    if (!rateLimitCheck.allowed) {
-      // Quota exceeded, but allow this request to complete and block future requests
-      console.warn('⚠️ Rate limit exceeded for call scoring (post-execution)');
-      // Optionally, log or notify admin here
-    }
-    // Always increment usage for this completed request
-    rateLimiter.incrementOnly({
-      identifier: 'call-scoring',
-      ...RATE_LIMITS.EXPENSIVE,
-    });
 
     return NextResponse.json(result);
   } catch (error) {
