@@ -21,7 +21,8 @@ import { useKnowledgeBase } from '@/hooks/use-knowledge-base';
 import { useWhisper } from '@/hooks/useWhisper';
 import { useProductContext } from '@/hooks/useProductContext';
 import { GOOGLE_PRESET_VOICES, SAMPLE_TEXT } from '@/hooks/use-voice-samples';
-import { synthesizeSpeechOnClient } from '@/lib/tts-client';
+import { synthesizeSpeechOnClient, cancelCurrentSynthesis } from '@/lib/tts-client';
+import { synthesizeOrSpeak, cancelDeviceSpeech } from '@/lib/device-speech';
 import { formatTranscriptSegments } from '@/lib/transcript-utils';
 import { buildProductKnowledgeBaseContext } from '@/lib/knowledge-base-context';
 import { downloadDataUriFile } from '@/lib/export';
@@ -435,6 +436,8 @@ export default function VoiceSalesAgentPage() {
   }, []);
 
   const cancelAudio = useCallback(() => {
+    cancelCurrentSynthesis();
+    cancelDeviceSpeech();
     audioQueueRef.current = []; // Clear the queue
     if (audioPlayerRef.current) {
         audioPlayerRef.current.pause();
@@ -570,7 +573,9 @@ export default function VoiceSalesAgentPage() {
 
       const textToSynthesize = trimmed.replace(/\bET\b/g, 'E T');
       const ttsStartTime = performance.now();
-      const synthesisResult = await synthesizeSpeechOnClient({ text: textToSynthesize, voice: selectedVoiceId });
+      setCallState('AI_SPEAKING');
+        const synthesisResult = await synthesizeOrSpeak({text:textToSynthesize,voice:selectedVoiceId},synthesizeSpeechOnClient);
+        if (!synthesisResult) { if(callStateRef.current==='AI_SPEAKING')setCallState('LISTENING'); return; }
       const ttsEndTime = performance.now();
       console.log(`VoiceAgent: TTS synthesis completed in ${(ttsEndTime - ttsStartTime).toFixed(2)}ms for ${textToSynthesize.length} characters`);
       
@@ -1005,7 +1010,8 @@ export default function VoiceSalesAgentPage() {
       setIsVoicePreviewPlaying(true);
       try {
         const textToSynthesize = SAMPLE_TEXT.replace(/\bET\b/g, 'E T');
-        const result = await synthesizeSpeechOnClient({ text: textToSynthesize, voice: selectedVoiceId });
+        const result = await synthesizeOrSpeak({text:textToSynthesize,voice:selectedVoiceId},synthesizeSpeechOnClient);
+        if (!result) {setIsVoicePreviewPlaying(false);return;}
         player.src = result.audioDataUri;
         const playPromise = player.play();
         if (playPromise && typeof playPromise.catch === 'function') {
