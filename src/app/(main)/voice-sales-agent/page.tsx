@@ -745,10 +745,12 @@ export default function VoiceSalesAgentPage() {
       return;
     }
 
-    // Ensure transcript has proper format for scoring
-    if (!transcript.includes('AGENT (Profile:') || !transcript.includes('USER (Profile:')) {
+    // Accept genuine speaker-labelled transcripts irrespective of profile formatting.
+    const agentPresent = /^\s*(?:AGENT|AI|Agent)(?:\s*\([^\n]*\))?\s*:/im.test(transcript);
+    const customerPresent = /^\s*(?:USER|CUSTOMER|User)(?:\s*\([^\n]*\))?\s*:\s*\S/im.test(transcript);
+    if (!agentPresent || !customerPresent) {
       console.warn('VoiceAgent: Skipping scoring - transcript format invalid for scoring');
-      toast({ variant: 'destructive', title: "Scoring Skipped", description: "Transcript format is not compatible with scoring system." });
+      toast({ title: "Interaction incomplete", description: "A conversation with both participants is required for automatic sales quality scoring. The available transcript is retained." });
       return;
     }
 
