@@ -499,3 +499,81 @@ export function getCrossSellRecommendations(
     };
   });
 }
+
+export interface OfferValidationItem {
+  code: string;
+  title: string;
+  status: 'approved' | 'blocked';
+  reason?: string;
+  sourceTimestamp: string;
+}
+
+export function validateProductOffers(
+  product: ProductObject,
+  nowMs: number = Date.now()
+): {
+  approvedOffers: OfferValidationItem[];
+  blockedOffers: OfferValidationItem[];
+  sourceTimestamp: string;
+} {
+  const sourceTimestamp =
+    (product as unknown as { updatedAt?: string }).updatedAt || '2026-12-01T00:00:00.000Z';
+  const offers = product.eligibleOffers || [];
+  const approvedOffers: OfferValidationItem[] = [];
+  const blockedOffers: OfferValidationItem[] = [];
+  const seenEligibility = new Set<string>();
+
+  for (const offer of offers) {
+    const ext = offer as unknown as {
+      expiresAt?: string;
+      conflictsWith?: string[];
+      active?: boolean;
+      sourceTimestamp?: string;
+    };
+    const ts = ext.sourceTimestamp || sourceTimestamp;
+    let blockedReason: string | undefined;
+
+    if (ext.active === false) {
+      blockedReason = 'Offer marked inactive.';
+    } else if (ext.expiresAt) {
+      const expMs = new Date(ext.expiresAt).getTime();
+      if (!Number.isNaN(expMs) && expMs < nowMs) {
+        blockedReason = `Offer expired on ${ext.expiresAt}.`;
+      }
+    }
+
+    if (!blockedReason && Array.isArray(ext.conflictsWith)) {
+      const conflictingApproved = approvedOffers.find((a) =>
+        ext.conflictsWith!.includes(a.code)
+      );
+      if (conflictingApproved) {
+        blockedReason = `Conflicts with active offer ${conflictingApproved.code}.`;
+      }
+    }
+
+    const eligKey = `${offer.eligibility.toLowerCase()}::${offer.code.toLowerCase()}`;
+    if (!blockedReason && seenEligibility.has(eligKey)) {
+      blockedReason = 'Duplicate/conflicting offer code for the same eligibility cohort.';
+    }
+    seenEligibility.add(eligKey);
+
+    if (blockedReason) {
+      blockedOffers.push({
+        code: offer.code,
+        title: offer.title,
+        status: 'blocked',
+        reason: blockedReason,
+        sourceTimestamp: ts,
+      });
+    } else {
+      approvedOffers.push({
+        code: offer.code,
+        title: offer.title,
+        status: 'approved',
+        sourceTimestamp: ts,
+      });
+    }
+  }
+
+  return { approvedOffers, blockedOffers, sourceTimestamp };
+}

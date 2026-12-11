@@ -25,6 +25,7 @@ import { buildProductKnowledgeBaseContext } from '@/lib/knowledge-base-context';
 
 export default function PitchGeneratorPage() {
   const [pitch, setPitch] = useState<GeneratePitchOutput | null>(null);
+  const [agentReviewed, setAgentReviewed] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const { toast } = useToast();
@@ -38,6 +39,7 @@ export default function PitchGeneratorPage() {
     setIsLoading(true);
     setError(null);
     setPitch(null);
+    setAgentReviewed(false);
 
     const productToUse = formData.product;
 
@@ -209,7 +211,25 @@ export default function PitchGeneratorPage() {
             </Accordion>
           </Alert>
         )}
-        {pitch && !isLoading && <PitchCard pitch={pitch} />}
+        {pitch && !isLoading && (
+          <div className="w-full max-w-2xl space-y-3">
+            <div className="flex items-start gap-2 rounded-md border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900">
+              <input
+                id="pitch-agent-review"
+                type="checkbox"
+                checked={agentReviewed}
+                onChange={(e) => setAgentReviewed(e.target.checked)}
+                className="mt-0.5 h-4 w-4 accent-primary"
+              />
+              <label htmlFor="pitch-agent-review" className="cursor-pointer">
+                <strong>Agent Review Required:</strong> Confirm you have verified plan eligibility, pricing, and consent compliance before contacting the customer.
+              </label>
+            </div>
+            <div className={agentReviewed ? '' : 'opacity-65 pointer-events-none select-none'}>
+              <PitchCard pitch={pitch} />
+            </div>
+          </div>
+        )}
         {!pitch && !isLoading && !error && (
           <Card className="w-full max-w-lg shadow-xs">
             <CardHeader>

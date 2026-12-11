@@ -103,6 +103,12 @@ export async function processSingleRecordingJob(params: {
       productContext,
     });
 
+    const rubricVersion = 'v2.1-vertical-calibrated';
+    const needsQaReview =
+      scoreResult.overallScore < 6 ||
+      (scoreResult.redFlags?.length ?? 0) > 0 ||
+      (scoreResult.transcript?.trim().length ?? 0) < 60;
+
     await q`
       update ats_automation_jobs
       set status='completed',
@@ -112,6 +118,8 @@ export async function processSingleRecordingJob(params: {
           conversion_readiness=${scoreResult.conversionReadiness},
           transcript=${scoreResult.transcript},
           analysis_json=${JSON.stringify({
+            rubricVersion,
+            needsQaReview,
             summary: scoreResult.summary,
             strengths: scoreResult.strengths,
             areasForImprovement: scoreResult.areasForImprovement,
@@ -134,6 +142,8 @@ export async function processSingleRecordingJob(params: {
           ${ownerId}, ${matchedLeadId}, 'call_scored',
           ${JSON.stringify({
             jobId,
+            rubricVersion,
+            needsQaReview,
             fileName: recording.fileName,
             overallScore: scoreResult.overallScore,
             disposition: scoreResult.callDisposition,
@@ -164,10 +174,31 @@ export async function processSingleRecordingJob(params: {
       }
     }
 
+    if (autoCreateTask && (needsQaReview || (scoreResult.areasForImprovement?.length ?? 0) > 0)) {
+      const coachingSummary = [
+        needsQaReview ? '[QA Review Required]' : '[Coaching Action]',
+        ...(scoreResult.areasForImprovement || []).slice(0, 3),
+        ...(scoreResult.redFlags || []).slice(0, 2),
+      ].join(' • ');
+      await q`
+        insert into ats_crm_tasks (owner_id, lead_id, product, title, description, priority, assigned_agent, source)
+        values (
+          ${ownerId}, ${matchedLeadId}, ${product},
+          ${`QA Coaching (${rubricVersion}): ${recording.fileName}`},
+          ${coachingSummary || scoreResult.summary},
+          ${needsQaReview ? 'high' : 'medium'},
+          ${recording.agentName},
+          'qa_coaching'
+        )
+      `;
+    }
+
     return {
       skipped: false,
       jobId,
       status: 'completed',
+      rubricVersion,
+      needsQaReview,
       overallScore: scoreResult.overallScore,
       disposition: scoreResult.callDisposition,
     };

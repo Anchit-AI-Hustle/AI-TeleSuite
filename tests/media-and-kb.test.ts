@@ -115,3 +115,78 @@ describe('Knowledge Base & Training Material Completeness', () => {
     assert.ok(merged.some((e) => e.id === 'custom-1'));
   });
 });
+
+import { validateProductOffers } from '../src/lib/products/catalog.ts';
+import {
+  redactSensitiveData,
+  computeClosedLoopMetrics,
+} from '../src/lib/crm/intelligence.ts';
+
+describe('Sales Intelligence Layer Safeguards', () => {
+  it('blocks expired and conflicting product offers while preserving valid offers', () => {
+    const product = {
+      name: 'ET',
+      displayName: 'ET (ET Prime)',
+      description: 'Test',
+      eligibleOffers: [
+        {
+          code: 'ET-ACTIVE',
+          title: 'Active Renewal',
+          eligibility: 'Expired Users',
+          discountSummary: '20% off',
+        },
+        {
+          code: 'ET-EXPIRED',
+          title: 'Old Offer',
+          eligibility: 'New',
+          discountSummary: '50% off',
+          expiresAt: '2020-01-01T00:00:00.000Z',
+        },
+        {
+          code: 'ET-CONFLICT',
+          title: 'Conflicting Offer',
+          eligibility: 'Renewal',
+          discountSummary: '30% off',
+          conflictsWith: ['ET-ACTIVE'],
+        },
+      ],
+    };
+
+    const res = validateProductOffers(product as never, Date.parse('2026-12-11T00:00:00.000Z'));
+    assert.equal(res.approvedOffers.length, 1);
+    assert.equal(res.approvedOffers[0].code, 'ET-ACTIVE');
+    assert.equal(res.blockedOffers.length, 2);
+    assert.ok(res.blockedOffers.some((b) => b.code === 'ET-EXPIRED'));
+    assert.ok(res.blockedOffers.some((b) => b.code === 'ET-CONFLICT'));
+  });
+
+  it('redacts sensitive PII and computes closed-loop incremental contribution using consented leads only', () => {
+    const redacted = redactSensitiveData('Card 4111 2222 3333 4444 OTP: 981234 PAN ABCDE1234F');
+    assert.ok(!redacted.includes('4111'));
+    assert.ok(!redacted.includes('981234'));
+    assert.ok(!redacted.includes('ABCDE1234F'));
+
+    const metrics = computeClosedLoopMetrics({
+      leads: [
+        { id: 'l1', name: 'A', phone: '+919811111111', product: 'ET', source: 'Web', consent: true, stage: 'won', notes: '' },
+        { id: 'l2', name: 'B', phone: '+919822222222', product: 'ET', source: 'Web', consent: false, stage: 'new', notes: '' },
+      ],
+      events: [
+        { kind: 'order', lead_id: 'l1', detail: { amount: 2499 } },
+        { kind: 'renewal', lead_id: 'l1', detail: { amount: 1999 } },
+        { kind: 'refund', lead_id: 'l1', detail: { amount: 500 } },
+        { kind: 'order', lead_id: 'l2', detail: { amount: 9999 } },
+      ],
+      jobs: [
+        { overall_score: 8.5, analysis_json: { needsQaReview: false } },
+        { overall_score: 5.0, analysis_json: { needsQaReview: true } },
+      ],
+    });
+
+    assert.equal(metrics.consentedLeadsCount, 1);
+    assert.equal(metrics.conversionRatePct, 100);
+    assert.equal(metrics.netIncrementalContribution, 3998);
+    assert.equal(metrics.qaCalibration.totalScored, 2);
+    assert.equal(metrics.qaCalibration.needsReviewCount, 1);
+  });
+});

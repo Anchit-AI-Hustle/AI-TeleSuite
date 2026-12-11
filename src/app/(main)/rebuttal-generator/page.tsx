@@ -81,6 +81,7 @@ const prepareKnowledgeBaseContext = (
 
 export default function RebuttalGeneratorPage() {
   const [rebuttal, setRebuttal] = useState<GenerateRebuttalOutput | null>(null);
+  const [agentReviewed, setAgentReviewed] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const { toast } = useToast();
@@ -92,6 +93,7 @@ export default function RebuttalGeneratorPage() {
     setIsLoading(true);
     setError(null);
     setRebuttal(null);
+    setAgentReviewed(false);
 
     const productToUse = data.product;
 
@@ -206,7 +208,25 @@ export default function RebuttalGeneratorPage() {
             </Accordion>
           </Alert>
         )}
-        {rebuttal && !isLoading && <RebuttalDisplay rebuttal={rebuttal} />}
+        {rebuttal && !isLoading && (
+          <div className="w-full max-w-2xl space-y-3 mt-4">
+            <div className="flex items-start gap-2 rounded-md border border-amber-300 bg-amber-50 p-3 text-xs text-amber-900">
+              <input
+                id="rebuttal-agent-review"
+                type="checkbox"
+                checked={agentReviewed}
+                onChange={(e) => setAgentReviewed(e.target.checked)}
+                className="mt-0.5 h-4 w-4 accent-primary"
+              />
+              <label htmlFor="rebuttal-agent-review" className="cursor-pointer">
+                <strong>Agent Review Required:</strong> Confirm you have verified this rebuttal against approved offers and compliance rules before customer contact.
+              </label>
+            </div>
+            <div className={agentReviewed ? '' : 'opacity-65 pointer-events-none select-none'}>
+              <RebuttalDisplay rebuttal={rebuttal} />
+            </div>
+          </div>
+        )}
       </main>
     </div>
   );

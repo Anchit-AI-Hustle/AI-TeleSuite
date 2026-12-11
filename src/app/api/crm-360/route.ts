@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { SESSION_COOKIE, sessionSecret, verifySessionToken } from '@/lib/auth/session';
 import { getCrmDb } from '@/lib/crm/db';
 import { normalizeCrmPhone } from '@/lib/crm-phone';
+import { computeClosedLoopMetrics, type CrmLeadRecord, type ClosedLoopEventRecord, type ClosedLoopJobRecord } from '@/lib/crm/intelligence';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -23,7 +24,7 @@ export async function GET(req: NextRequest) {
 
   try {
     const q = await getCrmDb();
-    const [accounts, opportunities, subscriptions, tasks, events] = await Promise.all([
+    const [accounts, opportunities, subscriptions, tasks, events, leads, jobs] = await Promise.all([
       q`select * from ats_crm_accounts where owner_id=${owner} order by updated_at desc limit 200`,
       leadId
         ? q`select * from ats_crm_opportunities where owner_id=${owner} and lead_id=${leadId} order by updated_at desc limit 100`
@@ -37,9 +38,17 @@ export async function GET(req: NextRequest) {
       leadId
         ? q`select * from ats_crm_events where owner_id=${owner} and lead_id=${leadId} order by created_at desc limit 100`
         : q`select * from ats_crm_events where owner_id=${owner} order by created_at desc limit 200`,
+      q`select id, name, phone, product, source, consent, stage, notes, archived_at, details from ats_crm_leads where owner_id=${owner} limit 500`,
+      q`select overall_score, analysis_json from ats_automation_jobs where owner_id=${owner} order by created_at desc limit 200`,
     ]);
 
-    return reply({ accounts, opportunities, subscriptions, tasks, events });
+    const closedLoopMetrics = computeClosedLoopMetrics({
+      leads: leads as CrmLeadRecord[],
+      events: events as ClosedLoopEventRecord[],
+      jobs: jobs as ClosedLoopJobRecord[],
+    });
+
+    return reply({ accounts, opportunities, subscriptions, tasks, events, closedLoopMetrics });
   } catch {
     return reply({ error: 'CRM 360 database unavailable' }, 503);
   }
@@ -118,12 +127,23 @@ const bulkLeadsInput = z.object({
     .max(500),
 });
 
+const lifecycleEventInput = z.object({
+  kind: z.literal('lifecycle_event'),
+  leadId: z.string().uuid(),
+  eventType: z.enum(['order', 'refund', 'renewal']),
+  product: z.string().trim().min(1).max(100),
+  amount: z.number().min(0).max(100000000),
+  currency: z.string().trim().max(10).default('INR'),
+  externalOrderId: z.string().trim().max(120).default(''),
+});
+
 const postSchema = z.discriminatedUnion('kind', [
   accountInput,
   opportunityInput,
   subscriptionInput,
   taskInput,
   bulkLeadsInput,
+  lifecycleEventInput,
 ]);
 
 export async function POST(req: NextRequest) {
@@ -193,6 +213,37 @@ export async function POST(req: NextRequest) {
         `;
       }
       return reply({ task: rows[0] }, 201);
+    }
+
+    if (d.kind === 'lifecycle_event') {
+      const leadRows = await q`
+        select id, consent from ats_crm_leads
+        where owner_id=${owner} and id=${d.leadId}
+        limit 1
+      `;
+      if (!leadRows.length || !leadRows[0].consent) {
+        return reply(
+          { error: 'Closed-loop order/refund/renewal events require a consented lead identifier.' },
+          400
+        );
+      }
+      const rows = await q`
+        insert into ats_crm_events (owner_id, lead_id, kind, detail)
+        values (
+          ${owner},
+          ${d.leadId},
+          ${d.eventType},
+          ${JSON.stringify({
+            eventType: d.eventType,
+            product: d.product,
+            amount: d.amount,
+            currency: d.currency,
+            externalOrderId: d.externalOrderId,
+          })}::jsonb
+        )
+        returning *
+      `;
+      return reply({ event: rows[0] }, 201);
     }
 
     // Bulk lead import with strict phone validation & deduplication

@@ -338,3 +338,121 @@ export function detectOperationalAnomalies(params: {
 
   return anomalies;
 }
+
+export function redactSensitiveData(input: string): string {
+  if (!input) return '';
+  let out = input;
+  // Credit/debit card numbers (13-19 digits with optional spaces/dashes)
+  out = out.replace(/\b(?:\d[ -]*?){13,19}\b/g, '[REDACTED: CARD]');
+  // Aadhaar-like 12-digit IDs (e.g. 1234 5678 9012)
+  out = out.replace(/\b\d{4}[\s-]?\d{4}[\s-]?\d{4}\b/g, '[REDACTED: GOV_ID]');
+  // Indian PAN (e.g. ABCDE1234F)
+  out = out.replace(/\b[A-Z]{5}\d{4}[A-Z]\b/g, '[REDACTED: PAN]');
+  // OTP / CVV / PIN mentions
+  out = out.replace(
+    /\b(otp|cvv|pin|password|passcode)\s*[:=\-]?\s*\d{3,8}\b/gi,
+    '$1: [REDACTED]'
+  );
+  return out;
+}
+
+export interface ClosedLoopEventRecord {
+  kind: string;
+  lead_id?: string | null;
+  detail?: Record<string, unknown>;
+}
+
+export interface ClosedLoopJobRecord {
+  overall_score?: number | string | null;
+  analysis_json?: Record<string, unknown> | null;
+}
+
+export interface ClosedLoopMetrics {
+  consentedLeadsCount: number;
+  convertedLeadsCount: number;
+  conversionRatePct: number;
+  ordersCount: number;
+  orderRevenue: number;
+  renewalsCount: number;
+  renewalRevenue: number;
+  refundsCount: number;
+  refundAmount: number;
+  netIncrementalContribution: number;
+  qaCalibration: {
+    rubricVersion: string;
+    totalScored: number;
+    needsReviewCount: number;
+    avgScore: number;
+  };
+}
+
+export function computeClosedLoopMetrics(params: {
+  leads: CrmLeadRecord[];
+  events: ClosedLoopEventRecord[];
+  jobs?: ClosedLoopJobRecord[];
+}): ClosedLoopMetrics {
+  const { leads, events, jobs = [] } = params;
+  const activeLeads = leads.filter((l) => !l.archived_at);
+  const consentedLeadIds = new Set(activeLeads.filter((l) => l.consent).map((l) => l.id));
+  const convertedLeadsCount = activeLeads.filter((l) => l.consent && l.stage === 'won').length;
+  const consentedLeadsCount = consentedLeadIds.size;
+  const conversionRatePct =
+    consentedLeadsCount > 0 ? Math.round((convertedLeadsCount / consentedLeadsCount) * 1000) / 10 : 0;
+
+  let ordersCount = 0;
+  let orderRevenue = 0;
+  let renewalsCount = 0;
+  let renewalRevenue = 0;
+  let refundsCount = 0;
+  let refundAmount = 0;
+
+  for (const ev of events) {
+    if (ev.lead_id && !consentedLeadIds.has(ev.lead_id)) continue;
+    const d = (ev.detail || {}) as Record<string, unknown>;
+    const amt = Number(d.amount || 0);
+    if (ev.kind === 'order' || d.eventType === 'order') {
+      ordersCount++;
+      orderRevenue += Number.isFinite(amt) ? amt : 0;
+    } else if (ev.kind === 'renewal' || d.eventType === 'renewal') {
+      renewalsCount++;
+      renewalRevenue += Number.isFinite(amt) ? amt : 0;
+    } else if (ev.kind === 'refund' || d.eventType === 'refund') {
+      refundsCount++;
+      refundAmount += Number.isFinite(amt) ? amt : 0;
+    }
+  }
+
+  let totalScored = 0;
+  let needsReviewCount = 0;
+  let scoreSum = 0;
+  for (const job of jobs) {
+    const score = Number(job.overall_score);
+    if (Number.isFinite(score) && score > 0) {
+      totalScored++;
+      scoreSum += score;
+      const analysis = (job.analysis_json || {}) as Record<string, unknown>;
+      if (Boolean(analysis.needsQaReview) || score < 6) {
+        needsReviewCount++;
+      }
+    }
+  }
+
+  return {
+    consentedLeadsCount,
+    convertedLeadsCount,
+    conversionRatePct,
+    ordersCount,
+    orderRevenue,
+    renewalsCount,
+    renewalRevenue,
+    refundsCount,
+    refundAmount,
+    netIncrementalContribution: orderRevenue + renewalRevenue - refundAmount,
+    qaCalibration: {
+      rubricVersion: 'v2.1-vertical-calibrated',
+      totalScored,
+      needsReviewCount,
+      avgScore: totalScored > 0 ? Math.round((scoreSum / totalScored) * 10) / 10 : 0,
+    },
+  };
+}
