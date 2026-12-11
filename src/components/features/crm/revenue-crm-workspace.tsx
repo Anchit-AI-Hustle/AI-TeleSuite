@@ -18,16 +18,22 @@ import { Badge } from '@/components/ui/badge';
 import { Textarea } from '@/components/ui/textarea';
 import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { useToast } from '@/hooks/use-toast';
+import * as XLSX from 'xlsx';
 import {
   AlertTriangle,
   Bell,
   Building2,
   CheckCircle2,
+  Database,
+  FileSpreadsheet,
+  Link2,
   Mail,
   MessageSquare,
+  Play,
   Plus,
   RefreshCw,
   Sparkles,
+  Trash2,
   Upload,
   UserCheck,
 } from 'lucide-react';
@@ -133,6 +139,36 @@ export function RevenueCrmWorkspace() {
   const [oppValue, setOppValue] = useState('0');
   const [oppCrossSell, setOppCrossSell] = useState(false);
   const [csvText, setCsvText] = useState('');
+  const [fileBusy, setFileBusy] = useState(false);
+  const [uploadedFileName, setUploadedFileName] = useState('');
+  const [parsedFileRows, setParsedFileRows] = useState<Array<Record<string, unknown>>>([]);
+
+  // External DB Linking state
+  const [savedDbLinks, setSavedDbLinks] = useState<Array<Record<string, unknown>>>([]);
+  const [dbLinkName, setDbLinkName] = useState('External CRM Database');
+  const [dbType, setDbType] = useState<'postgres_neon' | 'supabase_rest' | 'rest_json'>('postgres_neon');
+  const [dbConnectionUrl, setDbConnectionUrl] = useState('');
+  const [dbApiKey, setDbApiKey] = useState('');
+  const [dbTableOrEndpoint, setDbTableOrEndpoint] = useState('');
+  const [dbCustomQuery, setDbCustomQuery] = useState('');
+  const [dbDataPath, setDbDataPath] = useState('');
+  const [dbLimit, setDbLimit] = useState('100');
+  const [dbMapping, setDbMapping] = useState({
+    name: '',
+    phone: '',
+    email: '',
+    consent: '',
+    cohort: '',
+    city: '',
+  });
+  const [dbBusy, setDbBusy] = useState(false);
+  const [dbPreview, setDbPreview] = useState<{
+    detectedColumns: string[];
+    totalFetched: number;
+    validCount: number;
+    invalidCount: number;
+    preview: Array<Record<string, unknown>>;
+  } | null>(null);
 
   const [leadsLoading, setLeadsLoading] = useState(true);
   const [sectionErrors, setSectionErrors] = useState<Record<string,string>>({});
@@ -163,16 +199,30 @@ export function RevenueCrmWorkspace() {
       if(section==='leads')setLeadsLoading(false);
     }
   }, []);
+  const loadDbLinks = useCallback(async () => {
+    try {
+      const res = await fetch('/api/crm-db-link', { cache: 'no-store' });
+      if (res.ok) {
+        const data = await res.json();
+        setSavedDbLinks(data.links || []);
+      }
+    } catch {
+      // ignore background fetch error
+    }
+  }, []);
+
   const loadAll = useCallback(async () => {
     await loadSection('leads');
     if(activeTab==='customer360'||activeTab==='tasks') await loadSection('details');
     if(activeTab==='alerts') await loadSection('alerts');
-  }, [activeTab,loadSection]);
+    if(activeTab==='import') await loadDbLinks();
+  }, [activeTab,loadSection,loadDbLinks]);
   useEffect(()=>{void loadSection('leads')},[loadSection]);
   useEffect(()=>{
     if(activeTab==='customer360'||activeTab==='tasks')void loadSection('details');
     if(activeTab==='alerts')void loadSection('alerts');
-  },[activeTab,loadSection]);
+    if(activeTab==='import')void loadDbLinks();
+  },[activeTab,loadSection,loadDbLinks]);
 
   const saveLead = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -319,6 +369,194 @@ export function RevenueCrmWorkspace() {
       title: 'Bulk Import Processed',
       description: `Inserted ${data.inserted}, skipped ${data.duplicates} duplicate(s), ${data.errors?.length || 0} invalid row(s).`,
     });
+  };
+
+  const normalizeUploadedRow = (raw: Record<string, unknown>, fallbackSource: string) => {
+    const entries = Object.entries(raw);
+    const pick = (candidates: string[]) => {
+      for (const c of candidates) {
+        const found = entries.find(([k]) => k.trim().toLowerCase().replace(/[^a-z0-9]/g, '') === c);
+        if (found && found[1] != null && String(found[1]).trim()) {
+          return String(found[1]).trim();
+        }
+      }
+      return '';
+    };
+    const rawConsent = pick(['consent', 'hasconsent', 'optedin', 'marketingconsent', 'consentgranted']).toLowerCase();
+    const consentVal = rawConsent === 'true' || rawConsent === '1' || rawConsent === 'yes' || rawConsent === 'y' || rawConsent === 'granted';
+    return {
+      name: pick(['name', 'fullname', 'customername', 'leadname', 'contactname']),
+      phone: pick(['phone', 'mobile', 'phonenumber', 'mobilenumber', 'contact', 'whatsapp', 'tel']),
+      email: pick(['email', 'emailaddress', 'mail']),
+      source: pick(['source', 'leadsource', 'channel']) || fallbackSource,
+      consent: consentVal,
+      cohort: pick(['cohort', 'segment', 'category']),
+      city: pick(['city', 'location', 'town']),
+      company: pick(['company', 'organization', 'org', 'account']),
+      plan: pick(['plan', 'tier', 'subscription']),
+      language: pick(['language', 'preferredlanguage', 'lang']),
+      profession: pick(['profession', 'role', 'designation', 'title']),
+    };
+  };
+
+  const handleFileUpload = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setFileBusy(true);
+    try {
+      let rawList: Record<string, unknown>[] = [];
+      if (file.name.toLowerCase().endsWith('.json')) {
+        const text = await file.text();
+        const parsed = JSON.parse(text);
+        if (Array.isArray(parsed)) {
+          rawList = parsed.filter((x): x is Record<string, unknown> => Boolean(x && typeof x === 'object'));
+        } else if (parsed && typeof parsed === 'object') {
+          const arr = parsed.leads || parsed.rows || parsed.data || parsed.records || parsed.items;
+          if (Array.isArray(arr)) {
+            rawList = arr.filter((x): x is Record<string, unknown> => Boolean(x && typeof x === 'object'));
+          }
+        }
+      } else {
+        const buf = await file.arrayBuffer();
+        const wb = XLSX.read(buf, { type: 'array' });
+        const firstSheet = wb.Sheets[wb.SheetNames[0]];
+        if (firstSheet) {
+          rawList = XLSX.utils.sheet_to_json<Record<string, unknown>>(firstSheet, { defval: '' });
+        }
+      }
+      const mapped = rawList
+        .map((row) => normalizeUploadedRow(row, `File Upload (${file.name})`))
+        .filter((row) => row.name || row.phone);
+      setUploadedFileName(file.name);
+      setParsedFileRows(mapped);
+      toast({
+        title: `Parsed ${mapped.length} row(s) from ${file.name}`,
+        description: mapped.length > 0 ? 'Click Import Parsed File Leads to save to CRM.' : 'No valid lead rows detected.',
+      });
+    } catch (err) {
+      toast({
+        variant: 'destructive',
+        title: 'File Parse Failed',
+        description: err instanceof Error ? err.message : 'Unable to parse uploaded file.',
+      });
+    } finally {
+      setFileBusy(false);
+      e.target.value = '';
+    }
+  };
+
+  const handleImportUploadedFile = async () => {
+    if (parsedFileRows.length === 0) return;
+    setFileBusy(true);
+    try {
+      const res = await fetch('/api/crm-360', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ kind: 'bulk_leads', product, rows: parsedFileRows.slice(0, 500) }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Import failed');
+      setParsedFileRows([]);
+      setUploadedFileName('');
+      await loadAll();
+      toast({
+        title: 'File Leads Imported',
+        description: `Inserted ${data.inserted}, skipped ${data.duplicates} duplicate(s), ${data.errors?.length || 0} invalid row(s).`,
+      });
+    } catch (err) {
+      toast({
+        variant: 'destructive',
+        title: 'File Import Failed',
+        description: err instanceof Error ? err.message : 'Import failed',
+      });
+    } finally {
+      setFileBusy(false);
+    }
+  };
+
+  const handleDbLinkAction = async (
+    action: 'test_and_preview' | 'import_now' | 'save_link' | 'sync_saved',
+    linkId?: string
+  ) => {
+    setDbBusy(true);
+    try {
+      const res = await fetch('/api/crm-db-link', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action,
+          linkId,
+          name: dbLinkName,
+          dbType,
+          connectionUrl: dbConnectionUrl,
+          apiKey: dbApiKey,
+          tableOrEndpoint: dbTableOrEndpoint,
+          customQuery: dbCustomQuery,
+          dataPath: dbDataPath,
+          columnMapping: dbMapping,
+          product,
+          defaultSource: `Database Sync (${dbLinkName || dbType})`,
+          limit: Number(dbLimit) || 100,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Database link request failed');
+
+      if (action === 'save_link') {
+        await loadDbLinks();
+        toast({ title: 'Database Link Saved', description: 'You can sync this connection anytime.' });
+        return;
+      }
+
+      setDbPreview({
+        detectedColumns: data.detectedColumns || [],
+        totalFetched: data.totalFetched || 0,
+        validCount: data.validCount || 0,
+        invalidCount: data.invalidCount || 0,
+        preview: data.preview || [],
+      });
+
+      if (action === 'import_now' || action === 'sync_saved') {
+        await loadAll();
+        await loadDbLinks();
+        toast({
+          title: 'Database Import Complete',
+          description: `Fetched ${data.totalFetched}, inserted ${data.inserted}, skipped ${data.duplicates} duplicate(s), ${data.invalidCount || 0} invalid.`,
+        });
+      } else {
+        toast({
+          title: `Connection Verified (${data.totalFetched} row(s) fetched)`,
+          description: `${data.validCount} valid lead(s) ready to import.`,
+        });
+      }
+    } catch (err) {
+      toast({
+        variant: 'destructive',
+        title: 'Database Link Failed',
+        description: err instanceof Error ? err.message : 'Connection failed',
+      });
+    } finally {
+      setDbBusy(false);
+    }
+  };
+
+  const handleDeleteDbLink = async (id: string) => {
+    setDbBusy(true);
+    try {
+      const res = await fetch(`/api/crm-db-link?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.error || 'Delete failed');
+      await loadDbLinks();
+      toast({ title: 'Database Link Removed' });
+    } catch (err) {
+      toast({
+        variant: 'destructive',
+        title: 'Delete Failed',
+        description: err instanceof Error ? err.message : 'Delete failed',
+      });
+    } finally {
+      setDbBusy(false);
+    }
   };
 
   const handleSaveAlertConfig = async (e: React.FormEvent) => {
@@ -1101,22 +1339,307 @@ export function RevenueCrmWorkspace() {
             <Card>
               <CardHeader>
                 <CardTitle className="flex items-center gap-2">
-                  <Upload className="h-5 w-5 text-primary" /> Bulk CSV Lead Import
+                  <Upload className="h-5 w-5 text-primary" /> Manual File Upload &amp; Bulk CSV Import
                 </CardTitle>
                 <CardDescription>
-                  Paste CSV rows: <code>Name, Phone, Source, Consent(true/false), Cohort, City</code>
+                  Upload a <code>.csv</code>, <code>.xlsx</code>, <code>.xls</code>, or <code>.json</code> file, or paste CSV rows below.
                 </CardDescription>
               </CardHeader>
-              <CardContent className="space-y-3">
-                <Textarea
-                  rows={10}
-                  value={csvText}
-                  onChange={(e) => setCsvText(e.target.value)}
-                  placeholder="Riya Sharma, 9876543210, Payment Dropoff, true, Payment Dropoff, Mumbai"
-                />
-                <Button onClick={() => void handleBulkCsvImport()} disabled={!csvText.trim()}>
-                  Validate & Import Leads
-                </Button>
+              <CardContent className="space-y-4">
+                <div className="rounded-lg border border-dashed p-4 space-y-3 bg-muted/20">
+                  <div className="flex items-center gap-2 text-sm font-medium">
+                    <FileSpreadsheet className="h-4 w-4 text-primary" />
+                    Upload Lead File (.csv, .xlsx, .xls, .json)
+                  </div>
+                  <Input
+                    type="file"
+                    accept=".csv,.xlsx,.xls,.json"
+                    disabled={fileBusy}
+                    onChange={(e) => void handleFileUpload(e)}
+                  />
+                  {uploadedFileName && (
+                    <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                      <span>
+                        <strong>{uploadedFileName}</strong> · {parsedFileRows.length} lead row(s) ready
+                      </span>
+                      <Button
+                        type="button"
+                        size="sm"
+                        disabled={fileBusy || parsedFileRows.length === 0}
+                        onClick={() => void handleImportUploadedFile()}
+                      >
+                        {fileBusy ? 'Importing...' : `Import ${parsedFileRows.length} Parsed Leads`}
+                      </Button>
+                    </div>
+                  )}
+                </div>
+
+                <div className="space-y-2">
+                  <Label className="text-xs text-muted-foreground">
+                    Or paste CSV rows: <code>Name, Phone, Source, Consent(true/false), Cohort, City</code>
+                  </Label>
+                  <Textarea
+                    rows={7}
+                    value={csvText}
+                    onChange={(e) => setCsvText(e.target.value)}
+                    placeholder="Riya Sharma, 9876543210, Payment Dropoff, true, Payment Dropoff, Mumbai"
+                  />
+                  <Button onClick={() => void handleBulkCsvImport()} disabled={!csvText.trim()}>
+                    Validate &amp; Import Pasted Leads
+                  </Button>
+                </div>
+              </CardContent>
+            </Card>
+
+            <Card className="lg:col-span-2">
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2">
+                  <Database className="h-5 w-5 text-primary" /> Direct External Database Linking &amp; Import
+                </CardTitle>
+                <CardDescription>
+                  Connect your external PostgreSQL / Neon URL, Supabase REST API, or JSON API endpoint to fetch and import leads directly into CRM.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-4">
+                <div className="grid gap-3 md:grid-cols-3">
+                  <div>
+                    <Label>Connector Type</Label>
+                    <select
+                      aria-label="Connector Type"
+                      className="mt-1 h-9 w-full rounded-md border bg-background px-3 text-sm"
+                      value={dbType}
+                      onChange={(e) => setDbType(e.target.value as typeof dbType)}
+                    >
+                      <option value="postgres_neon">PostgreSQL / Neon URL</option>
+                      <option value="supabase_rest">Supabase REST API</option>
+                      <option value="rest_json">External REST / JSON API</option>
+                    </select>
+                  </div>
+                  <div>
+                    <Label>Connection Name</Label>
+                    <Input
+                      value={dbLinkName}
+                      onChange={(e) => setDbLinkName(e.target.value)}
+                      placeholder="e.g., Production Billing DB"
+                    />
+                  </div>
+                  <div>
+                    <Label>Row Limit (1–500)</Label>
+                    <Input
+                      type="number"
+                      min={1}
+                      max={500}
+                      value={dbLimit}
+                      onChange={(e) => setDbLimit(e.target.value)}
+                    />
+                  </div>
+                </div>
+
+                <div className="grid gap-3 md:grid-cols-2">
+                  <div>
+                    <Label>
+                      {dbType === 'postgres_neon'
+                        ? 'PostgreSQL Connection URL (postgresql://...)'
+                        : dbType === 'supabase_rest'
+                          ? 'Supabase Project URL (https://xxx.supabase.co)'
+                          : 'API Endpoint URL (https://...)'}
+                    </Label>
+                    <Input
+                      type="password"
+                      value={dbConnectionUrl}
+                      onChange={(e) => setDbConnectionUrl(e.target.value)}
+                      placeholder={
+                        dbType === 'postgres_neon'
+                          ? 'postgresql://user:pass@host/dbname?sslmode=require'
+                          : dbType === 'supabase_rest'
+                            ? 'https://your-project.supabase.co'
+                            : 'https://api.example.com/v1/leads'
+                      }
+                    />
+                  </div>
+                  <div>
+                    <Label>
+                      {dbType === 'postgres_neon'
+                        ? 'Table Name (e.g., public.leads)'
+                        : dbType === 'supabase_rest'
+                          ? 'Supabase Table / View Name'
+                          : 'Optional Endpoint Path Suffix'}
+                    </Label>
+                    <Input
+                      value={dbTableOrEndpoint}
+                      onChange={(e) => setDbTableOrEndpoint(e.target.value)}
+                      placeholder={dbType === 'rest_json' ? 'Optional suffix or leave blank' : 'leads'}
+                    />
+                  </div>
+                </div>
+
+                <div className="grid gap-3 md:grid-cols-2">
+                  {dbType !== 'postgres_neon' && (
+                    <div>
+                      <Label>
+                        {dbType === 'supabase_rest' ? 'Supabase API Key (Required)' : 'Bearer Token / API Key (Optional)'}
+                      </Label>
+                      <Input
+                        type="password"
+                        value={dbApiKey}
+                        onChange={(e) => setDbApiKey(e.target.value)}
+                        placeholder="eyJ..."
+                      />
+                    </div>
+                  )}
+                  {dbType === 'postgres_neon' ? (
+                    <div className="md:col-span-2">
+                      <Label>Optional Read-Only SQL Query (SELECT / WITH only)</Label>
+                      <Textarea
+                        rows={2}
+                        value={dbCustomQuery}
+                        onChange={(e) => setDbCustomQuery(e.target.value)}
+                        placeholder="SELECT name, phone, email, city, cohort, consent FROM leads ORDER BY created_at DESC LIMIT 100"
+                      />
+                    </div>
+                  ) : dbType === 'rest_json' ? (
+                    <div>
+                      <Label>JSON Data Path (Optional, e.g., data.leads)</Label>
+                      <Input
+                        value={dbDataPath}
+                        onChange={(e) => setDbDataPath(e.target.value)}
+                        placeholder="data.leads"
+                      />
+                    </div>
+                  ) : null}
+                </div>
+
+                <details className="rounded border p-3">
+                  <summary className="cursor-pointer text-sm font-medium">
+                    Optional Column Mapping (auto-detects standard column names if left blank)
+                  </summary>
+                  <div className="mt-3 grid gap-2 sm:grid-cols-3 md:grid-cols-6">
+                    {(['name', 'phone', 'email', 'consent', 'cohort', 'city'] as const).map((field) => (
+                      <div key={field}>
+                        <Label className="text-xs capitalize">{field} Column</Label>
+                        <Input
+                          value={dbMapping[field]}
+                          onChange={(e) => setDbMapping((m) => ({ ...m, [field]: e.target.value }))}
+                          placeholder={field}
+                          className="h-8 text-xs"
+                        />
+                      </div>
+                    ))}
+                  </div>
+                </details>
+
+                <div className="flex flex-wrap gap-2">
+                  <Button
+                    type="button"
+                    variant="outline"
+                    disabled={dbBusy || !dbConnectionUrl.trim()}
+                    onClick={() => void handleDbLinkAction('test_and_preview')}
+                  >
+                    <Link2 className="mr-1.5 h-4 w-4" /> Test &amp; Preview Rows
+                  </Button>
+                  <Button
+                    type="button"
+                    disabled={dbBusy || !dbConnectionUrl.trim()}
+                    onClick={() => void handleDbLinkAction('import_now')}
+                  >
+                    <Database className="mr-1.5 h-4 w-4" /> Fetch &amp; Import Directly into CRM
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    disabled={dbBusy || !dbConnectionUrl.trim()}
+                    onClick={() => void handleDbLinkAction('save_link')}
+                  >
+                    Save DB Link
+                  </Button>
+                </div>
+
+                {dbPreview && (
+                  <div className="rounded-lg border p-3 space-y-2 text-xs">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <span className="font-semibold">
+                        Preview: {dbPreview.totalFetched} fetched · {dbPreview.validCount} valid · {dbPreview.invalidCount} skipped
+                      </span>
+                      {dbPreview.detectedColumns.length > 0 && (
+                        <span className="text-muted-foreground">
+                          Detected columns: {dbPreview.detectedColumns.join(', ')}
+                        </span>
+                      )}
+                    </div>
+                    {dbPreview.preview.length > 0 && (
+                      <div className="overflow-x-auto">
+                        <table className="w-full text-left">
+                          <thead>
+                            <tr className="border-b text-muted-foreground">
+                              <th className="p-1.5">Name</th>
+                              <th className="p-1.5">Phone</th>
+                              <th className="p-1.5">Email</th>
+                              <th className="p-1.5">Consent</th>
+                              <th className="p-1.5">Cohort / City</th>
+                            </tr>
+                          </thead>
+                          <tbody>
+                            {dbPreview.preview.map((row, idx) => (
+                              <tr key={idx} className="border-t">
+                                <td className="p-1.5 font-medium">{String(row.name || '')}</td>
+                                <td className="p-1.5">{String(row.phone || '')}</td>
+                                <td className="p-1.5">{String(row.email || '—')}</td>
+                                <td className="p-1.5">{row.consent ? 'Granted' : 'Not granted'}</td>
+                                <td className="p-1.5">
+                                  {[row.cohort, row.city].filter(Boolean).join(' · ') || '—'}
+                                </td>
+                              </tr>
+                            ))}
+                          </tbody>
+                        </table>
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {savedDbLinks.length > 0 && (
+                  <div className="space-y-2 pt-2">
+                    <p className="text-xs font-semibold">Saved Database Connections ({savedDbLinks.length})</p>
+                    {savedDbLinks.map((lnk) => (
+                      <div
+                        key={String(lnk.id)}
+                        className="flex flex-wrap items-center justify-between gap-2 rounded border p-2.5 text-xs"
+                      >
+                        <div>
+                          <p className="font-medium">
+                            {String(lnk.name)} <Badge variant="outline" className="ml-1">{String(lnk.db_type)}</Badge>
+                          </p>
+                          <p className="text-muted-foreground">
+                            {String(lnk.masked_url || '')} · {String(lnk.table_or_endpoint || 'Custom Query')}
+                            {lnk.last_synced_at
+                              ? ` · Last synced ${new Date(String(lnk.last_synced_at)).toLocaleString()} (${String(lnk.last_sync_count || 0)} inserted)`
+                              : ''}
+                          </p>
+                        </div>
+                        <div className="flex items-center gap-2">
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="outline"
+                            disabled={dbBusy}
+                            onClick={() => void handleDbLinkAction('sync_saved', String(lnk.id))}
+                          >
+                            <Play className="mr-1 h-3 w-3" /> Sync Now
+                          </Button>
+                          <Button
+                            type="button"
+                            size="sm"
+                            variant="ghost"
+                            disabled={dbBusy}
+                            onClick={() => void handleDeleteDbLink(String(lnk.id))}
+                          >
+                            <Trash2 className="h-3.5 w-3.5 text-destructive" />
+                          </Button>
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
               </CardContent>
             </Card>
           </TabsContent>

@@ -304,12 +304,31 @@ async function initializeCrmDb(url: string): Promise<NeonQueryFn> {
     created_at timestamptz not null default now()
   )`,
 
+    q`create table if not exists ats_crm_db_links (
+    id uuid primary key default gen_random_uuid(),
+    owner_id uuid not null,
+    name text not null,
+    db_type text not null,
+    connection_url text not null,
+    api_key text not null default '',
+    table_or_endpoint text not null default '',
+    custom_query text not null default '',
+    data_path text not null default '',
+    column_mapping jsonb not null default '{}'::jsonb,
+    default_product text not null default 'ET',
+    default_source text not null default 'Database Sync',
+    last_synced_at timestamptz,
+    last_sync_count integer not null default 0,
+    created_at timestamptz not null default now(),
+    updated_at timestamptz not null default now()
+  )`,
+
     q`create table if not exists schema_migrations (
     version text primary key,
     applied_at timestamptz not null default now()
   )`,
 
-    q`insert into schema_migrations (version) values ('0001_crm_dialer_kb_schema'), ('0002_activity_logs_and_rbac'), ('0003_campaigns_and_comm_ledger') on conflict (version) do nothing`,
+    q`insert into schema_migrations (version) values ('0001_crm_dialer_kb_schema'), ('0002_activity_logs_and_rbac'), ('0003_campaigns_and_comm_ledger'), ('0004_crm_db_links') on conflict (version) do nothing`,
 
     q`create index if not exists ats_crm_leads_owner_updated_idx on ats_crm_leads(owner_id, updated_at desc)`,
     q`create index if not exists ats_crm_events_owner_lead_created_idx on ats_crm_events(owner_id, lead_id, created_at desc)`,
