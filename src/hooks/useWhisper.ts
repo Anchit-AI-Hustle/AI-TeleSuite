@@ -41,7 +41,7 @@ export function useWhisper({
   onTranscribe,
   onTranscriptionComplete,
   onRecognitionError,
-  silenceTimeout = 1100, // Faster hand-off after speech ends.
+  silenceTimeout = 750, // Fast turn hand-off after speech ends
   inactivityTimeout = 9000, // Triple the reminder window.
   vadConfig,
   enableVAD = true,

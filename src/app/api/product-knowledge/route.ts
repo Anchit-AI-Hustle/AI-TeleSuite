@@ -25,7 +25,7 @@ export async function GET(req:NextRequest){
  try{
  const q=neon(url);await q`create table if not exists ats_public_product_knowledge(product text not null,source_url text not null,content text not null,fetched_at timestamptz not null default now(),primary key(product,source_url))`;
  const records=await q`select product,source_url,content,fetched_at from ats_public_product_knowledge`;
- const cache=new Map(records.map(r=>[r.product+'|'+r.source_url,r]));const files=[];const issues=[];
+ const cache=new Map(records.map(r=>[r.product+'|'+r.source_url,r]));const files=[];const issues: Array<{ product: string; source: string; error: string }> = [];
  // Bound concurrency and only refresh a source after its cache expires.
  const jobs=products.flatMap(product=>PRODUCT_SOURCES[product].map(source=>({product,source})));
  for(let i=0;i<jobs.length;i+=3){const results=await Promise.all(jobs.slice(i,i+3).map(async({product,source})=>{

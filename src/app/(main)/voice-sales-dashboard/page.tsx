@@ -30,6 +30,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { useKnowledgeBase } from '@/hooks/use-knowledge-base';
 import { TranscriptViewer } from '@/components/transcript/TranscriptViewer';
 import { normalizeTranscript } from '@/lib/transcript/normalize';
+import { assessTranscriptForScoring } from '@/lib/transcript/scoring-eligibility';
 
 interface HistoricalSalesCallItem extends Omit<ActivityLogEntry, 'details'> {
   details: VoiceSalesAgentActivityDetails;
@@ -135,7 +136,7 @@ export default function VoiceSalesDashboardPage() {
       },
       finalScore: details.scoreOutput,
       fullTranscriptText: details.scoreOutput.transcript,
-      status: details.status ?? 'Complete',
+      status: (details.status as VoiceSalesAgentActivityDetails['status']) ?? 'Completed',
       origin: 'call-scoring-backfill',
       lastCallFeedbackContext: details.fileName
         ? `Imported from call scoring report "${details.fileName}"`
@@ -168,7 +169,7 @@ export default function VoiceSalesDashboardPage() {
 
     const payloads = activities
       .filter((activity) => activity.module === CALL_SCORING_MODULE && !existingBackfills.has(activity.id))
-      .map((activity) => {
+      .map((activity): Omit<ActivityLogEntry, 'id' | 'timestamp' | 'agentName'> | null => {
         const converted = convertCallScoringToVoiceActivity(activity);
         if (!converted) return null;
         return {
@@ -241,9 +242,13 @@ export default function VoiceSalesDashboardPage() {
   };
 
   const handleScoreCall = useCallback(async (item: HistoricalSalesCallItem) => {
-    const transcript = item.details.fullTranscriptText?.trim() || (item.details.fullConversation || []).filter(t=>!t.isLive && t.text?.trim()).map(t=>`${t.speaker === 'AI' ? 'AGENT' : 'USER'}: ${t.text}`).join('\n');
-    if (!transcript || !item.product) {
-        toast({ variant: 'destructive', title: 'Scoring Error', description: 'Transcript or product context is missing.'});
+    const assessment = assessTranscriptForScoring(item.details.fullTranscriptText, item.details.fullConversation);
+    if (!item.product || !assessment.scoreable) {
+        toast({
+          title: assessment.status === 'empty' ? 'Scoring Error' : 'Interaction Incomplete',
+          description: !item.product ? 'Product context is missing.' : assessment.reason,
+          variant: assessment.status === 'empty' || !item.product ? 'destructive' : 'default',
+        });
         return;
     }
     setScoringInProgress(item.id);
@@ -258,14 +263,19 @@ export default function VoiceSalesDashboardPage() {
             'Content-Type': 'application/json',
           },
           body: JSON.stringify({
-            transcriptOverride: transcript,
+            transcriptOverride: assessment.normalizedTranscript,
             product: item.product,
             agentName: item.details.input.agentName,
             productContext: productContext,
           }),
         });
         if (!response.ok) {
-          throw new Error(`API request failed: ${response.statusText}`);
+          const errBody = await response.json().catch(() => null) as { error?: string; code?: string } | null;
+          if (response.status === 422 || errBody?.code === 'INCOMPLETE_INTERACTION') {
+            toast({ title: 'Interaction Incomplete', description: errBody?.error || assessment.reason });
+            return;
+          }
+          throw new Error(errBody?.error || `API request failed: ${response.statusText}`);
         }
         const scoreOutput = await response.json();
         
@@ -305,7 +315,9 @@ export default function VoiceSalesDashboardPage() {
           Cohort: item.details.input.customerCohort || 'N/A',
           OverallScore: scoreOutput?.overallScore !== undefined ? scoreOutput.overallScore.toFixed(1) : 'N/A',
           CallCategory: scoreOutput ? scoreOutput.callCategorisation : 'N/A',
-          Recording: item.details.fullCallAudioDataUri ? 'Available' : 'N/A',
+          Recording: item.details.fullCallAudioDataUri
+            ? (item.details.recordingScope === 'customer_mic_only' ? 'Partial (Mic Only)' : 'Available')
+            : 'N/A',
           Error: item.details.error || '',
         };
       });

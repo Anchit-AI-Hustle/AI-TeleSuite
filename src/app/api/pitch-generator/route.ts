@@ -4,10 +4,14 @@ import { GeneratePitchInputSchema } from '@/types';
 import type { GeneratePitchInput, GeneratePitchOutput } from '@/types';
 import { rateLimiter, RATE_LIMITS } from '@/lib/rate-limiter';
 import { AI_MODELS } from '@/ai/config/models';
+import { requireAuthSession } from '@/lib/auth/require-auth';
 
-export const maxDuration = 300; // 5 minutes max
+export const maxDuration = 300;
 
 export async function POST(request: NextRequest) {
+  const auth = await requireAuthSession(request, 'agent');
+  if (!auth.ok) return auth.response;
+
   try {
     const json = await request.json();
     const parsed = GeneratePitchInputSchema.safeParse(json);
@@ -29,21 +33,19 @@ export async function POST(request: NextRequest) {
       );
     }
 
+    const limitResult = await rateLimiter.checkDistributed({
+      identifier: 'pitch-generator:' + auth.auth.userId,
+      ...RATE_LIMITS.MODERATE,
+    });
+    if (!limitResult.allowed) {
+      return NextResponse.json(
+        { error: 'Pitch generator rate limit reached. Retry later.' },
+        { status: 429 }
+      );
+    }
+
     const body: GeneratePitchInput = parsed.data;
     const responsePayload: GeneratePitchOutput = await generatePitch(body);
-
-    const rateLimitCheck = rateLimiter.check({
-      identifier: 'pitch-generator',
-      ...RATE_LIMITS.MODERATE,
-    });
-    if (!rateLimitCheck.allowed) {
-      console.warn('⚠️ Rate limit exceeded for pitch generator (post-execution).');
-    }
-    rateLimiter.incrementOnly({
-      identifier: 'pitch-generator',
-      ...RATE_LIMITS.MODERATE,
-    });
-
     return NextResponse.json(responsePayload);
   } catch (error) {
     const err = error as Error;
@@ -63,8 +65,10 @@ export async function POST(request: NextRequest) {
   }
 }
 
-export async function GET() {
-  const stats = rateLimiter.getStats('pitch-generator', RATE_LIMITS.MODERATE.windowMs);
+export async function GET(request: NextRequest) {
+  const auth = await requireAuthSession(request, 'agent');
+  if (!auth.ok) return auth.response;
+  const stats = await rateLimiter.getDistributedStats('pitch-generator:' + auth.auth.userId, RATE_LIMITS.MODERATE.windowMs);
   return NextResponse.json({
     message: 'Pitch Generator API is running',
     status: 'healthy',

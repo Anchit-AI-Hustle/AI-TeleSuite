@@ -48,6 +48,7 @@ interface DialerConfig {
   max_retry_attempts: number;
   cooldown_minutes: number;
   last_heartbeat_at: string | null;
+  webhook_secret?: string;
 }
 
 interface AgentRosterRow {

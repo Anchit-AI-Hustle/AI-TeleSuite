@@ -1,7 +1,8 @@
 /**
  * @fileOverview Orchestrates an AI Voice Sales Agent conversation.
- * This flow is now optimized for speed by separating initial pitch generation from the conversational loop.
- * It uses a router prompt to determine the next action based on conversational context.
+ * Optimized for low-latency live calls:
+ * - START_CONVERSATION uses a lean opening + pitch-outline call instead of blocking on a 600-word essay.
+ * - PROCESS_USER_RESPONSE classifies intent and generates the concise spoken reply in a single LLM roundtrip.
  */
 
 import { ai } from '@/ai/genkit';
@@ -9,169 +10,139 @@ import {
   VoiceSalesAgentFlowInputSchema,
   VoiceSalesAgentFlowOutputSchema,
   ConversationTurn,
-  GeneratePitchOutputSchema,
 } from '@/types';
 import type { VoiceSalesAgentFlowInput, VoiceSalesAgentFlowOutput, GeneratePitchOutput } from '@/types';
 import { z } from 'zod';
-import { generatePitch } from './pitch-generator';
 import { AI_MODELS } from '@/ai/config/models';
 
-// This prompt is lean and fast. It only gets the history and the last user input.
-// Its job is to decide WHAT to do next, not to generate long content from scratch.
-const conversationRouterPromptText = `You are an AI sales agent controller. Your task is to analyze the user's last response within the context of the conversation history and decide the next logical action for the AI agent to take.
+const FastCallStartSchema = z.object({
+  pitchTitle: z.string().describe('Short title for this sales call pitch.'),
+  warmIntroduction: z.string().describe('Warm, concise 1-2 sentence spoken phone greeting (under 35 words) introducing agentName and brandName and stating the purpose of the call.'),
+  personalizedHook: z.string().describe('One concise sentence tailored to the customer cohort.'),
+  productExplanation: z.string().describe('One to two concise sentences explaining the core product value from the KB.'),
+  keyBenefitsAndBundles: z.string().describe('Two to three key benefits from the KB in one short paragraph.'),
+  discountOrDealExplanation: z.string().describe('One concise sentence on plans/offers from the KB (do not invent unverified pricing).'),
+  objectionHandlingPreviews: z.string().describe('One concise sentence addressing a common customer concern from the KB.'),
+  finalCallToAction: z.string().describe('One clear closing call-to-action sentence.'),
+});
 
-**Conversation History:**
-\`\`\`
-{{{conversationHistory}}}
-\`\`\`
-
-**User's Last Response:** "{{{lastUserResponse}}}"
-
-**Decision Framework:**
-
-1.  **If the user asks a SUPPORT-related question** (keywords like "login", "OTP", "error", "help", "password", "not working", "fail", "issue", "bug", "cannot", "problem"):
-    *   **Action:** \`ANSWER_SUPPORT_QUESTION\`
-    *   **Thought:** The user has a technical or support query that needs a factual answer.
-
-2.  **If the user asks a SALES-related question** (keywords like "renewal", "price", "discount", "plan", "offer", "benefits", "features", "upgrade", "payment", "subscribe"):
-    *   **Action:** \`ANSWER_SALES_QUESTION\`
-    *   **Thought:** The user is asking for more details about the sales proposition.
-
-3.  **If the user raises a sales OBJECTION** (e.g., "it's too expensive", "I don't have time", "I get this for free", "I'm not sure"):
-    *   **Action:** \`HANDLE_SALES_OBJECTION\`
-    *   **Thought:** The user has a concern about the sale that needs to be addressed before continuing.
-
-4.  **If the user gives a positive or neutral continuation signal** (e.g., "okay", "tell me more", "I see", "hmm", "go on"):
-    *   **Action:** \`CONTINUE_PITCH\`
-    *   **Thought:** The user is engaged and ready for the next part of the sales pitch. Default to this if no other category fits.
-    
-5.  **If the user is clearly trying to end the conversation** (e.g., "I'm not interested", "goodbye", "I have to go"):
-    *   **Action:** \`CLOSING_STATEMENT\`
-    *   **Thought:** The conversation is over. The agent should provide a polite closing remark.
-    
-6.  **If the user's response is unclear, very short, or just an acknowledgement** (e.g., "ok", "yes", "no"):
-    *   **Action:** \`ACKNOWLEDGE_AND_WAIT\`
-    *   **Thought:** The user's input doesn't require a detailed response. A simple acknowledgement is best to keep the floor open for them.
-
-Analyze the user's last response and determine the single best action. Default to sales-related actions if uncertain.`;
-
-const conversationRouterSchema = z.object({
+const UnifiedVoiceTurnSchema = z.object({
   action: z.enum([
-      "CONTINUE_PITCH", 
-      "ANSWER_SALES_QUESTION",
-      "HANDLE_SALES_OBJECTION",
-      "ANSWER_SUPPORT_QUESTION",
-      "CLOSING_STATEMENT",
-      "ACKNOWLEDGE_AND_WAIT"
-    ]).describe("The category of action the AI should take next based on the user's last response."),
-  thought: z.string().describe("A brief internal thought process on why this action was chosen."),
+    'CONTINUE_PITCH',
+    'ANSWER_SALES_QUESTION',
+    'HANDLE_SALES_OBJECTION',
+    'ANSWER_SUPPORT_QUESTION',
+    'CLOSING_STATEMENT',
+    'ACKNOWLEDGE_AND_WAIT',
+  ]).describe('The category of action chosen for this turn.'),
+  spokenResponse: z.string().describe('Natural, spoken phone response under 55 words. Plain spoken text only, no markdown or stage directions.'),
 });
 
-// A separate, specialized prompt for generating sales-focused answers from the KB.
-const salesAnswerGeneratorPromptText = `You are a helpful AI sales assistant speaking on a phone call. The user has asked a sales-related question. Use the provided Knowledge Base context to answer it accurately and persuasively.
+const START_CALL_PROMPT = `You are an AI voice sales agent named "{{agentName}}" calling "{{userName}}" on behalf of "{{brandName}}" about "{{productDisplayName}}".
+Customer cohort: {{customerCohort}}
+Sales plan: {{salesPlan}}
+Offer: {{offer}}
 
-CRITICAL: Your entire response MUST be grounded in the information provided in the 'Knowledge Base Context' section below. Keep your answer under 50 words - this is for voice responses that need to be concise and natural.
+CRITICAL RULES:
+- Base all product facts, benefits, and pricing strictly on the Knowledge Base Context below. Never invent prices, discounts, or features not present in the KB.
+- Keep "warmIntroduction" natural, warm, and under 35 words so the live call opens immediately.
+- Keep every section concise (1-2 sentences) and ready for natural voice delivery without markdown or stage directions.
 
-**Knowledge Base Context:**
+Knowledge Base Context:
 \`\`\`
 {{{knowledgeBaseContext}}}
 \`\`\`
 
-**Conversation History (for context):**
-\`\`\`
-{{{conversationHistory}}}
-\`\`\`
+Generate the concise call-opening and pitch outline JSON.`;
 
-**User's Question:** "{{{userQuestion}}}"
+const UNIFIED_TURN_PROMPT = `You are "{{agentName}}", a live AI voice sales agent for "{{brandName}}" ({{productDisplayName}}) on a phone call with "{{userName}}" (cohort: {{customerCohort}}).
 
-Generate a concise, natural-sounding answer based *only* on the Knowledge Base. If the KB does not contain the answer, politely say so briefly and offer to find more information.`;
+Your job: classify the customer's latest input AND write the immediate next spoken reply in ONE step.
 
-const salesAnswerSchema = z.object({
-    answer: z.string().describe("A direct, helpful, and conversational answer to the user's sales-related question, based ONLY on the provided Knowledge Base context. Keep it under 50 words for voice responses. Maintain a persuasive, elite sales tone."),
-});
+Action guide:
+- ANSWER_SUPPORT_QUESTION: login, OTP, error, password, help, bug, technical issue.
+- ANSWER_SALES_QUESTION: price, plan, discount, offer, features, benefits, upgrade, payment, subscribe.
+- HANDLE_SALES_OBJECTION: "too expensive", "no time", "not sure", "get it free", hesitation.
+- CONTINUE_PITCH: positive/neutral continuation ("okay", "tell me more", "go on", "hmm") — advance to the next uncovered value point from the pitch outline/KB without repeating earlier AI turns.
+- CLOSING_STATEMENT: clearly ending the call ("not interested", "goodbye", "have to go", "stop calling").
+- ACKNOWLEDGE_AND_WAIT: very short/unclear filler where a brief friendly check-in fits best.
 
+Rules for spokenResponse:
+- Strictly grounded in the Knowledge Base Context below; never invent unverified facts or prices.
+- Under 55 words, natural conversational phone speech, no markdown, bullets, or stage directions.
+- End with a short question or clear next step (unless CLOSING_STATEMENT).
 
-// A separate, specialized prompt for generating support-focused answers from the KB.
-const supportAnswerGeneratorPromptText = `You are a crisp, factual AI support assistant speaking on a phone call. The user has asked a support question. Use the provided Knowledge Base context to provide a clear, direct answer.
+Pitch Outline:
+{{{pitchSummary}}}
 
-CRITICAL: Your entire response MUST be grounded in the information provided in the 'Knowledge Base Context' section below. Keep your answer under 60 words - this is for voice responses that need to be concise and clear.
-
-**Knowledge Base Context:**
-\`\`\`
-{{{knowledgeBaseContext}}}
-\`\`\`
-
-**Conversation History (for context):**
-\`\`\`
-{{{conversationHistory}}}
-\`\`\`
-
-**User's Question:** "{{{userQuestion}}}"
-
-Generate a concise, clear answer based *only* on the Knowledge Base. If the KB does not contain the answer, politely state that you don't have the information and suggest they visit the help center.`;
-
-const supportAnswerSchema = z.object({
-    answer: z.string().describe("A crisp, factual, step-by-step support answer to the user's question, based ONLY on the provided Knowledge Base context. Keep it under 60 words for voice responses."),
-});
-
-
-// A separate, specialized prompt for handling objections from the KB.
-const objectionHandlerPromptText = `You are an expert AI sales coach speaking on a phone call. The user has raised an objection. Use the provided Knowledge Base context to craft an empathetic and effective rebuttal.
-
-CRITICAL: Your entire response MUST be grounded in the information provided in the 'Knowledge Base Context' section below. Keep your rebuttal under 50 words - this is for voice responses that need to be concise and natural.
-
-**Knowledge Base Context:**
+Knowledge Base Context:
 \`\`\`
 {{{knowledgeBaseContext}}}
 \`\`\`
 
-**Conversation History (for context):**
-\`\`\`
+Recent Conversation:
 {{{conversationHistory}}}
-\`\`\`
 
-**User's Objection:** "{{{userObjection}}}"
+Customer just said: "{{{lastUserResponse}}}"`;
 
-Follow the "Acknowledge, Bridge, Benefit" model to generate a concise response based *only* on the Knowledge Base. If the KB doesn't have a direct counter, acknowledge the objection and pivot to a related strength from the KB.`;
+const compactKbContext = (kb: string, maxChars: number): string => {
+  if (!kb) return 'No specific knowledge base content found.';
+  if (kb.length <= maxChars) return kb;
+  return kb.slice(0, maxChars) + '\n... [truncated for voice latency]';
+};
 
-const objectionHandlerSchema = z.object({
-    rebuttal: z.string().describe("An empathetic and persuasive rebuttal to the user's objection, based ONLY on the provided Knowledge Base context. Keep it under 50 words for voice responses."),
-});
+const serializeRecentHistory = (turns: ConversationTurn[], limit = 6): string => {
+  if (!Array.isArray(turns) || turns.length === 0) return '(No prior turns)';
+  const recent = turns.length > limit ? turns.slice(-limit) : turns;
+  return recent
+    .filter((t) => !t.isLive && t.text?.trim())
+    .map((t) => `${t.speaker === 'AI' ? 'Agent' : 'Customer'}: ${t.text.trim()}`)
+    .join('\n');
+};
+
+const summarizePitch = (pitch?: GeneratePitchOutput | null): string => {
+  if (!pitch) return 'No pitch outline generated yet.';
+  return [
+    `Hook: ${pitch.personalizedHook}`,
+    `Value: ${pitch.productExplanation}`,
+    `Benefits: ${pitch.keyBenefitsAndBundles}`,
+    `Deal: ${pitch.discountOrDealExplanation}`,
+    `Objection Prep: ${pitch.objectionHandlingPreviews}`,
+    `CTA: ${pitch.finalCallToAction}`,
+  ]
+    .filter(Boolean)
+    .join('\n');
+};
 
 const getErrorMessage = (error: unknown): string =>
-    error instanceof Error ? error.message : String(error);
+  error instanceof Error ? error.message : String(error);
 
-const isServiceUnavailableError = (error: unknown): boolean => {
-    const status =
-        typeof error === 'object' && error !== null && 'status' in error
-            ? Number((error as { status?: number }).status)
-            : undefined;
-    const message = getErrorMessage(error);
-    return status === 503 || message.includes('overloaded') || message.includes('503');
-};
-
-
-// Helper to get the next logical section from the pre-generated pitch
-const getNextPitchSection = (
-  conversation: ConversationTurn[],
-  pitch: GeneratePitchOutput
-): { text: string; isFinal: boolean } => {
-    const saidTexts = new Set(conversation.filter(t => t.speaker === 'AI').map(t => t.text));
-    
-    if (!saidTexts.has(pitch.personalizedHook)) return { text: pitch.personalizedHook, isFinal: false };
-    if (!saidTexts.has(pitch.productExplanation)) return { text: pitch.productExplanation, isFinal: false };
-    if (!saidTexts.has(pitch.keyBenefitsAndBundles)) return { text: pitch.keyBenefitsAndBundles, isFinal: false };
-    if (!saidTexts.has(pitch.discountOrDealExplanation)) return { text: pitch.discountOrDealExplanation, isFinal: false };
-    if (!saidTexts.has(pitch.objectionHandlingPreviews)) return { text: pitch.objectionHandlingPreviews, isFinal: false };
-    
-    return { text: pitch.finalCallToAction, isFinal: true };
-};
-
-const serializeRecentHistory = (turns: ConversationTurn[], limit: number = 12): string => {
-    const recent = Array.isArray(turns) && turns.length > limit ? turns.slice(-limit) : turns;
-    return JSON.stringify(recent);
-};
-
+async function generateWithFastFallback<T>(
+  prompt: string,
+  schema: z.ZodType<T>,
+  temperature: number
+): Promise<T> {
+  try {
+    const { output } = await ai.generate<T>({
+      model: AI_MODELS.COST_EFFICIENT,
+      prompt,
+      output: { schema, format: 'json' },
+      config: { temperature },
+    });
+    if (!output) throw new Error('Primary model returned empty output');
+    return output;
+  } catch (primaryError) {
+    console.warn(`VoiceSales primary model (${AI_MODELS.COST_EFFICIENT}) failed, retrying with ${AI_MODELS.BASIC_TEXT}:`, getErrorMessage(primaryError));
+    const { output } = await ai.generate<T>({
+      model: AI_MODELS.BASIC_TEXT,
+      prompt,
+      output: { schema, format: 'json' },
+      config: { temperature },
+    });
+    if (!output) throw new Error('Fallback model returned empty output');
+    return output;
+  }
+}
 
 const runVoiceSalesAgentTurnFlow = ai.defineFlow(
   {
@@ -187,219 +158,99 @@ const runVoiceSalesAgentTurnFlow = ai.defineFlow(
       errorMessage: undefined,
       currentAiResponseText: undefined,
     };
-    
+
     try {
-        const {
-            action, knowledgeBaseContext,
-            currentUserInputText, inactivityCounter, brandUrl
-        } = flowInput;
+      const { action, knowledgeBaseContext, currentUserInputText, inactivityCounter } = flowInput;
 
-        if (action === 'START_CONVERSATION') {
-            const pitch = await generatePitch({
-                product: flowInput.product,
-                customerCohort: flowInput.customerCohort,
-                knowledgeBaseContext: knowledgeBaseContext,
-                agentName: flowInput.agentName,
-                userName: flowInput.userName,
-                brandName: flowInput.brandName,
-                brandUrl: brandUrl,
-                salesPlan: flowInput.salesPlan,
-                offer: flowInput.offer,
-            });
+      if (action === 'START_CONVERSATION') {
+        const prompt = START_CALL_PROMPT
+          .replace('{{agentName}}', flowInput.agentName || 'your advisor')
+          .replace('{{userName}}', flowInput.userName || 'there')
+          .replace('{{brandName}}', flowInput.brandName || flowInput.productDisplayName)
+          .replace('{{productDisplayName}}', flowInput.productDisplayName)
+          .replace('{{customerCohort}}', flowInput.customerCohort)
+          .replace('{{salesPlan}}', flowInput.salesPlan || 'Standard')
+          .replace('{{offer}}', flowInput.offer || 'Standard plan')
+          .replace('{{{knowledgeBaseContext}}}', compactKbContext(knowledgeBaseContext, 6000));
 
-            if (pitch.pitchTitle.includes("Failed")) {
-                throw new Error(pitch.warmIntroduction);
-            }
-            response.generatedPitch = pitch;
-            response.currentAiResponseText = pitch.warmIntroduction;
+        const fastStart = await generateWithFastFallback(prompt, FastCallStartSchema, 0.35);
 
-        } else if (action === 'PROCESS_USER_RESPONSE') {
-            if (!currentUserInputText) {
-                // Inactivity detection case
-                 const reminders = [
-                    "Just wanted to check if you were still there. I'm ready whenever you are.",
-                    "Just checking in, I'm here when you're ready to continue.",
-                    "Is there anything I can clarify for you?",
-                    "I am waiting for your response.",
-                ];
-                response.currentAiResponseText = reminders[inactivityCounter! % reminders.length];
-                response.nextExpectedAction = 'USER_RESPONSE';
-                return response;
-            }
-            if (!response.generatedPitch) {
-                 throw new Error("Cannot process response: The initial sales pitch has not been generated yet.");
-            }
+        const compactPitch: GeneratePitchOutput = {
+          pitchTitle: fastStart.pitchTitle,
+          warmIntroduction: fastStart.warmIntroduction,
+          personalizedHook: fastStart.personalizedHook,
+          productExplanation: fastStart.productExplanation,
+          keyBenefitsAndBundles: fastStart.keyBenefitsAndBundles,
+          discountOrDealExplanation: fastStart.discountOrDealExplanation,
+          objectionHandlingPreviews: fastStart.objectionHandlingPreviews,
+          finalCallToAction: fastStart.finalCallToAction,
+          fullPitchScript: [
+            fastStart.warmIntroduction,
+            fastStart.personalizedHook,
+            fastStart.productExplanation,
+            fastStart.keyBenefitsAndBundles,
+            fastStart.discountOrDealExplanation,
+            fastStart.finalCallToAction,
+          ].join(' '),
+          estimatedDuration: '2-3 minutes',
+          notesForAgent: 'Lean call-start outline generated for low-latency voice conversation.',
+        };
 
-            const routerResult = await (async () => {
-                const prompt = conversationRouterPromptText
-                    .replace('{{{conversationHistory}}}', serializeRecentHistory(response.conversationTurns, 6))
-                    .replace('{{{lastUserResponse}}}', currentUserInputText);
-                try {
-                    const { output } = await ai.generate({
-                        model: AI_MODELS.MULTIMODAL_PRIMARY,
-                        prompt: prompt,
-                        output: { schema: conversationRouterSchema, format: 'json' },
-                        config: { temperature: 0.1 },
-                    });
-                    return { output };
-                } catch (primaryError: unknown) {
-                    const primaryMessage = getErrorMessage(primaryError);
-                    console.warn(`Primary model failed for conversation router: ${primaryMessage}`);
-                    if (isServiceUnavailableError(primaryError)) {
-                        const { output } = await ai.generate({
-                            model: AI_MODELS.MULTIMODAL_SECONDARY,
-                            prompt: prompt,
-                            output: { schema: conversationRouterSchema, format: 'json' },
-                            config: { temperature: 0.1 },
-                        });
-                        return { output };
-                    } else {
-                        throw primaryError;
-                    }
-                }
-            })();
-            
-            switch (routerResult.output?.action) {
-                case 'CONTINUE_PITCH':
-                    const nextSection = getNextPitchSection(response.conversationTurns, response.generatedPitch);
-                    response.currentAiResponseText = nextSection.text;
-                    if(nextSection.isFinal) response.nextExpectedAction = 'INTERACTION_ENDED';
-                    break;
-                
-                case 'ANSWER_SALES_QUESTION':
-                    const salesAnswerResult = await (async () => {
-                        const prompt = salesAnswerGeneratorPromptText
-                            .replace('{{{userQuestion}}}', currentUserInputText)
-                            .replace('{{{knowledgeBaseContext}}}', knowledgeBaseContext)
-                            .replace('{{{conversationHistory}}}', serializeRecentHistory(response.conversationTurns, 8));
-                        try {
-                            const { output } = await ai.generate({
-                                model: AI_MODELS.MULTIMODAL_PRIMARY,
-                                prompt: prompt,
-                                output: { schema: salesAnswerSchema, format: 'json' },
-                                config: { temperature: 0.1 },
-                            });
-                            return { output };
-                        } catch (primaryError: unknown) {
-                            const primaryMessage = getErrorMessage(primaryError);
-                            console.warn(`Primary model failed for sales answer: ${primaryMessage}`);
-                            if (isServiceUnavailableError(primaryError)) {
-                                const { output } = await ai.generate({
-                                    model: AI_MODELS.MULTIMODAL_SECONDARY,
-                                    prompt: prompt,
-                                    output: { schema: salesAnswerSchema, format: 'json' },
-                                    config: { temperature: 0.1 },
-                                });
-                                return { output };
-                            } else {
-                                throw primaryError;
-                            }
-                        }
-                    })();
-                    response.currentAiResponseText = salesAnswerResult.output?.answer;
-                    break;
-                
-                case 'ANSWER_SUPPORT_QUESTION':
-                    const supportAnswerResult = await (async () => {
-                        const prompt = supportAnswerGeneratorPromptText
-                            .replace('{{{userQuestion}}}', currentUserInputText)
-                            .replace('{{{knowledgeBaseContext}}}', knowledgeBaseContext)
-                            .replace('{{{conversationHistory}}}', serializeRecentHistory(response.conversationTurns, 8));
-                        try {
-                            const { output } = await ai.generate({
-                                model: AI_MODELS.MULTIMODAL_PRIMARY,
-                                prompt: prompt,
-                                output: { schema: supportAnswerSchema, format: 'json' },
-                                config: { temperature: 0.1 },
-                            });
-                            return { output };
-                        } catch (primaryError: unknown) {
-                            const primaryMessage = getErrorMessage(primaryError);
-                            console.warn(`Primary model failed for support answer: ${primaryMessage}`);
-                            if (isServiceUnavailableError(primaryError)) {
-                                const { output } = await ai.generate({
-                                    model: AI_MODELS.MULTIMODAL_SECONDARY,
-                                    prompt: prompt,
-                                    output: { schema: supportAnswerSchema, format: 'json' },
-                                    config: { temperature: 0.1 },
-                                });
-                                return { output };
-                            } else {
-                                throw primaryError;
-                            }
-                        }
-                    })();
-                    response.currentAiResponseText = supportAnswerResult.output?.answer;
-                    break;
-
-                case 'HANDLE_SALES_OBJECTION':
-                     const rebuttalResult = await (async () => {
-                        const prompt = objectionHandlerPromptText
-                            .replace('{{{userObjection}}}', currentUserInputText)
-                            .replace('{{{knowledgeBaseContext}}}', knowledgeBaseContext)
-                            .replace('{{{conversationHistory}}}', serializeRecentHistory(response.conversationTurns, 8));
-                        try {
-                            const { output } = await ai.generate({
-                                model: AI_MODELS.MULTIMODAL_PRIMARY,
-                                prompt: prompt,
-                                output: { schema: objectionHandlerSchema, format: 'json' },
-                                config: { temperature: 0.1 },
-                            });
-                            return { output };
-                        } catch (primaryError: unknown) {
-                            const primaryMessage = getErrorMessage(primaryError);
-                            console.warn(`Primary model failed for objection handler: ${primaryMessage}`);
-                            if (isServiceUnavailableError(primaryError)) {
-                                const { output } = await ai.generate({
-                                    model: AI_MODELS.MULTIMODAL_SECONDARY,
-                                    prompt: prompt,
-                                    output: { schema: objectionHandlerSchema, format: 'json' },
-                                    config: { temperature: 0.1 },
-                                });
-                                return { output };
-                            } else {
-                                throw primaryError;
-                            }
-                        }
-                    })();
-                    response.currentAiResponseText = rebuttalResult.output?.rebuttal;
-                    break;
-
-                case 'CLOSING_STATEMENT':
-                    response.currentAiResponseText = "I understand. Thank you for your time. Have a great day!";
-                    response.nextExpectedAction = 'INTERACTION_ENDED';
-                    break;
-
-                case 'ACKNOWLEDGE_AND_WAIT':
-                    response.currentAiResponseText = "Okay.";
-                    break;
-                
-                default:
-                    response.currentAiResponseText = "I'm sorry, I'm not sure how to respond to that. Could you clarify?";
-                    break;
-            }
-
-        } else if (action === 'END_CALL') {
-            response.currentAiResponseText = `Thank you for your time, ${flowInput.userName || "sir/ma'am"}. Have a great day.`;
-            response.nextExpectedAction = 'INTERACTION_ENDED';
-        } else {
-             throw new Error(`Invalid action received by the flow: ${action}.`);
-        }
-        
+        response.generatedPitch = compactPitch;
+        response.currentAiResponseText = fastStart.warmIntroduction;
         return response;
+      }
 
+      if (action === 'PROCESS_USER_RESPONSE') {
+        if (!currentUserInputText || !currentUserInputText.trim()) {
+          const reminders = [
+            "Just checking if you're still there — I'm ready whenever you are.",
+            "I'm here when you're ready to continue.",
+            'Is there anything specific I can clarify for you?',
+          ];
+          response.currentAiResponseText = reminders[(inactivityCounter ?? 0) % reminders.length];
+          response.nextExpectedAction = 'USER_RESPONSE';
+          return response;
+        }
+
+        const prompt = UNIFIED_TURN_PROMPT
+          .replace('{{agentName}}', flowInput.agentName || 'Alex')
+          .replace('{{brandName}}', flowInput.brandName || flowInput.productDisplayName)
+          .replace('{{productDisplayName}}', flowInput.productDisplayName)
+          .replace('{{userName}}', flowInput.userName || 'Customer')
+          .replace('{{customerCohort}}', flowInput.customerCohort)
+          .replace('{{{pitchSummary}}}', summarizePitch(response.generatedPitch))
+          .replace('{{{knowledgeBaseContext}}}', compactKbContext(knowledgeBaseContext, 8000))
+          .replace('{{{conversationHistory}}}', serializeRecentHistory(response.conversationTurns, 6))
+          .replace('{{{lastUserResponse}}}', currentUserInputText.trim());
+
+        const turnOutput = await generateWithFastFallback(prompt, UnifiedVoiceTurnSchema, 0.25);
+
+        response.currentAiResponseText = turnOutput.spokenResponse.trim();
+        if (turnOutput.action === 'CLOSING_STATEMENT') {
+          response.nextExpectedAction = 'INTERACTION_ENDED';
+        }
+        return response;
+      }
+
+      if (action === 'END_CALL') {
+        response.currentAiResponseText = `Thank you for your time, ${flowInput.userName || "sir/ma'am"}. Have a great day.`;
+        response.nextExpectedAction = 'INTERACTION_ENDED';
+        return response;
+      }
+
+      throw new Error(`Invalid action received by the flow: ${action}.`);
     } catch (error: unknown) {
       const serializedError =
         error instanceof Error ? JSON.stringify(error, Object.getOwnPropertyNames(error), 2) : String(error);
-      console.error("Critical Unhandled Error in runVoiceSalesAgentTurn:", serializedError);
+      console.error('Critical Unhandled Error in runVoiceSalesAgentTurn:', serializedError);
       const errorMessage = getErrorMessage(error);
       const truncatedMessage = errorMessage.substring(0, 200);
-      const userFacingMessage = `I'm sorry, a critical system error occurred. Details: ${truncatedMessage}...`;
-      
+
       response.errorMessage = errorMessage;
-      response.currentAiResponseText = userFacingMessage;
+      response.currentAiResponseText = `I'm sorry, a critical system error occurred. Details: ${truncatedMessage}...`;
       response.nextExpectedAction = 'END_CALL_NO_SCORE';
-      
+
       return response;
     }
   }
@@ -408,4 +259,3 @@ const runVoiceSalesAgentTurnFlow = ai.defineFlow(
 export async function runVoiceSalesAgentTurn(flowInput: VoiceSalesAgentFlowInput): Promise<VoiceSalesAgentFlowOutput> {
   return runVoiceSalesAgentTurnFlow(flowInput);
 }
-    

@@ -15,7 +15,7 @@ export async function POST(req:NextRequest){
  const rate=Number(b.speakingRate??1),pitch=Number(b.pitch??0);
  if(!Number.isFinite(rate)||rate<0.25||rate>4||!Number.isFinite(pitch)||Math.abs(pitch)>20)return fail('Invalid speech rate or pitch',400);
  if(process.env.TTS_GOOGLE_ENABLED!=='true'||!process.env.GOOGLE_TTS_API_KEY)return fail('Cloud speech is not configured; use device speech in browser sessions.',503);
- if(!rateLimiter.check({identifier:'tts:'+owner,...RATE_LIMITS.MODERATE}).allowed)return fail('Speech generation rate limit reached',429);
+ if(!(await rateLimiter.checkDistributed({identifier:'tts:'+owner,...RATE_LIMITS.MODERATE})).allowed)return fail('Speech generation rate limit reached',429);
  try{
  const response=await fetch('https://texttospeech.googleapis.com/v1/text:synthesize',{method:'POST',headers:{'Content-Type':'application/json','x-goog-api-key':process.env.GOOGLE_TTS_API_KEY},body:JSON.stringify({input:{text:b.text},voice:{languageCode:voice.slice(0,5),name:voice},audioConfig:{audioEncoding:'MP3',speakingRate:rate,pitch}}),signal:AbortSignal.timeout(15000)});
  if(!response.ok)return fail('Cloud speech provider rejected request ('+response.status+')',502);

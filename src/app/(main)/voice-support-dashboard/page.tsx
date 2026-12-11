@@ -30,6 +30,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { useKnowledgeBase } from '@/hooks/use-knowledge-base';
 import { TranscriptViewer } from '@/components/transcript/TranscriptViewer';
 import { normalizeTranscript } from '@/lib/transcript/normalize';
+import { assessTranscriptForScoring } from '@/lib/transcript/scoring-eligibility';
 
 interface HistoricalSupportInteractionItem extends Omit<ActivityLogEntry, 'details'> {
   details: VoiceSupportAgentActivityDetails;
@@ -150,9 +151,13 @@ export default function VoiceSupportDashboardPage() {
   };
 
   const handleScoreCall = useCallback(async (item: HistoricalSupportInteractionItem) => {
-    const transcript = item.details.fullTranscriptText?.trim() || (item.details.fullConversation || []).filter(t=>!t.isLive && t.text?.trim()).map(t=>`${t.speaker === 'AI' ? 'AGENT' : 'USER'}: ${t.text}`).join('\n');
-    if (!transcript || !item.product) {
-        toast({ variant: 'destructive', title: 'Scoring Error', description: 'Transcript or product context is missing.'});
+    const assessment = assessTranscriptForScoring(item.details.fullTranscriptText, item.details.fullConversation);
+    if (!item.product || !assessment.scoreable) {
+        toast({
+          title: assessment.status === 'empty' ? 'Scoring Error' : 'Interaction Incomplete',
+          description: !item.product ? 'Product context is missing.' : assessment.reason,
+          variant: assessment.status === 'empty' || !item.product ? 'destructive' : 'default',
+        });
         return;
     }
     setScoringInProgress(item.id);
@@ -167,7 +172,7 @@ export default function VoiceSupportDashboardPage() {
                 'Content-Type': 'application/json',
             },
             body: JSON.stringify({
-                transcriptOverride: transcript,
+                transcriptOverride: assessment.normalizedTranscript,
                 product: item.product,
                 agentName: item.details.flowInput.agentName,
                 productContext: productContext,
@@ -175,7 +180,12 @@ export default function VoiceSupportDashboardPage() {
         });
 
         if (!response.ok) {
-            throw new Error(`HTTP error! status: ${response.status}`);
+            const errBody = await response.json().catch(() => null) as { error?: string; code?: string } | null;
+            if (response.status === 422 || errBody?.code === 'INCOMPLETE_INTERACTION') {
+                toast({ title: 'Interaction Incomplete', description: errBody?.error || assessment.reason });
+                return;
+            }
+            throw new Error(errBody?.error || `HTTP error! status: ${response.status}`);
         }
 
         const scoreOutput = await response.json();

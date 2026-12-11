@@ -22,7 +22,8 @@ import { useWhisper } from '@/hooks/useWhisper';
 import { useProductContext } from '@/hooks/useProductContext';
 import { GOOGLE_PRESET_VOICES, SAMPLE_TEXT } from '@/hooks/use-voice-samples';
 import { synthesizeSpeechOnClient, cancelCurrentSynthesis } from '@/lib/tts-client';
-import { synthesizeOrSpeak, cancelDeviceSpeech } from '@/lib/device-speech';
+import { synthesizeOrSpeak, cancelDeviceSpeech, warmUpDeviceSpeech, isCloudTtsAvailable } from '@/lib/device-speech';
+import { assessTranscriptForScoring } from '@/lib/transcript/scoring-eligibility';
 import { formatTranscriptSegments } from '@/lib/transcript-utils';
 import { buildProductKnowledgeBaseContext } from '@/lib/knowledge-base-context';
 import { downloadDataUriFile } from '@/lib/export';
@@ -38,7 +39,7 @@ import {
 import { PhoneCall, AlertTriangle, Bot, User as UserIcon, Info, Mic, Radio, PhoneOff, Redo, Settings, Volume2, Loader2, SquareTerminal, Star, PlayCircle, FileAudio } from 'lucide-react';
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
 import { Avatar, AvatarFallback } from '@/components/ui/avatar';
-import { PostCallReviewProps } from '@/components/features/voice-sales-agent/post-call-review';
+import { PostCallReviewProps, type PostCallArtifacts } from '@/components/features/voice-sales-agent/post-call-review';
 
 const getErrorMessage = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
@@ -124,9 +125,9 @@ const getNextPitchSection = (
 const mapSpeakerToRole = (speaker: ConversationTurn['speaker']): 'AGENT' | 'USER' =>
   speaker === 'AI' ? 'AGENT' : 'USER';
 
-const SILENCE_TIMEOUT_MS = 1100; // Wait ~0.65s before finalizing user turn
-const MAX_SILENCE_DURATION_MS = 1600;
-const MIN_VOICE_DURATION_MS = 260;
+const SILENCE_TIMEOUT_MS = 750; // Fast turn hand-off after speech ends
+const MAX_SILENCE_DURATION_MS = 1200;
+const MIN_VOICE_DURATION_MS = 220;
 const VOICE_SALES_MODULE = 'AI Voice Sales Agent';
 
 type CallState = "IDLE" | "CONFIGURING" | "LISTENING" | "PROCESSING" | "AI_SPEAKING" | "ENDED" | "ERROR";
@@ -153,7 +154,10 @@ export default function VoiceSalesAgentPage() {
   const [conversation, setConversation] = useState<ConversationTurn[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [currentPitch, setCurrentPitch] = useState<GeneratePitchOutput | null>(null);
-  const [finalCallArtifacts, setFinalCallArtifacts] = useState<{ transcript: string, transcriptAccuracy?: string, audioUri?: string, score?: ScoreCallOutput } | null>(null);
+  const [finalCallArtifacts, setFinalCallArtifacts] = useState<PostCallArtifacts | null>(null);
+  const [recordingScope, setRecordingScope] = useState<'full' | 'customer_mic_only'>('full');
+  const recordingScopeRef = useRef<'full' | 'customer_mic_only'>('full');
+  const [isLiveRecordingActive, setIsLiveRecordingActive] = useState(false);
 
   // Store last call config for redial functionality
   const [lastCallConfig, setLastCallConfig] = useState<{
@@ -177,6 +181,7 @@ export default function VoiceSalesAgentPage() {
   const [currentlyPlayingId, setCurrentlyPlayingId] = useState<string | null>(null);
   const [currentWordIndex, setCurrentWordIndex] = useState(-1);
   const [isAutoEnding, setIsAutoEnding] = useState(false);
+  const isAutoEndingRef = useRef(false);
 
   const { toast } = useToast();
   const { activities, logActivity, updateActivity } = useActivityLogger();
@@ -230,6 +235,7 @@ export default function VoiceSalesAgentPage() {
 
     const newContext = buildProductKnowledgeBaseContext(productKbFiles, productInfo, {
       customerCohort: selectedCohort,
+      maxLength: 10000,
     });
 
     kbContextCacheRef.current = {
@@ -336,14 +342,15 @@ export default function VoiceSalesAgentPage() {
             lastChunkCleanupRef.current = now;
           }
           
-          // Update the current recording for seeking
-          updateCurrentRecording();
+          // Note: Avoid expensive base64 Data URI serialization every second during a live call.
+          // The complete recording is encoded once when the call ends.
         }
       };
     }
     if (mediaRecorderRef.current && mediaRecorderRef.current.state === 'inactive') {
       recordedChunksRef.current = [];
       mediaRecorderRef.current.start(1000);
+      setIsLiveRecordingActive(true);
     }
   }, [supportsMediaRecorder]);
 
@@ -381,6 +388,7 @@ export default function VoiceSalesAgentPage() {
     recordingDestinationRef.current = null;
     mediaRecorderRef.current = null;
     recordedChunksRef.current = [];
+    setIsLiveRecordingActive(false);
     if (audioContextRef.current) {
       try {
         await audioContextRef.current.close();
@@ -433,6 +441,7 @@ export default function VoiceSalesAgentPage() {
 
   useEffect(() => {
     setIsClient(true);
+    void isCloudTtsAvailable();
   }, []);
 
   const cancelAudio = useCallback(() => {
@@ -560,25 +569,41 @@ export default function VoiceSalesAgentPage() {
   const synthesizeAndPlay = useCallback(async (text: string, turnId: string) => {
     const trimmed = text?.trim();
     if (!trimmed) {
-      setCallState('LISTENING');
+      if (callStateRef.current === 'AI_SPEAKING' || callStateRef.current === 'PROCESSING') {
+        setCallState('LISTENING');
+      }
       return;
     }
 
     setCallState('AI_SPEAKING');
 
     try {
-      if (supportsMediaRecorder) {
+      if (supportsMediaRecorder && (!mediaRecorderRef.current || mediaRecorderRef.current.state === 'inactive')) {
         await setupRecordingGraph();
       }
 
       const textToSynthesize = trimmed.replace(/\bET\b/g, 'E T');
       const ttsStartTime = performance.now();
       setCallState('AI_SPEAKING');
-        const synthesisResult = await synthesizeOrSpeak({text:textToSynthesize,voice:selectedVoiceId},synthesizeSpeechOnClient);
-        if (!synthesisResult) { if(callStateRef.current==='AI_SPEAKING')setCallState('LISTENING'); return; }
+      const synthesisResult = await synthesizeOrSpeak({ text: textToSynthesize, voice: selectedVoiceId }, synthesizeSpeechOnClient);
+      if (synthesisResult.mode === 'device') {
+        recordingScopeRef.current = 'customer_mic_only';
+        setRecordingScope('customer_mic_only');
+        if (isAutoEndingRef.current && handleEndInteractionRef.current) {
+          isAutoEndingRef.current = false;
+          setIsAutoEnding(false);
+          await handleEndInteractionRef.current();
+          return;
+        }
+        if (callStateRef.current === 'AI_SPEAKING') {
+          setCallState('LISTENING');
+        }
+        return;
+      }
+
       const ttsEndTime = performance.now();
       console.log(`VoiceAgent: TTS synthesis completed in ${(ttsEndTime - ttsStartTime).toFixed(2)}ms for ${textToSynthesize.length} characters`);
-      
+
       const audioUri = synthesisResult.audioDataUri;
 
       setConversation(prev =>
@@ -604,15 +629,20 @@ export default function VoiceSalesAgentPage() {
         playAudioSafely(audioPlayerRef.current, (error) => {
           console.error("Audio playback error:", error);
           toast({ variant: 'destructive', title: 'Playback Error', description: `Could not play audio: ${getErrorMessage(error)}` });
-          setCallState("LISTENING");
+          if (callStateRef.current === 'AI_SPEAKING') setCallState("LISTENING");
         });
       } else {
-        setCallState('LISTENING');
+        if (callStateRef.current === 'AI_SPEAKING') setCallState('LISTENING');
       }
     } catch (error: unknown) {
+      if (shouldIgnorePlaybackError(error)) {
+        return;
+      }
       console.error("TTS synthesis error:", error);
       toast({ variant: 'destructive', title: 'TTS Error', description: getErrorMessage(error) });
-      setCallState('LISTENING');
+      if (callStateRef.current === 'AI_SPEAKING' || callStateRef.current === 'PROCESSING') {
+        setCallState('LISTENING');
+      }
     }
   }, [selectedVoiceId, toast, supportsMediaRecorder, setupRecordingGraph, playAudioSafely]);
 
@@ -714,7 +744,7 @@ export default function VoiceSalesAgentPage() {
           setConversation(prev => [...prev, aiTurn]);
           if (flowResult.nextExpectedAction === 'INTERACTION_ENDED') {
             setIsAutoEnding(true);
-            // Wait a bit to ensure the conversation is fully updated before auto-ending
+            isAutoEndingRef.current = true;
             // End only after actual playback finishes.
           }
           await synthesizeAndPlay(aiResponseText, aiTurn.id);
@@ -738,19 +768,15 @@ export default function VoiceSalesAgentPage() {
 
   processAgentTurnRef.current = processAgentTurn;
 
-  const handleScorePostCall = useCallback(async ({ transcript, audioDataUri, transcriptAccuracy }: { transcript: string; audioDataUri?: string; transcriptAccuracy?: string; }) => {
-    if (!transcript || !selectedProduct || transcript.trim().length === 0) {
-      console.warn('VoiceAgent: Skipping scoring - no valid transcript provided');
-      toast({ variant: 'destructive', title: "Scoring Skipped", description: "No valid transcript available for scoring." });
-      return;
-    }
-
-    // Accept genuine speaker-labelled transcripts irrespective of profile formatting.
-    const agentPresent = /^\s*(?:AGENT|AI|Agent)(?:\s*\([^\n]*\))?\s*:/im.test(transcript);
-    const customerPresent = /^\s*(?:USER|CUSTOMER|User)(?:\s*\([^\n]*\))?\s*:\s*\S/im.test(transcript);
-    if (!agentPresent || !customerPresent) {
-      console.warn('VoiceAgent: Skipping scoring - transcript format invalid for scoring');
-      toast({ title: "Interaction incomplete", description: "A conversation with both participants is required for automatic sales quality scoring. The available transcript is retained." });
+  const handleScorePostCall = useCallback(async ({ transcript, audioDataUri, transcriptAccuracy, turns }: { transcript: string; audioDataUri?: string; transcriptAccuracy?: string; turns?: ConversationTurn[]; }) => {
+    const assessment = assessTranscriptForScoring(transcript, turns);
+    if (!selectedProduct || !assessment.scoreable) {
+      console.warn('VoiceAgent: Skipping scoring -', assessment.reason);
+      setFinalCallArtifacts(prev => prev
+        ? { ...prev, scoringStatus: 'incomplete', scoringMessage: assessment.reason }
+        : { transcript: assessment.normalizedTranscript || transcript, transcriptAccuracy, audioUri: audioDataUri, recordingScope: recordingScopeRef.current, scoringStatus: 'incomplete', scoringMessage: assessment.reason }
+      );
+      toast({ title: "Interaction incomplete", description: assessment.reason });
       return;
     }
 
@@ -772,6 +798,7 @@ export default function VoiceSalesAgentPage() {
           // Generate new context and cache it
           const newContext = buildProductKnowledgeBaseContext(productKbFiles, productData, {
             customerCohort: selectedCohort,
+            maxLength: 10000,
           });
           kbContextCacheRef.current = {
             filesHash: currentFilesHash,
@@ -790,31 +817,40 @@ export default function VoiceSalesAgentPage() {
           body: JSON.stringify({
             product: selectedProduct,
             agentName,
-            audioDataUri,
-            transcriptOverride: transcript,
+            audioDataUri: recordingScopeRef.current === 'full' ? audioDataUri : undefined,
+            transcriptOverride: assessment.normalizedTranscript,
             productContext,
             brandUrl: productData.brandUrl,
           }),
         });
         if (!response.ok) {
-          throw new Error(`API request failed: ${response.statusText}`);
+          const errBody = await response.json().catch(() => null) as { error?: string; code?: string } | null;
+          if (response.status === 422 || errBody?.code === 'INCOMPLETE_INTERACTION') {
+            const msg = errBody?.error || assessment.reason;
+            setFinalCallArtifacts(prev => prev ? { ...prev, scoringStatus: 'incomplete', scoringMessage: msg } : null);
+            toast({ title: 'Interaction incomplete', description: msg });
+            return;
+          }
+          throw new Error(errBody?.error || `API request failed: ${response.statusText}`);
         }
         const scoreOutput = await response.json();
 
         setFinalCallArtifacts(prev => prev
-          ? { ...prev, transcript, transcriptAccuracy, audioUri: audioDataUri, score: scoreOutput }
-          : { transcript, transcriptAccuracy, audioUri: audioDataUri, score: scoreOutput }
+          ? { ...prev, transcript: assessment.normalizedTranscript, transcriptAccuracy, audioUri: audioDataUri, recordingScope: recordingScopeRef.current, score: scoreOutput, scoringStatus: 'complete' }
+          : { transcript: assessment.normalizedTranscript, transcriptAccuracy, audioUri: audioDataUri, recordingScope: recordingScopeRef.current, score: scoreOutput, scoringStatus: 'complete' }
         );
 
         if (currentActivityId.current) {
           const existingActivity = activities.find(a => a.id === currentActivityId.current);
           if (existingActivity) {
-            updateActivity(currentActivityId.current, { ...existingActivity.details, finalScore: scoreOutput });
+            updateActivity(currentActivityId.current, { ...(typeof existingActivity.details === 'object' && existingActivity.details !== null ? existingActivity.details : {}), finalScore: scoreOutput });
           }
         }
         toast({ title: "Scoring Complete!", description: "The call has been scored successfully."});
     } catch (error: unknown) {
-        toast({ variant: 'destructive', title: "Scoring Failed", description: getErrorMessage(error) });
+        const msg = getErrorMessage(error);
+        setFinalCallArtifacts(prev => prev ? { ...prev, scoringStatus: 'error', scoringMessage: msg } : null);
+        toast({ variant: 'destructive', title: "Scoring Failed", description: msg });
     }
   }, [selectedProduct, selectedCohort, getProductByName, productKbFiles, agentName, updateActivity, toast, activities]);
 
@@ -854,7 +890,7 @@ export default function VoiceSalesAgentPage() {
 
     let transcriptText = fallbackTranscript;
 
-    if (audioDataUri) {
+    if (audioDataUri && recordingScopeRef.current === 'full') {
       try {
         const response = await fetch('/api/transcription', {
           method: 'POST',
@@ -875,17 +911,24 @@ export default function VoiceSalesAgentPage() {
       }
     }
 
-    setFinalCallArtifacts({ transcript: transcriptText, transcriptAccuracy, audioUri: audioDataUri });
+    setFinalCallArtifacts({
+      transcript: transcriptText,
+      transcriptAccuracy,
+      audioUri: audioDataUri,
+      recordingScope: recordingScopeRef.current,
+      scoringStatus: status === 'Completed' ? 'pending' : undefined,
+    });
 
     if (currentActivityId.current) {
         const existingActivity = activities.find(a => a.id === currentActivityId.current);
         if(existingActivity) {
           updateActivity(currentActivityId.current, {
-            ...existingActivity.details,
+            ...(typeof existingActivity.details === 'object' && existingActivity.details !== null ? existingActivity.details : {}),
             status,
             fullTranscriptText: transcriptText,
             fullConversation: finalConversation,
             fullCallAudioDataUri: audioDataUri,
+            recordingScope: recordingScopeRef.current,
             selectedKbIds: productKbFiles.map(f => f.id)
           });
         }
@@ -896,7 +939,7 @@ export default function VoiceSalesAgentPage() {
     if (status === 'Completed') {
       // Small delay to ensure all state is settled before scoring
       setTimeout(() => {
-        handleScorePostCall({ transcript: transcriptText, audioDataUri, transcriptAccuracy });
+        handleScorePostCall({ transcript: transcriptText, audioDataUri, transcriptAccuracy, turns: finalConversation });
       }, 100);
     }
   }, [conversation, stopRecording, cancelAudio, stopRecordingGraph, blobToDataUri, toast, activities, updateActivity, productKbFiles, handleScorePostCall]);
@@ -932,8 +975,14 @@ export default function VoiceSalesAgentPage() {
     });
 
     inactivityCounter.current = 0;
+    recordingScopeRef.current = 'full';
+    setRecordingScope('full');
+    isAutoEndingRef.current = false;
+    setIsAutoEnding(false);
+    setCurrentRecordingDataUri(null);
     setConversation([]); setCurrentPitch(null); setFinalCallArtifacts(null);
     setCallState("PROCESSING");
+    warmUpDeviceSpeech();
 
     const activityDetails: Partial<VoiceSalesAgentActivityDetails> = {
       input: { product: selectedProduct, customerCohort: selectedCohort, agentName, userName, voiceName: selectedVoiceId, selectedKbIds: productKbFiles.map(f=>f.id) },
@@ -944,12 +993,15 @@ export default function VoiceSalesAgentPage() {
     currentActivityId.current = activityId;
 
     try {
-        if (supportsMediaRecorder) {
-          await setupRecordingGraph();
-        }
+        const recordingSetupPromise = supportsMediaRecorder
+          ? setupRecordingGraph()
+          : Promise.resolve();
 
         if (isOpenSourceVersion) {
-          const introText = await requestOpenSourceAgentResponse([], '', true);
+          const [, introText] = await Promise.all([
+            recordingSetupPromise,
+            requestOpenSourceAgentResponse([], '', true),
+          ]);
           const aiTurn: ConversationTurn = { id: `ai-${Date.now()}`, speaker: 'AI', text: introText, timestamp: new Date().toISOString() };
           setConversation([aiTurn]);
           await synthesizeAndPlay(introText, aiTurn.id);
@@ -967,11 +1019,14 @@ export default function VoiceSalesAgentPage() {
             conversationHistory: [], currentPitchState: null,
             brandUrl: productInfo.brandUrl,
         };
-        const response = await fetch('/api/voice-sales-agent', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(flowInput),
-        });
+        const [, response] = await Promise.all([
+          recordingSetupPromise,
+          fetch('/api/voice-sales-agent', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(flowInput),
+          }),
+        ]);
         if (!response.ok) {
           throw new Error(`Voice sales agent API failed: ${response.statusText}`);
         }
@@ -1010,10 +1065,14 @@ export default function VoiceSalesAgentPage() {
       };
 
       setIsVoicePreviewPlaying(true);
+      warmUpDeviceSpeech();
       try {
         const textToSynthesize = SAMPLE_TEXT.replace(/\bET\b/g, 'E T');
-        const result = await synthesizeOrSpeak({text:textToSynthesize,voice:selectedVoiceId},synthesizeSpeechOnClient);
-        if (!result) {setIsVoicePreviewPlaying(false);return;}
+        const result = await synthesizeOrSpeak({ text: textToSynthesize, voice: selectedVoiceId }, synthesizeSpeechOnClient);
+        if (result.mode === 'device') {
+          setIsVoicePreviewPlaying(false);
+          return;
+        }
         player.src = result.audioDataUri;
         const playPromise = player.play();
         if (playPromise && typeof playPromise.catch === 'function') {
@@ -1026,7 +1085,9 @@ export default function VoiceSalesAgentPage() {
           });
         }
       } catch (error: unknown) {
-          toast({variant: 'destructive', title: 'TTS Error', description: getErrorMessage(error)});
+          if (!shouldIgnorePlaybackError(error)) {
+            toast({variant: 'destructive', title: 'TTS Error', description: getErrorMessage(error)});
+          }
           setIsVoicePreviewPlaying(false);
       }
   }, [selectedVoiceId, toast]);
@@ -1036,7 +1097,7 @@ export default function VoiceSalesAgentPage() {
         const finalConversation = Array.isArray(conversation) ? conversation : [];
         const existingActivity = activities.find(a => a.id === currentActivityId.current);
         if(existingActivity) {
-          updateActivity(currentActivityId.current, { ...existingActivity.details, status: 'Completed (Reset)', fullTranscriptText: finalConversation.map(t => `${mapSpeakerToRole(t.speaker)}: ${t.text}`).join('\n'), fullConversation: finalConversation });
+          updateActivity(currentActivityId.current, { ...(typeof existingActivity.details === 'object' && existingActivity.details !== null ? existingActivity.details : {}), status: 'Completed (Reset)', fullTranscriptText: finalConversation.map(t => `${mapSpeakerToRole(t.speaker)}: ${t.text}`).join('\n'), fullConversation: finalConversation });
         }
         toast({ title: 'Interaction Logged', description: 'The previous call was logged before resetting.' });
     }
@@ -1056,6 +1117,10 @@ export default function VoiceSalesAgentPage() {
     setError(null); 
     setCurrentTranscription("");
     setCurrentRecordingDataUri(null);
+    setRecordingScope('full');
+    recordingScopeRef.current = 'full';
+    isAutoEndingRef.current = false;
+    setIsAutoEnding(false);
     currentActivityId.current = null;
   }, [cancelAudio, conversation, updateActivity, toast, stopRecording, stopRecordingGraph, supportsMediaRecorder, activities]);
 
@@ -1326,11 +1391,38 @@ export default function VoiceSalesAgentPage() {
                 <div ref={conversationEndRef} />
               </ScrollArea>
 
+              {isLiveRecordingActive && !currentRecordingDataUri && (
+                <div className="mb-3 p-3 border rounded-md bg-muted/10 flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <Mic className="h-4 w-4 text-primary animate-pulse" />
+                    <span className="text-sm font-medium">
+                      {recordingScope === 'customer_mic_only'
+                        ? 'Live Recording Active (Customer Mic Only)'
+                        : 'Live Recording Active'}
+                    </span>
+                  </div>
+                  <Badge variant={recordingScope === 'customer_mic_only' ? 'secondary' : 'outline'} className="text-xs">
+                    {recordingScope === 'customer_mic_only'
+                      ? 'Device speech not in audio track'
+                      : 'Audio ready after End Interaction'}
+                  </Badge>
+                </div>
+              )}
+
               {currentRecordingDataUri && (
                 <div className="mb-3 p-3 border rounded-md bg-muted/10">
                   <div className="flex items-center gap-2 mb-2">
                     <Mic className="h-4 w-4 text-primary" />
-                    <span className="text-sm font-medium">Live Call Recording</span>
+                    <span className="text-sm font-medium">
+                      {recordingScope === 'customer_mic_only'
+                        ? 'Partial Call Recording (Customer Mic Only)'
+                        : 'Call Recording'}
+                    </span>
+                    {recordingScope === 'customer_mic_only' && (
+                      <Badge variant="secondary" className="text-xs bg-amber-100 text-amber-900">
+                        Device speech not in audio track
+                      </Badge>
+                    )}
                     {isRecordingBuffering && (
                       <Badge variant="secondary" className="text-xs">
                         <Loader2 className="mr-1 h-3 w-3 animate-spin" />
@@ -1348,8 +1440,10 @@ export default function VoiceSalesAgentPage() {
                   <div className="mt-1 flex flex-col gap-2 sm:flex-row sm:items-center sm:justify-between">
                     <p className="text-xs text-muted-foreground">
                       {isRecordingBuffering 
-                        ? "Loading full recording for seeking..."
-                        : "Full call recording - seek, rewind, or fast-forward instantly."
+                        ? "Loading recording for seeking..."
+                        : recordingScope === 'customer_mic_only'
+                          ? "Customer microphone audio captured; AI responses used device speech and are preserved in the transcript."
+                          : "Full call recording - seek, rewind, or fast-forward instantly."
                       }
                     </p>
                     <Button

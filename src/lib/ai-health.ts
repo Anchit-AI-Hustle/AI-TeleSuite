@@ -25,13 +25,15 @@ export function getProviderHealthReport(): ProviderHealthReport {
     process.env.DATABASE_URL?.trim() || process.env.POSTGRES_URL?.trim()
   );
   const hasSessionSecret = Boolean(
-    process.env.APP_SESSION_SECRET?.trim() || process.env.APP_PIN_HASH?.trim()
+    process.env.SESSION_SECRET?.trim() ||
+    process.env.APP_SESSION_SECRET?.trim() ||
+    process.env.APP_PIN_HASH?.trim()
   );
 
   const missing: string[] = [];
   if (!hasGoogleKey) missing.push('GOOGLE_API_KEY');
   if (!hasDatabase) missing.push('DATABASE_URL');
-  if (!hasSessionSecret) missing.push('APP_SESSION_SECRET');
+  if (!hasSessionSecret) missing.push('SESSION_SECRET');
 
   return {
     ok: missing.length === 0,

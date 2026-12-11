@@ -235,7 +235,13 @@ export const ScoreCallOutputSchema = z.object({
     score: z.number().min(1).max(5).describe("The score for this metric, from 1 to 5."),
     feedback: z.string().describe("Detailed, specific, and actionable feedback for this metric."),
   })).describe("A comprehensive list of all evaluated metrics with their scores and feedback."),
-  improvementSituations: z.array(z.unknown()).optional().describe("This field is defined dynamically in the flow to avoid circular dependencies. It contains specific situations for improvement."),
+  improvementSituations: z.array(z.object({
+    timeInCall: z.string().optional(),
+    context: z.string(),
+    userDialogue: z.string().optional(),
+    agentResponse: z.string(),
+    suggestedResponse: z.string(),
+  })).optional().describe("This field is defined dynamically in the flow to avoid circular dependencies. It contains specific situations for improvement."),
   timestamp: z.string().optional(),
 });
 export type ScoreCallOutput = z.infer<typeof ScoreCallOutputSchema>;
@@ -583,6 +589,7 @@ export interface VoiceSalesAgentActivityDetails {
   fullTranscriptText?: string;
   fullConversation?: ConversationTurn[];
   fullCallAudioDataUri?: string;
+  recordingScope?: 'full' | 'customer_mic_only';
   status?: 'In Progress' | 'Completed' | 'Error' | 'Completed (Reset)' | 'Completed (Page Unloaded)' | 'Processing Audio';
   error?: string;
   origin?: 'voice-agent' | 'call-scoring-backfill';
@@ -595,6 +602,7 @@ export interface VoiceSupportAgentActivityDetails {
   fullTranscriptText?: string;
   fullConversation?: ConversationTurn[];
   fullCallAudioDataUri?: string;
+  recordingScope?: 'full' | 'customer_mic_only';
   finalScore?: Partial<ScoreCallOutput>;
   status?: 'In Progress' | 'Completed' | 'Error' | 'Completed (Reset)' | 'Completed (Page Unloaded)';
   error?: string;

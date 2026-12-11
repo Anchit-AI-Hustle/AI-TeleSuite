@@ -297,7 +297,7 @@ export async function POST(req: NextRequest) {
       }
 
       if (mappedPreview.length < 10) {
-        mappedPreview.push(mapped.lead);
+        mappedPreview.push({ ...mapped.lead });
       }
 
       if (v.action === 'import_now' || v.action === 'sync_saved') {

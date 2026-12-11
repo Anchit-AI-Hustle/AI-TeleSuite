@@ -1,32 +1,26 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { runVoiceSalesAgentTurn } from '@/ai/flows/voice-sales-agent-flow';
 import { rateLimiter, RATE_LIMITS } from '@/lib/rate-limiter';
+import { requireAuthSession } from '@/lib/auth/require-auth';
 
-// Set maxDuration to prevent timeout errors during plan generation
-export const maxDuration = 300; // 5 minutes max for Vercel Hobby plan
+export const maxDuration = 300;
 
 export async function POST(request: NextRequest) {
+  const auth = await requireAuthSession(request, 'agent');
+  if (!auth.ok) return auth.response;
+
   try {
-    // Accept request and process voice sales agent turn first
     const body = await request.json();
-    const result = await runVoiceSalesAgentTurn(body);
-
-    // After successful execution, update quota usage
-    const rateLimitCheck = rateLimiter.check({
-      identifier: 'voice-sales-agent',
-      ...RATE_LIMITS.MODERATE,
+    const limitResult = await rateLimiter.checkDistributed({
+      identifier: 'voice-sales:' + auth.auth.userId,
+      maxRequests: Math.max(RATE_LIMITS.MODERATE.maxRequests, 120),
+      windowMs: RATE_LIMITS.MODERATE.windowMs,
     });
-    if (!rateLimitCheck.allowed) {
-      // Quota exceeded, but allow this request to complete and block future requests
-      console.warn('⚠️ Rate limit exceeded for voice sales agent (post-execution)');
-      // Optionally, log or notify admin here
+    if (!limitResult.allowed) {
+      return NextResponse.json({ error: 'Voice sales agent rate limit reached. Retry shortly.' }, { status: 429 });
     }
-    // Always increment usage for this completed request
-    rateLimiter.incrementOnly({
-      identifier: 'voice-sales-agent',
-      ...RATE_LIMITS.MODERATE,
-    });
 
+    const result = await runVoiceSalesAgentTurn(body);
     return NextResponse.json(result);
   } catch (error) {
     console.error('Voice sales agent error:', error);

@@ -132,7 +132,7 @@ export function AppSidebar({ setIsPageLoading }: AppSidebarProps) {
 
   const activeGroupLabel = useMemo(() => {
     if (!pathname) return null;
-    const activeGroup = navStructure.find(group => 
+    const activeGroup = navStructure.find((group): group is SidebarNavGroup => 
         group.type === 'group' && group.items?.some(item => getItemIsActive(item.href, pathname))
     );
     return activeGroup?.label;

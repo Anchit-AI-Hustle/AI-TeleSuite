@@ -67,7 +67,6 @@ export function ActivityDashboardFilters({ onFilterChange, availableModules, ava
                   mode="single"
                   selected={draftFilters.dateFrom}
                   onSelect={(date) => setDraftFilters(prev => ({ ...prev, dateFrom: date || undefined }))}
-                  initialFocus
                 />
               </PopoverContent>
             </Popover>
@@ -94,7 +93,6 @@ export function ActivityDashboardFilters({ onFilterChange, availableModules, ava
                   selected={draftFilters.dateTo}
                   onSelect={(date) => setDraftFilters(prev => ({ ...prev, dateTo: date || undefined }))}
                   disabled={(date) => draftFilters.dateFrom ? date < draftFilters.dateFrom : false }
-                  initialFocus
                 />
               </PopoverContent>
             </Popover>

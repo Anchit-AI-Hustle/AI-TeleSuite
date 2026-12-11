@@ -66,7 +66,7 @@ export function getTxColor(
                   property === 'border' ? 'Border' :
                   property === 'avatarBg' ? 'AvatarBg' : 'AvatarFg';
   
-  const fullKey = `${roleKey}${propKey}` as keyof typeof TX_COLORS;
+  const fullKey = `${roleKey}${propKey}` as Exclude<keyof typeof TX_COLORS, 'dark'>;
   
   // Use dark mode variant if available and requested
   if (darkMode && property in TX_COLORS.dark) {

@@ -1,30 +1,30 @@
 import { GoogleGenerativeAI, type GenerativeModel, type Part } from '@google/generative-ai';
-import type { ZodTypeAny } from 'zod';
+import type { ZodType } from 'zod';
 
 type PromptPart = { text: string } | { media: { url: string; contentType?: string } };
 
-type GenerateOptions = {
+type GenerateOptions<TOutput = unknown> = {
   model: string;
   prompt: string | PromptPart[];
   output?: {
     format?: 'json' | 'text';
-    schema?: ZodTypeAny;
+    schema?: ZodType<TOutput, any, any>;
   };
   config?: {
     temperature?: number;
   };
 };
 
-type FlowConfig = {
+type FlowConfig<I = unknown, O = unknown> = {
   name: string;
-  inputSchema?: ZodTypeAny;
-  outputSchema?: ZodTypeAny;
+  inputSchema?: ZodType<I, any, any>;
+  outputSchema?: ZodType<O, any, any>;
 };
 
-type PromptConfig<I extends TemplateContext> = {
+type PromptConfig<I extends TemplateContext, O = unknown> = {
   name: string;
-  input?: { schema?: ZodTypeAny };
-  output?: { schema?: ZodTypeAny };
+  input?: { schema?: ZodType<I, any, any> };
+  output?: { schema?: ZodType<O, any, any> };
   prompt: string | PromptPart[] | (( _input: I) => string | PromptPart[]);
   model: string;
   config?: { temperature?: number };
@@ -169,7 +169,7 @@ const partFromPrompt = (part: PromptPart): Part => {
   return {
     fileData: {
       fileUri: media.url,
-      mimeType: media.contentType,
+      mimeType: media.contentType || 'application/octet-stream',
     },
   };
 };
@@ -215,7 +215,7 @@ class GoogleAIClient {
     return prompt.map(partFromPrompt);
   }
 
-  async generate<TOutput = unknown>(options: GenerateOptions): Promise<{ output: TOutput; usage?: unknown }> {
+  async generate<TOutput = unknown>(options: GenerateOptions<TOutput>): Promise<{ output: TOutput; usage?: unknown }> {
     const model = this.ensureModel(options.model);
     const wantsJson = options.output?.format === 'json' || Boolean(options.output?.schema);
     const contents = [
@@ -253,7 +253,7 @@ class GoogleAIClient {
     };
   }
 
-  defineFlow<I = unknown, O = unknown>(config: FlowConfig, handler: (_input: I) => Promise<O>) {
+  defineFlow<I = unknown, O = unknown>(config: FlowConfig<I, O>, handler: (_input: I) => Promise<O>) {
     return async (input: I): Promise<O> => {
       const validatedInput: I = config.inputSchema ? (config.inputSchema.parse(input) as I) : input;
       const result = await handler(validatedInput);
@@ -264,7 +264,7 @@ class GoogleAIClient {
     };
   }
 
-  definePrompt<I extends TemplateContext = TemplateContext, O = unknown>(config: PromptConfig<I>) {
+  definePrompt<I extends TemplateContext = TemplateContext, O = unknown>(config: PromptConfig<I, O>) {
     return async (input: I): Promise<{ output: O }> => {
       const validatedInput: I = config.input?.schema ? (config.input.schema.parse(input) as I) : input;
       const serializableInput = cloneForTemplate(validatedInput);

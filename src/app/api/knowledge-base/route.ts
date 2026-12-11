@@ -7,7 +7,7 @@ async function requireUserId(req: NextRequest): Promise<string | null> {
   const token = req.cookies.get(SESSION_COOKIE)?.value;
   if (!token) return null;
   const session = await verifySessionToken(token, sessionSecret());
-  return session?.userId || null;
+  return session || null;
 }
 
 export async function GET(req: NextRequest) {

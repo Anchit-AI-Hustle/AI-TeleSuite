@@ -96,7 +96,7 @@ export async function POST(req: NextRequest) {
     if (!eligibility.allowed) {
       return json({ error: eligibility.reasons.join(' ') }, 403);
     }
-    if (!rateLimiter.check({ identifier: 'engagement:' + id, ...RATE_LIMITS.MODERATE }).allowed) {
+    if (!(await rateLimiter.checkDistributed({ identifier: 'engagement:' + id, ...RATE_LIMITS.MODERATE })).allowed) {
       return json({ error: 'Generation limit reached; try later' }, 429);
     }
     let result;

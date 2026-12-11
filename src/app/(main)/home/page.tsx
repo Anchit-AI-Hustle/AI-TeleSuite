@@ -259,8 +259,8 @@ const featureWidgetsConfig: FeatureWidgetConfig[] = [
     moduleMatcher: ["Call Scoring", "AI Voice Sales Agent", "Browser Voice Agent"],
     dataFetcher: (activities) => {
       const count = activities.filter(a => {
-        const isStandardScore = a.module === "Call Scoring" && a.details?.scoreOutput;
-        const isVoiceScore = (a.module === "AI Voice Sales Agent" || a.module === "Browser Voice Agent") && a.details?.finalScore;
+        const isStandardScore = a.module === "Call Scoring" && Boolean(asRecord(a.details)?.scoreOutput);
+        const isVoiceScore = (a.module === "AI Voice Sales Agent" || a.module === "Browser Voice Agent") && Boolean(asRecord(a.details)?.finalScore);
         return isStandardScore || isVoiceScore;
       }).length;
       return {
@@ -423,7 +423,7 @@ const featureWidgetsConfig: FeatureWidgetConfig[] = [
     moduleMatcher: "Batch Audio Downloader",
     dataFetcher: (activities) => {
       const downloadActivities = activities.filter(a => a.module === "Batch Audio Downloader");
-      const successfulDownloads = downloadActivities.filter(a => a.details?.action === "download_success");
+      const successfulDownloads = downloadActivities.filter(a => getString(asRecord(a.details)?.action) === "download_success");
       const count = successfulDownloads.length;
       return {
         stats: [{ label: "Successful Batches", value: count, icon: DownloadCloud }],

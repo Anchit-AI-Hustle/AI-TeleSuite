@@ -52,7 +52,8 @@ export default function TrainingMaterialDashboardPage() {
   const trainingMaterialHistory: HistoricalMaterialItem[] = useMemo(() => {
     if (!isClient) return [];
     return (activities || [])
-      .filter(activity => activity.module === "Create Training Material" && isTrainingMaterialHistoryEntry(activity))
+      .filter(isTrainingMaterialHistoryEntry)
+      .filter(activity => activity.module === "Create Training Material")
       .sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
   }, [activities, isClient]);
 

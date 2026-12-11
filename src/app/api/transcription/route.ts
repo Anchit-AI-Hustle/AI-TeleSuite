@@ -3,22 +3,19 @@ import { transcribeAudio } from '@/ai/flows/transcription-flow';
 import { TranscriptionInputSchema, TranscriptionOutput } from '@/types';
 import { rateLimiter, RATE_LIMITS } from '@/lib/rate-limiter';
 import { AI_MODELS } from '@/ai/config/models';
+import { requireAuthSession } from '@/lib/auth/require-auth';
 
 const DEFAULT_TRANSCRIPTION_LIMIT = parseInt(process.env.TRANSCRIPTION_CALLS_PER_HOUR || process.env.MAX_EXPENSIVE_CALLS_PER_HOUR || '5', 10);
 const TRANSCRIPTION_LIMIT = Number.isFinite(DEFAULT_TRANSCRIPTION_LIMIT) && DEFAULT_TRANSCRIPTION_LIMIT > 0 ? DEFAULT_TRANSCRIPTION_LIMIT : 5;
 const TRANSCRIPTION_WINDOW_MS = RATE_LIMITS.EXPENSIVE.windowMs;
 
-const transcriptionRateLimitConfig = {
-  identifier: 'transcription',
-  maxRequests: TRANSCRIPTION_LIMIT,
-  windowMs: TRANSCRIPTION_WINDOW_MS,
-};
-
-export const maxDuration = 180; // allow longer audio payloads similar to earlier behavior
+export const maxDuration = 180;
 
 export async function POST(request: NextRequest) {
+  const auth = await requireAuthSession(request, 'agent');
+  if (!auth.ok) return auth.response;
+
   try {
-    // Accept request and process transcription first
     const rawBody = await request.json();
     const parsed = TranscriptionInputSchema.safeParse(rawBody);
 
@@ -44,19 +41,19 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    // Perform transcription
-    const result: TranscriptionOutput = await transcribeAudio(parsed.data);
-
-    // After successful transcription, update quota usage
-    const rateLimitCheck = rateLimiter.check(transcriptionRateLimitConfig);
-    if (!rateLimitCheck.allowed) {
-      // Quota exceeded, but allow this request to complete and block future requests
-      console.warn('⚠️ Rate limit exceeded for transcription (post-execution)');
-      // Optionally, log or notify admin here
+    const limitResult = await rateLimiter.checkDistributed({
+      identifier: 'transcription:' + auth.auth.userId,
+      maxRequests: TRANSCRIPTION_LIMIT,
+      windowMs: TRANSCRIPTION_WINDOW_MS,
+    });
+    if (!limitResult.allowed) {
+      return NextResponse.json(
+        { error: 'Transcription rate limit reached. Retry later.' },
+        { status: 429 }
+      );
     }
-    // Always increment usage for this completed request
-    rateLimiter.incrementOnly(transcriptionRateLimitConfig);
 
+    const result: TranscriptionOutput = await transcribeAudio(parsed.data);
     return NextResponse.json(result);
   } catch (error) {
     const err = error as Error;
@@ -79,10 +76,12 @@ export async function POST(request: NextRequest) {
   }
 }
 
-export async function GET() {
-    const stats = rateLimiter.getStats('transcription', transcriptionRateLimitConfig.windowMs);
-    const remaining = Math.max(0, TRANSCRIPTION_LIMIT - stats.count);
-  
+export async function GET(request: NextRequest) {
+  const auth = await requireAuthSession(request, 'agent');
+  if (!auth.ok) return auth.response;
+  const stats = await rateLimiter.getDistributedStats('transcription:' + auth.auth.userId, TRANSCRIPTION_WINDOW_MS);
+  const remaining = Math.max(0, TRANSCRIPTION_LIMIT - stats.count);
+
   return NextResponse.json({
     message: 'Transcription API is running',
     status: 'healthy',

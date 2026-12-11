@@ -21,7 +21,7 @@ import { Select, SelectTrigger, SelectValue, SelectContent, SelectItem } from "@
 
 const FormSchema = z.object({
   product: z.string().min(1, "Product must be selected."),
-  rebuttalMode: z.enum(["standard", "cross-sell", "retention", "price-objection"]).default("standard"),
+  rebuttalMode: z.enum(["standard", "cross-sell", "retention", "price-objection"]),
   crossSellProduct: z.string().optional(),
   objection: z
     .string()

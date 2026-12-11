@@ -91,7 +91,10 @@ export class FeatureLogger {
 
     // Add error data if provided
     if (error) {
-      const errorCode = typeof (error as { code?: unknown }).code === 'string' ? (error as { code: string }).code : undefined;
+      const errorCode =
+        'code' in error && typeof (error as unknown as { code?: unknown }).code === 'string'
+          ? (error as unknown as { code: string }).code
+          : undefined;
       metric.error = {
         message: error.message,
         stack: error.stack,

@@ -516,7 +516,7 @@ export default function VoiceSupportAgentPage() {
       const existingActivity = activities.find(a => a.id === currentActivityId.current);
       if(existingActivity) {
         updateActivity(currentActivityId.current, { 
-            ...existingActivity.details,
+            ...(typeof existingActivity.details === 'object' && existingActivity.details !== null ? existingActivity.details : {}),
             status: status, 
             fullTranscriptText: finalTranscriptText, 
             fullConversation: finalConversation,
@@ -679,7 +679,7 @@ export default function VoiceSupportAgentPage() {
       const existingActivity = activities.find(a => a.id === currentActivityId.current);
       if(existingActivity) {
           updateActivity(currentActivityId.current, { 
-              ...existingActivity.details,
+              ...(typeof existingActivity.details === 'object' && existingActivity.details !== null ? existingActivity.details : {}),
               status: 'Completed (Reset)', 
               fullTranscriptText: conversationLog.map(t => `${t.speaker}: ${t.text}`).join('\n'), 
               fullConversation: conversationLog 
@@ -730,7 +730,7 @@ export default function VoiceSupportAgentPage() {
         if (currentActivityId.current) {
           const existingActivity = activities.find(a => a.id === currentActivityId.current);
           if (existingActivity) {
-            updateActivity(currentActivityId.current, { ...existingActivity.details, finalScore: scoreOutput });
+            updateActivity(currentActivityId.current, { ...(typeof existingActivity.details === 'object' && existingActivity.details !== null ? existingActivity.details : {}), finalScore: scoreOutput });
           }
         }
         toast({ title: "Scoring Complete!", description: "The interaction has been scored successfully."});

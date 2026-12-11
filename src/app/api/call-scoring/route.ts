@@ -4,6 +4,7 @@ import { ScoreCallInputSchema, ScoreCallOutput } from '@/types';
 import { rateLimiter, RATE_LIMITS } from '@/lib/rate-limiter';
 import { AI_MODELS } from '@/ai/config/models';
 import { requireAuthSession } from '@/lib/auth/require-auth';
+import { assessTranscriptForScoring } from '@/lib/transcript/scoring-eligibility';
 
 export const maxDuration = 180;
 
@@ -37,9 +38,28 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const quota = {identifier:'call-scoring:'+auth.auth.userId,...RATE_LIMITS.EXPENSIVE};
-    if(!rateLimiter.check(quota).allowed)return NextResponse.json({error:'Call scoring rate limit reached. Retry later.'},{status:429});
-    const result: ScoreCallOutput = await scoreCall(parsed.data);
+    const scoringInput = { ...parsed.data };
+    if (scoringInput.transcriptOverride) {
+      const assessment = assessTranscriptForScoring(scoringInput.transcriptOverride);
+      if (!assessment.scoreable) {
+        return NextResponse.json(
+          {
+            error: assessment.reason,
+            code: 'INCOMPLETE_INTERACTION',
+            status: assessment.status,
+          },
+          { status: 422 }
+        );
+      }
+      scoringInput.transcriptOverride = assessment.normalizedTranscript;
+    }
+
+    const quota = { identifier: 'call-scoring:' + auth.auth.userId, ...RATE_LIMITS.EXPENSIVE };
+    const limitResult = await rateLimiter.checkDistributed(quota);
+    if (!limitResult.allowed) {
+      return NextResponse.json({ error: 'Call scoring rate limit reached. Retry later.' }, { status: 429 });
+    }
+    const result: ScoreCallOutput = await scoreCall(scoringInput);
 
     return NextResponse.json(result);
   } catch (error) {
@@ -63,8 +83,10 @@ export async function POST(request: NextRequest) {
   }
 }
 
-export async function GET() {
-  const stats = rateLimiter.getStats('call-scoring', RATE_LIMITS.EXPENSIVE.windowMs);
+export async function GET(request: NextRequest) {
+  const auth = await requireAuthSession(request, 'agent');
+  if (!auth.ok) return auth.response;
+  const stats = await rateLimiter.getDistributedStats('call-scoring:' + auth.auth.userId, RATE_LIMITS.EXPENSIVE.windowMs);
   const remaining = Math.max(0, RATE_LIMITS.EXPENSIVE.maxRequests - stats.count);
   
   return NextResponse.json({

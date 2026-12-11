@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { GeneratePitchInputSchema, GeneratePitchOutputSchema } from '@/types';
 import type { GeneratePitchInput, GeneratePitchOutput } from '@/types';
+import { requireAuthSession } from '@/lib/auth/require-auth';
 
 const DEFAULT_OLLAMA_ENDPOINT = process.env.OLLAMA_ENDPOINT || 'http://localhost:11434';
 const DEFAULT_OLLAMA_MODEL = process.env.OLLAMA_MODEL || 'llama2';
@@ -68,6 +69,8 @@ Respond ONLY with minified JSON object matching the schema.`;
 }
 
 export async function POST(req: NextRequest) {
+  const auth = await requireAuthSession(req, 'agent');
+  if (!auth.ok) return auth.response;
   try {
     const payload = await req.json();
     const parsed = GeneratePitchInputSchema.safeParse(payload);
@@ -103,6 +106,8 @@ export async function POST(req: NextRequest) {
         discountOrDealExplanation: rawResponse,
         objectionHandlingPreviews: rawResponse,
         finalCallToAction: rawResponse,
+        fullPitchScript: rawResponse,
+        estimatedDuration: '60 seconds',
       };
     }
 

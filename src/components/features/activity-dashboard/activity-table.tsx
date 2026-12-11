@@ -500,7 +500,7 @@ export function ActivityTable({ activities }: ActivityTableProps) {
               {isErrorDetails(selectedActivity.details) ? (
                  <div className="space-y-3 text-sm text-destructive bg-destructive/10 p-4 rounded-md">
                     <p className="font-semibold text-md">Error Occurred:</p>
-                     {selectedActivity.details.inputData && (
+                     {Boolean(selectedActivity.details.inputData) && (
                          <div>
                             <h4 className="font-medium text-sm text-destructive mb-1">Input Data (Context):</h4>
                             <ScrollArea className="max-h-40 overflow-y-auto">

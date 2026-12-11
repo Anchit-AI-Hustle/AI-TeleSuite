@@ -121,13 +121,18 @@ export const ActivityLogProvider = ({ children }: { children: ReactNode }) => {
         if (!activityPayloads || activityPayloads.length === 0) {
             return;
         }
-        const newActivities: ActivityLogEntry[] = activityPayloads.map(payload => ({
-            ...payload,
-            id: Date.now().toString() + Math.random().toString(36).substring(2,9) + (payload.details?.fileName || payload.module),
-            timestamp: new Date().toISOString(),
-            agentName: currentProfile,
-            details: sanitizeDetailsForModule(payload.module, payload.details),
-        }));
+        const newActivities: ActivityLogEntry[] = activityPayloads.map(payload => {
+            const detailFileName = typeof payload.details === 'object' && payload.details !== null && 'fileName' in payload.details && typeof (payload.details as { fileName?: unknown }).fileName === 'string'
+                ? (payload.details as { fileName: string }).fileName
+                : undefined;
+            return {
+                ...payload,
+                id: Date.now().toString() + Math.random().toString(36).substring(2,9) + (detailFileName || payload.module),
+                timestamp: new Date().toISOString(),
+                agentName: currentProfile,
+                details: sanitizeDetailsForModule(payload.module, payload.details),
+            };
+        });
 
         setActivities(prevActivities => {
             const currentItems = prevActivities || [];
@@ -144,7 +149,9 @@ export const ActivityLogProvider = ({ children }: { children: ReactNode }) => {
     const updateActivity = useCallback((activityId: string, updatedDetails: Partial<ActivityLogEntry['details']>) => {
         const original=(activitiesRef.current||[]).find(a=>a.id===activityId);
         if(!original)return;
-        const entry={...original,details:sanitizeDetailsForModule(original.module,{...original.details,...updatedDetails})};
+        const baseDetails = typeof original.details === 'object' && original.details !== null ? original.details : {};
+        const patchDetails = typeof updatedDetails === 'object' && updatedDetails !== null ? updatedDetails : {};
+        const entry={...original,details:sanitizeDetailsForModule(original.module,{...baseDetails,...patchDetails})};
         activitiesRef.current=(activitiesRef.current||[]).map(a=>a.id===activityId?entry:a);
         setActivities(prev=>(prev||[]).map(a=>a.id===activityId?entry:a));
         void persist(entry).catch(()=>{});

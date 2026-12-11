@@ -1,9 +1,12 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { requireAuthSession } from '@/lib/auth/require-auth';
 
 const DEFAULT_OLLAMA_ENDPOINT = process.env.OLLAMA_ENDPOINT || 'http://localhost:11434';
 const DEFAULT_OLLAMA_MODEL = process.env.OLLAMA_MODEL || 'llama2';
 
 export async function POST(req: NextRequest) {
+  const auth = await requireAuthSession(req, 'agent');
+  if (!auth.ok) return auth.response;
   try {
     const { prompt, temperature = 0.7 } = await req.json();
     if (!prompt || typeof prompt !== 'string') {

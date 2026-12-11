@@ -17,7 +17,7 @@
  */
 export async function updateActivityInLocalStorage(
   activityId: string,
-  updatedDetails: Partial<ActivityLogEntry['details']>
+  updatedDetails: Record<string, unknown>
 ): Promise<void> {
   console.log(`[Server-Side Simulation - DEPRECATED] Would have updated activity '${activityId}' with status:`, updatedDetails.status);
   return Promise.resolve();

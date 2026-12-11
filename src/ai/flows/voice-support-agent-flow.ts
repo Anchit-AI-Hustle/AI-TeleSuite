@@ -82,44 +82,39 @@ const runVoiceSupportAgentQueryFlow = ai.defineFlow(
       }
 
       const { output: promptResponse } = await (async () => {
+        const recentHistory = Array.isArray(flowInput.conversationHistory)
+          ? flowInput.conversationHistory.slice(-8)
+          : [];
+        const compactKb =
+          flowInput.knowledgeBaseContext.length > 10000
+            ? flowInput.knowledgeBaseContext.slice(0, 10000) + '\n... [truncated for voice latency]'
+            : flowInput.knowledgeBaseContext;
         const prompt = generateSupportResponsePromptText
           .replace(/\{\{\{product\}\}\}/g, flowInput.product)
           .replace(/\{\{\{agentName\}\}\}/g, flowInput.agentName || 'AI Support Agent')
           .replace(/\{\{\{userName\}\}\}/g, flowInput.userName || 'there')
           .replace(/\{\{\{userQuery\}\}\}/g, flowInput.userQuery)
-          .replace(/\{\{\{conversationHistory\}\}\}/g, flowInput.conversationHistory ? JSON.stringify(flowInput.conversationHistory) : '[]')
-          .replace(/\{\{\{knowledgeBaseContext\}\}\}/g, flowInput.knowledgeBaseContext)
+          .replace(/\{\{\{conversationHistory\}\}\}/g, JSON.stringify(recentHistory))
+          .replace(/\{\{\{knowledgeBaseContext\}\}\}/g, compactKb)
           .replace(/\{\{\{brandUrl\}\}\}/g, flowInput.brandUrl || '');
         try {
           const { output } = await ai.generate({
-            model: AI_MODELS.MULTIMODAL_PRIMARY,
+            model: AI_MODELS.COST_EFFICIENT,
             prompt: prompt,
             output: { schema: VoiceSupportAgentFlowOutputSchema, format: 'json' },
-            config: { temperature: 0.3 },
+            config: { temperature: 0.25 },
           });
           return { output };
         } catch (primaryError: unknown) {
           const primaryMessage = primaryError instanceof Error ? primaryError.message : String(primaryError);
-          const status =
-            typeof primaryError === 'object' && primaryError !== null && 'status' in primaryError
-              ? Number((primaryError as { status?: number }).status)
-              : undefined;
           console.warn(`Primary model failed for support response: ${primaryMessage}`);
-          if (
-            status === 503 ||
-            primaryMessage.includes('overloaded') ||
-            primaryMessage.includes('503')
-          ) {
-            const { output } = await ai.generate({
-              model: AI_MODELS.MULTIMODAL_SECONDARY,
-              prompt: prompt,
-              output: { schema: VoiceSupportAgentFlowOutputSchema, format: 'json' },
-              config: { temperature: 0.3 },
-            });
-            return { output };
-          } else {
-            throw primaryError;
-          }
+          const { output } = await ai.generate({
+            model: AI_MODELS.BASIC_TEXT,
+            prompt: prompt,
+            output: { schema: VoiceSupportAgentFlowOutputSchema, format: 'json' },
+            config: { temperature: 0.25 },
+          });
+          return { output };
         }
       })();
 

@@ -53,7 +53,8 @@ export default function DataAnalysisDashboardPage() {
   const dataAnalysisHistory: HistoricalAnalysisReportItem[] = useMemo(() => {
     if (!isClient) return []; 
     return (activities || [])
-      .filter(activity => activity.module === "Data Analysis" && isDataAnalysisHistoryEntry(activity))
+      .filter(isDataAnalysisHistoryEntry)
+      .filter(activity => activity.module === "Data Analysis")
       .sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
   }, [activities, isClient]);
 

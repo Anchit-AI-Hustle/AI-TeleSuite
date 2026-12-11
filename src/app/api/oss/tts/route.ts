@@ -1,8 +1,11 @@
 import { NextRequest } from 'next/server';
+import { requireAuthSession } from '@/lib/auth/require-auth';
 
 const DEFAULT_COQUI_ENDPOINT = process.env.COQUI_TTS_ENDPOINT || 'http://localhost:5002/api/tts';
 
 export async function POST(req: NextRequest) {
+  const auth = await requireAuthSession(req, 'agent');
+  if (!auth.ok) return auth.response;
   try {
     const { text } = await req.json();
     if (!text || typeof text !== 'string') {
@@ -41,7 +44,9 @@ export async function POST(req: NextRequest) {
   }
 }
 
-export async function GET() {
+export async function GET(req: NextRequest) {
+  const auth = await requireAuthSession(req, 'agent');
+  if (!auth.ok) return auth.response;
   return Response.json({
     status: 'healthy',
     provider: 'coqui-tts',

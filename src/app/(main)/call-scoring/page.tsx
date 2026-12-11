@@ -318,10 +318,10 @@ export default function CallScoringPage() {
           strengths: [], areasForImprovement: [`Investigate and resolve the processing error.`],
           redFlags: [`System-level error during processing: ${finalError?.substring(0,100) || 'Unknown error'}...`],
           metricScores: [], improvementSituations: [], conversionReadiness: 'Low', suggestedDisposition: "Error",
-          callDisposition: "Error",
+          callDisposition: "Follow-up Required",
           evidence: []
         };
-        updateResultStatus('Failed', { error: finalError, scoreOutput: finalScoreOutput });
+        updateResultStatus('Failed', { error: finalError, scoreOutput: finalScoreOutput ?? undefined });
         updateProgress(itemId, {
           step: 'Failed',
           status: 'failed',

@@ -21,7 +21,8 @@ import { useWhisper } from '@/hooks/useWhisper';
 import { useProductContext } from '@/hooks/useProductContext';
 import { GOOGLE_PRESET_VOICES, SAMPLE_TEXT } from '@/hooks/use-voice-samples';
 import { synthesizeSpeechOnClient, cancelCurrentSynthesis } from '@/lib/tts-client';
-import { synthesizeOrSpeak, cancelDeviceSpeech } from '@/lib/device-speech';
+import { synthesizeOrSpeak, cancelDeviceSpeech, warmUpDeviceSpeech, isCloudTtsAvailable } from '@/lib/device-speech';
+import { assessTranscriptForScoring } from '@/lib/transcript/scoring-eligibility';
 
 
 import { Product, ConversationTurn, VoiceSupportAgentActivityDetails, KnowledgeFile, VoiceSupportAgentFlowInput, ScoreCallOutput, ProductObject } from '@/types';
@@ -149,8 +150,11 @@ export default function VoiceSupportAgentPage() {
   const [conversationLog, setConversationLog] = useState<ConversationTurn[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [currentTranscription, setCurrentTranscription] = useState("");
-  const [finalCallArtifacts, setFinalCallArtifacts] = useState<{ transcript: string, transcriptAccuracy?: string, audioUri?: string, score?: ScoreCallOutput } | null>(null);
+  const [finalCallArtifacts, setFinalCallArtifacts] = useState<{ transcript: string, transcriptAccuracy?: string, audioUri?: string, recordingScope?: 'full' | 'customer_mic_only', score?: ScoreCallOutput } | null>(null);
   const [isScoringPostCall, setIsScoringPostCall] = useState(false);
+  const [recordingScope, setRecordingScope] = useState<'full' | 'customer_mic_only'>('full');
+  const recordingScopeRef = useRef<'full' | 'customer_mic_only'>('full');
+  const [isLiveRecordingActive, setIsLiveRecordingActive] = useState(false);
 
   // Cache for knowledge base context to avoid reprocessing on every turn
   const kbContextCacheRef = useRef<{filesHash: string, productName: string, context: string} | null>(null);
@@ -222,14 +226,14 @@ export default function VoiceSupportAgentPage() {
             lastChunkCleanupRef.current = now;
           }
           
-          // Update the current recording for seeking
-          updateCurrentRecording();
+          // Avoid expensive base64 Data URI serialization every second during a live call.
         }
       };
     }
     if (mediaRecorderRef.current && mediaRecorderRef.current.state === 'inactive') {
       recordedChunksRef.current = [];
       mediaRecorderRef.current.start(1000);
+      setIsLiveRecordingActive(true);
     }
   }, [supportsMediaRecorder]);
 
@@ -267,6 +271,7 @@ export default function VoiceSupportAgentPage() {
     recordingDestinationRef.current = null;
     mediaRecorderRef.current = null;
     recordedChunksRef.current = [];
+    setIsLiveRecordingActive(false);
     if (audioContextRef.current) {
       try {
         await audioContextRef.current.close();
@@ -313,6 +318,10 @@ export default function VoiceSupportAgentPage() {
       }
     }
   }, [getCurrentRecordingBlob, blobToDataUri]);
+
+   useEffect(() => {
+    void isCloudTtsAvailable();
+  }, []);
 
    useEffect(() => {
     if (conversationEndRef.current) {
@@ -403,14 +412,14 @@ export default function VoiceSupportAgentPage() {
     },
     onTranscribe: handleUserSpeechInput,
     inactivityTimeout: 9000,
-    silenceTimeout: 1100,
+    silenceTimeout: 750,
     enableVAD: true, // Enable voice activity detection
     vadConfig: {
       energyThreshold: 25, // Moderate threshold for typical office/home environment
       confidenceThreshold: 0.35, // Filter out low-confidence recognition results
       smoothingFrames: 3, // Require 3 consecutive frames to trigger
-      minVoiceDuration: 300, // Minimum 300ms of voice to trigger
-      maxSilenceDuration: 1500, // 1.5s of silence before stopping
+      minVoiceDuration: 220, // Minimum 220ms of voice to trigger
+      maxSilenceDuration: 1200, // 1.2s of silence before stopping
       useFrequencyAnalysis: true, // Use frequency-based voice detection
     },
   });
@@ -473,8 +482,13 @@ export default function VoiceSupportAgentPage() {
         try {
             const textToSynthesize = text.replace(/\bET\b/g, 'E T');
             setCallState('AI_SPEAKING');
-        const synthesisResult = await synthesizeOrSpeak({text:textToSynthesize,voice:selectedVoiceId},synthesizeSpeechOnClient);
-        if (!synthesisResult) { if(callStateRef.current==='AI_SPEAKING')setCallState('LISTENING'); return; }
+            const synthesisResult = await synthesizeOrSpeak({ text: textToSynthesize, voice: selectedVoiceId }, synthesizeSpeechOnClient);
+            if (synthesisResult.mode === 'device') {
+                recordingScopeRef.current = 'customer_mic_only';
+                setRecordingScope('customer_mic_only');
+                if (callStateRef.current === 'AI_SPEAKING') setCallState('LISTENING');
+                return;
+            }
             setConversationLog(prev => prev.map(turn => turn.id === turnId ? { ...turn, audioDataUri: synthesisResult.audioDataUri } : turn));
             if (audioPlayerRef.current) {
                 audioPlayerRef.current.pause();
@@ -484,13 +498,18 @@ export default function VoiceSupportAgentPage() {
                 setCallState("AI_SPEAKING");
                 playAudioSafely(audioPlayerRef.current, (err) => {
                     console.error("Audio playback error:", err);
-                    setCallState("LISTENING");
+                    if (callStateRef.current === 'AI_SPEAKING') setCallState("LISTENING");
                 });
             }
         } catch (error: unknown) {
+            if (shouldIgnorePlaybackError(error)) {
+                return;
+            }
             const errorMessage = getErrorMessage(error);
             toast({variant: 'destructive', title: 'TTS Error', description: errorMessage});
-            setCallState('LISTENING');
+            if (callStateRef.current === 'AI_SPEAKING' || callStateRef.current === 'PROCESSING') {
+                setCallState('LISTENING');
+            }
         }
     };
 
@@ -588,17 +607,25 @@ export default function VoiceSupportAgentPage() {
         return `[${format(parseISO(turn.timestamp), 'HH:mm:ss')}] ${role}: ${turn.text}`;
       })
       .join('\n\n');
-    setFinalCallArtifacts({ transcript: finalTranscriptText, audioUri: fullAudioUri });
+    if (fullAudioUri) {
+      setCurrentRecordingDataUri(fullAudioUri);
+    }
+    setFinalCallArtifacts({
+      transcript: finalTranscriptText,
+      audioUri: fullAudioUri,
+      recordingScope: recordingScopeRef.current,
+    });
 
     if (currentActivityId.current) {
       const existingActivity = activities.find(a => a.id === currentActivityId.current);
       if(existingActivity) {
         updateActivity(currentActivityId.current, {
-            ...existingActivity.details,
+            ...(typeof existingActivity.details === 'object' && existingActivity.details !== null ? existingActivity.details : {}),
             status: status,
             fullTranscriptText: finalTranscriptText,
             fullConversation: finalConversation,
             fullCallAudioDataUri: fullAudioUri,
+            recordingScope: recordingScopeRef.current,
         });
       }
     }
@@ -662,9 +689,13 @@ export default function VoiceSupportAgentPage() {
 
   const handlePreviewVoice = useCallback(async () => {
     setIsVoicePreviewPlaying(true);
+    warmUpDeviceSpeech();
     try {
-        const result = await synthesizeOrSpeak({text:SAMPLE_TEXT,voice:selectedVoiceId},synthesizeSpeechOnClient);
-        if (!result) {setIsVoicePreviewPlaying(false);return;}
+        const result = await synthesizeOrSpeak({ text: SAMPLE_TEXT, voice: selectedVoiceId }, synthesizeSpeechOnClient);
+        if (result.mode === 'device') {
+          setIsVoicePreviewPlaying(false);
+          return;
+        }
         const tempAudio = new Audio(result.audioDataUri);
         const playPromise = tempAudio.play();
         if (playPromise && typeof playPromise.catch === 'function') {
@@ -684,7 +715,9 @@ export default function VoiceSupportAgentPage() {
             setIsVoicePreviewPlaying(false);
         };
     } catch (error: unknown) {
-        toast({variant: 'destructive', title: 'TTS Error', description: getErrorMessage(error)});
+        if (!shouldIgnorePlaybackError(error)) {
+          toast({variant: 'destructive', title: 'TTS Error', description: getErrorMessage(error)});
+        }
         setIsVoicePreviewPlaying(false);
     }
   }, [selectedVoiceId, toast]);
@@ -694,6 +727,11 @@ export default function VoiceSupportAgentPage() {
       toast({ variant: "destructive", title: "Missing Info", description: "Please select a Product and enter an Agent Name." });
       return;
     }
+
+    warmUpDeviceSpeech();
+    recordingScopeRef.current = 'full';
+    setRecordingScope('full');
+    setCurrentRecordingDataUri(null);
 
     // Set up audio recording graph for full call recording
     try {
@@ -722,8 +760,13 @@ export default function VoiceSupportAgentPage() {
 
     try {
         setCallState('AI_SPEAKING');
-        const synthesisResult = await synthesizeOrSpeak({text:welcomeText,voice:selectedVoiceId},synthesizeSpeechOnClient);
-        if (!synthesisResult) { if(callStateRef.current==='AI_SPEAKING')setCallState('LISTENING'); return; }
+        const synthesisResult = await synthesizeOrSpeak({ text: welcomeText, voice: selectedVoiceId }, synthesizeSpeechOnClient);
+        if (synthesisResult.mode === 'device') {
+          recordingScopeRef.current = 'customer_mic_only';
+          setRecordingScope('customer_mic_only');
+          if (callStateRef.current === 'AI_SPEAKING') setCallState('LISTENING');
+          return;
+        }
         setConversationLog(prev => prev.map(turn => turn.id === welcomeTurn.id ? { ...turn, audioDataUri: synthesisResult.audioDataUri } : turn));
         if (audioPlayerRef.current) {
             audioPlayerRef.current.pause();
@@ -733,12 +776,16 @@ export default function VoiceSupportAgentPage() {
             setCallState("AI_SPEAKING");
             playAudioSafely(audioPlayerRef.current, (err) => {
                 console.error("Audio playback error:", err);
-                setCallState("LISTENING");
+                if (callStateRef.current === 'AI_SPEAKING') setCallState("LISTENING");
             });
         }
     } catch (error: unknown) {
-        toast({variant: 'destructive', title: 'TTS Error on Welcome', description: getErrorMessage(error)});
-        setCallState("LISTENING"); // Move to listening even if TTS fails
+        if (!shouldIgnorePlaybackError(error)) {
+          toast({variant: 'destructive', title: 'TTS Error on Welcome', description: getErrorMessage(error)});
+        }
+        if (callStateRef.current === 'AI_SPEAKING' || callStateRef.current === 'PROCESSING') {
+          setCallState("LISTENING"); // Move to listening even if TTS fails
+        }
     }
   }
 
@@ -747,7 +794,7 @@ export default function VoiceSupportAgentPage() {
       const existingActivity = activities.find(a => a.id === currentActivityId.current);
       if(existingActivity) {
           updateActivity(currentActivityId.current, {
-              ...existingActivity.details,
+              ...(typeof existingActivity.details === 'object' && existingActivity.details !== null ? existingActivity.details : {}),
               status: 'Completed (Reset)',
               fullTranscriptText: conversationLog.map(t => `${mapSpeakerToRole(t.speaker)}: ${t.text}`).join('\n'),
               fullConversation: conversationLog
@@ -770,6 +817,11 @@ export default function VoiceSupportAgentPage() {
         toast({variant: 'destructive', title: "Error", description: "No final transcript or product context available to score."});
         return;
     }
+    const assessment = assessTranscriptForScoring(finalCallArtifacts.transcript, conversationLog);
+    if (!assessment.scoreable) {
+        toast({ title: 'Interaction incomplete', description: assessment.reason });
+        return;
+    }
     setIsScoringPostCall(true);
     try {
         const productData = availableProducts.find(p => p.name === selectedProduct);
@@ -783,12 +835,17 @@ export default function VoiceSupportAgentPage() {
           body: JSON.stringify({
             product: selectedProduct,
             agentName: agentName,
-            transcriptOverride: finalCallArtifacts.transcript,
+            transcriptOverride: assessment.normalizedTranscript,
             productContext: productContext
           }),
         });
         if (!response.ok) {
-          throw new Error(`API request failed: ${response.statusText}`);
+          const errBody = await response.json().catch(() => null) as { error?: string; code?: string } | null;
+          if (response.status === 422 || errBody?.code === 'INCOMPLETE_INTERACTION') {
+            toast({ title: 'Interaction incomplete', description: errBody?.error || assessment.reason });
+            return;
+          }
+          throw new Error(errBody?.error || `API request failed: ${response.statusText}`);
         }
         const scoreOutput = await response.json();
 
@@ -796,7 +853,7 @@ export default function VoiceSupportAgentPage() {
         if (currentActivityId.current) {
           const existingActivity = activities.find(a => a.id === currentActivityId.current);
           if (existingActivity) {
-            updateActivity(currentActivityId.current, { ...existingActivity.details, finalScore: scoreOutput });
+            updateActivity(currentActivityId.current, { ...(typeof existingActivity.details === 'object' && existingActivity.details !== null ? existingActivity.details : {}), finalScore: scoreOutput });
           }
         }
         toast({ title: "Scoring Complete!", description: "The interaction has been scored successfully."});
@@ -920,6 +977,24 @@ export default function VoiceSupportAgentPage() {
                         <div ref={conversationEndRef} />
                     </ScrollArea>
 
+                    {isLiveRecordingActive && !currentRecordingDataUri && (
+                      <div className="mb-3 p-3 border rounded-md bg-muted/10 flex flex-wrap items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <Mic className="h-4 w-4 text-primary animate-pulse" />
+                          <span className="text-sm font-medium">
+                            {recordingScope === 'customer_mic_only'
+                              ? 'Live Recording Active (Customer Mic Only)'
+                              : 'Live Recording Active'}
+                          </span>
+                        </div>
+                        <Badge variant={recordingScope === 'customer_mic_only' ? 'secondary' : 'outline'} className="text-xs">
+                          {recordingScope === 'customer_mic_only'
+                            ? 'Device speech not in audio track'
+                            : 'Audio ready after End Interaction'}
+                        </Badge>
+                      </div>
+                    )}
+
                     {currentRecordingDataUri && (
                       <div className="mb-3 p-3 border rounded-md bg-muted/10">
                         <div className="flex items-center gap-2 mb-2">
@@ -985,7 +1060,7 @@ export default function VoiceSupportAgentPage() {
                      <Button onClick={()=> handleEndInteraction()} variant="destructive" size="sm" disabled={callState === "PROCESSING"}>
                        <PhoneOff className="mr-2 h-4 w-4"/> End Interaction
                     </Button>
-                    <Button onClick={handleReset} variant="outline" size="sm" disabled={callState !== "ENDED"}>
+                    <Button onClick={handleReset} variant="outline" size="sm" disabled={(callState as SupportCallState) !== "ENDED"}>
                         <Redo className="mr-2 h-4 w-4"/> New Interaction
                     </Button>
                 </CardFooter>
@@ -1001,10 +1076,21 @@ export default function VoiceSupportAgentPage() {
                 <CardContent className="space-y-4">
                     {finalCallArtifacts.audioUri && (
                          <div>
-                            <Label htmlFor="final-audio-support">Full Interaction Recording</Label>
+                            <div className="flex flex-wrap items-center gap-2">
+                              <Label htmlFor="final-audio-support">
+                                {finalCallArtifacts.recordingScope === 'customer_mic_only'
+                                  ? 'Partial Interaction Recording (Customer Mic Only)'
+                                  : 'Full Interaction Recording'}
+                              </Label>
+                              {finalCallArtifacts.recordingScope === 'customer_mic_only' && (
+                                <Badge variant="secondary" className="text-xs bg-amber-100 text-amber-900">
+                                  Device speech not in audio track
+                                </Badge>
+                              )}
+                            </div>
                             <audio id="final-audio-support" controls src={finalCallArtifacts.audioUri} className="w-full mt-1 h-10">Your browser does not support the audio element.</audio>
                              <div className="mt-2 flex gap-2">
-                                 <Button variant="outline" size="xs" onClick={() => downloadDataUriFile(finalCallArtifacts.audioUri!, `SupportInteraction_${userName || 'User'}.wav`)}><FileAudio className="mr-1 h-3"/>Download Recording</Button>
+                                 <Button variant="outline" size="xs" onClick={() => downloadDataUriFile(finalCallArtifacts.audioUri!, `SupportInteraction_${userName || 'User'}.${finalCallArtifacts.audioUri!.startsWith('data:audio/wav') ? 'wav' : 'webm'}`)}><FileAudio className="mr-1 h-3"/>Download Recording</Button>
                              </div>
                         </div>
                     )}

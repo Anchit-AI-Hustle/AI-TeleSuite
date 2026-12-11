@@ -41,7 +41,7 @@ const FormSchema = z.object({
   product: z.string().min(1, "Product must be selected."),
   persona: z.string().optional(),
   category: z.string().optional(),
-  entryType: z.enum(["file", "text"]).default("file"),
+  entryType: z.enum(["file", "text"]),
   knowledgeFiles: z 
     .custom<FileList>()
     .optional(),

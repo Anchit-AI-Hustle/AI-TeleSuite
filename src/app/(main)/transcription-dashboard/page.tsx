@@ -42,7 +42,8 @@ export default function TranscriptionDashboardPage() {
   const transcriptionHistory: HistoricalTranscriptionItem[] = useMemo(() => {
     if (!isClient) return []; 
     return (activities || [])
-      .filter(activity => activity.module === "Transcription" && isTranscriptionHistoryEntry(activity))
+      .filter(isTranscriptionHistoryEntry)
+      .filter(activity => activity.module === "Transcription")
       .sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime());
   }, [activities, isClient]);
 

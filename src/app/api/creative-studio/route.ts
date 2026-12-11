@@ -159,7 +159,7 @@ export async function POST(req: NextRequest) {
   }
   const v = parsed.data;
 
-  if (!rateLimiter.check({ identifier: 'creative:' + owner, ...RATE_LIMITS.MODERATE }).allowed) {
+  if (!(await rateLimiter.checkDistributed({ identifier: 'creative:' + owner, ...RATE_LIMITS.MODERATE })).allowed) {
     return reply({ error: 'Creative generation limit reached; try again shortly.' }, 429);
   }
 

@@ -166,7 +166,7 @@ export async function exportTableDataToPdf(filename: string, headers: string[], 
   
   autoTable(pdf, {
       head: [headers],
-      body: data,
+      body: data.map(row => row.map(cell => cell ?? '')),
       styles: { fontSize: 8 },
       headStyles: { fillColor: [41, 128, 185] },
       margin: { top: 20 },
