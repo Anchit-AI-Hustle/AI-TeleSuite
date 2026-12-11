@@ -72,6 +72,7 @@ const navStructure: SidebarNavEntry[] = [
   ]},
   { type: 'group', label: "Dialer & Contact Centre", icon: Headset, items: [
     { href: "/telecalling-operations", label: "Dialer & Agent Console", icon: PhoneCall },
+    { href: "/telecalling-mis", label: "Telecalling MIS", icon: BarChart3 },
   ]},
   { type: 'group', label: "AI Voice Agents", icon: Bot, items: [
     { href: "/voice-sales-agent", label: "AI Voice Sales Agent", icon: Voicemail },
