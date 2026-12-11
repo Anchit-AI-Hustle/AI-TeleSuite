@@ -53,12 +53,14 @@ export function buildProductKnowledgeBaseContext(
     cappedAppend(`--- END ${title.toUpperCase()} ---\n\n`);
   };
 
+  const liveDocs = productSpecificFiles.filter(f => f.category === "Official Live Source");
+  addSection("OFFICIAL LIVE SOURCES (prefer these over older manual entries; never invent missing facts)", liveDocs);
   const pitchDocs = productSpecificFiles.filter((f) => f.category === 'Pitch');
   const productDescDocs = productSpecificFiles.filter((f) => f.category === 'Product Description');
   const pricingDocs = productSpecificFiles.filter((f) => f.category === 'Pricing');
   const rebuttalDocs = productSpecificFiles.filter((f) => f.category === 'Rebuttals');
   const otherDocs = productSpecificFiles.filter(
-    (f) => !f.category || !['Pitch', 'Product Description', 'Pricing', 'Rebuttals'].includes(f.category)
+    (f) => !f.category || !['Pitch', 'Product Description', 'Pricing', 'Rebuttals', 'Official Live Source'].includes(f.category)
   );
 
   addSection("PITCH STRUCTURE & FLOW CONTEXT (Prioritize for overall script structure)", pitchDocs);
@@ -70,7 +72,7 @@ export function buildProductKnowledgeBaseContext(
   addSection("GENERAL SUPPLEMENTARY CONTEXT", otherDocs);
 
   if (productSpecificFiles.length === 0) {
-    combinedContext += "No specific knowledge base files or text entries were found for this product.\n";
+    combinedContext += "No specific knowledge base files or text entries were found for this product. Never invent product facts, pricing, benefits or offers.\n";
   }
 
   if (combinedContext.length >= maxLength) {

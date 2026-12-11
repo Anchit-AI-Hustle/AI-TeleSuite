@@ -2,7 +2,8 @@
 
 import type { KnowledgeFile, CustomerCohort, Product } from '@/types';
 import { useLocalStorage } from './use-local-storage';
-import { useCallback, useEffect, createContext, useContext, ReactNode } from 'react';
+import { useCallback, useEffect, useState as ReactUseState, createContext, useContext, ReactNode } from 'react';
+import { LIVE_KB_PREFIX } from '@/lib/product-sources';
 import { fileToDataUrl } from '@/lib/file-utils';
 
 const KNOWLEDGE_BASE_KEY = 'aiTeleSuiteKnowledgeBase_v5_with_data_uri';
@@ -206,6 +207,22 @@ const KnowledgeBaseContext = createContext<KnowledgeBaseContextType | undefined>
 export const KnowledgeBaseProvider = ({ children }: { children: ReactNode }) => {
     const [files, setFiles] = useLocalStorage<KnowledgeFile[]>(KNOWLEDGE_BASE_KEY, defaultKnowledgeBase);
 
+    const [liveFiles, setLiveFiles] = ReactUseState<KnowledgeFile[]>([]);
+    useEffect(() => {
+      let active = true;
+      async function sync() {
+        try {
+          const r = await fetch('/api/product-knowledge', {cache:'no-store'});
+          if (!r.ok) return;
+          const b = await r.json();
+          if (active && Array.isArray(b.files)) setLiveFiles(b.files);
+        } catch { /* retain prior live snapshot for this session */ }
+      }
+      void sync();
+      const timer = setInterval(() => { if(document.visibilityState==='visible') void sync(); }, 30*60*1000);
+      return () => {active=false;clearInterval(timer)};
+    }, []);
+
     // --- DATA MIGRATION ---
     useEffect(() => {
         if (files && files.length > 0) {
@@ -300,7 +317,7 @@ export const KnowledgeBaseProvider = ({ children }: { children: ReactNode }) => 
         });
     }, [setFiles]);
     
-    const value = { files: files || [], addFile, addFilesBatch, deleteFile, setFiles };
+    const value = { files: [...liveFiles, ...(files || []).filter(f=>!f.id.startsWith(LIVE_KB_PREFIX))], addFile, addFilesBatch, deleteFile, setFiles };
 
     return (
         <KnowledgeBaseContext.Provider value={value}>
