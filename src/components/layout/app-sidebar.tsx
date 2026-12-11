@@ -223,7 +223,7 @@ export function AppSidebar({ setIsPageLoading }: AppSidebarProps) {
 
     return (
       <SidebarMenuItem key={item.href}>
-        <Link href={item.href} aria-current={isActiveForStyling ? "page" : undefined} onClick={() => handleLinkClick(item.href)} className="w-full block">
+        <Link prefetch={false} href={item.href} aria-current={isActiveForStyling ? "page" : undefined} onClick={() => handleLinkClick(item.href)} className="w-full block">
           {isSubItem ? (
             <div
               className={cn(
@@ -247,7 +247,7 @@ export function AppSidebar({ setIsPageLoading }: AppSidebarProps) {
   return (
     <Sidebar variant="sidebar" collapsible="icon" side="left">
       <SidebarHeader className="p-4 items-center">
-        <Link href="/home" className="flex items-center gap-2 group-data-[collapsible=icon]:justify-center" onClick={() => handleLinkClick("/home")}>
+        <Link prefetch={false} href="/home" className="flex items-center gap-2 group-data-[collapsible=icon]:justify-center" onClick={() => handleLinkClick("/home")}>
           <Logo className="shrink-0" />
           <span className="font-semibold text-lg text-primary group-data-[collapsible=icon]:hidden">
             AI TeleSuite
