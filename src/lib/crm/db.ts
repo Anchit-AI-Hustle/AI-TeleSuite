@@ -3,12 +3,25 @@ import { databaseUrl } from '@/lib/auth/users';
 
 export type NeonQueryFn = ReturnType<typeof neon<false, false>>;
 
-export async function getCrmDb(): Promise<NeonQueryFn> {
-  const url = databaseUrl();
-  if (!url) throw new Error('Database unavailable');
-  const q = neon(url);
+let initialized: {url: string; promise: Promise<NeonQueryFn>} | undefined;
 
-  await q`create table if not exists ats_crm_leads (
+export function getCrmDb(): Promise<NeonQueryFn> {
+  const url = databaseUrl();
+  if (!url) return Promise.reject(new Error("Database unavailable"));
+  if (initialized?.url === url) return initialized.promise;
+  const promise = initializeCrmDb(url).catch(error => {
+    if (initialized?.promise === promise) initialized = undefined;
+    throw error;
+  });
+  initialized = {url, promise};
+  return promise;
+}
+
+async function initializeCrmDb(url: string): Promise<NeonQueryFn> {
+  const q = neon(url);
+  await q.transaction([
+
+    q`create table if not exists ats_crm_leads (
     id uuid primary key default gen_random_uuid(),
     owner_id uuid not null,
     name text not null,
@@ -22,12 +35,12 @@ export async function getCrmDb(): Promise<NeonQueryFn> {
     created_at timestamptz not null default now(),
     updated_at timestamptz not null default now(),
     unique(owner_id, phone, product)
-  )`;
-  await q`alter table ats_crm_leads add column if not exists details jsonb not null default '{}'::jsonb`;
-  await q`alter table ats_crm_leads add column if not exists archived_at timestamptz`;
-  await q`alter table ats_crm_leads add column if not exists account_id uuid`;
+  )`,
+    q`alter table ats_crm_leads add column if not exists details jsonb not null default '{}'::jsonb`,
+    q`alter table ats_crm_leads add column if not exists archived_at timestamptz`,
+    q`alter table ats_crm_leads add column if not exists account_id uuid`,
 
-  await q`create table if not exists ats_crm_accounts (
+    q`create table if not exists ats_crm_accounts (
     id uuid primary key default gen_random_uuid(),
     owner_id uuid not null,
     name text not null,
@@ -38,9 +51,9 @@ export async function getCrmDb(): Promise<NeonQueryFn> {
     notes text not null default '',
     created_at timestamptz not null default now(),
     updated_at timestamptz not null default now()
-  )`;
+  )`,
 
-  await q`create table if not exists ats_crm_opportunities (
+    q`create table if not exists ats_crm_opportunities (
     id uuid primary key default gen_random_uuid(),
     owner_id uuid not null,
     lead_id uuid not null,
@@ -55,9 +68,9 @@ export async function getCrmDb(): Promise<NeonQueryFn> {
     expected_close_date date,
     created_at timestamptz not null default now(),
     updated_at timestamptz not null default now()
-  )`;
+  )`,
 
-  await q`create table if not exists ats_crm_subscriptions (
+    q`create table if not exists ats_crm_subscriptions (
     id uuid primary key default gen_random_uuid(),
     owner_id uuid not null,
     lead_id uuid not null,
@@ -71,9 +84,9 @@ export async function getCrmDb(): Promise<NeonQueryFn> {
     external_subscription_id text not null default '',
     created_at timestamptz not null default now(),
     updated_at timestamptz not null default now()
-  )`;
+  )`,
 
-  await q`create table if not exists ats_crm_tasks (
+    q`create table if not exists ats_crm_tasks (
     id uuid primary key default gen_random_uuid(),
     owner_id uuid not null,
     lead_id uuid,
@@ -87,18 +100,18 @@ export async function getCrmDb(): Promise<NeonQueryFn> {
     source text not null default 'manual',
     created_at timestamptz not null default now(),
     updated_at timestamptz not null default now()
-  )`;
+  )`,
 
-  await q`create table if not exists ats_crm_events (
+    q`create table if not exists ats_crm_events (
     id uuid primary key default gen_random_uuid(),
     owner_id uuid not null,
     lead_id uuid not null,
     kind text not null,
     detail jsonb not null default '{}'::jsonb,
     created_at timestamptz not null default now()
-  )`;
+  )`,
 
-  await q`create table if not exists ats_alert_configs (
+    q`create table if not exists ats_alert_configs (
     id uuid primary key default gen_random_uuid(),
     owner_id uuid not null unique,
     email_recipients jsonb not null default '[]'::jsonb,
@@ -109,9 +122,9 @@ export async function getCrmDb(): Promise<NeonQueryFn> {
     alert_on_dialer_stagnation boolean not null default true,
     alert_on_ingestion_failure boolean not null default true,
     updated_at timestamptz not null default now()
-  )`;
+  )`,
 
-  await q`create table if not exists ats_crm_alerts (
+    q`create table if not exists ats_crm_alerts (
     id uuid primary key default gen_random_uuid(),
     owner_id uuid not null,
     severity text not null default 'warning',
@@ -124,9 +137,9 @@ export async function getCrmDb(): Promise<NeonQueryFn> {
     dispatch_log jsonb not null default '[]'::jsonb,
     created_at timestamptz not null default now(),
     resolved_at timestamptz
-  )`;
+  )`,
 
-  await q`create table if not exists ats_ingestion_sources (
+    q`create table if not exists ats_ingestion_sources (
     id uuid primary key default gen_random_uuid(),
     owner_id uuid not null,
     name text not null,
@@ -145,9 +158,9 @@ export async function getCrmDb(): Promise<NeonQueryFn> {
     last_error text not null default '',
     created_at timestamptz not null default now(),
     updated_at timestamptz not null default now()
-  )`;
+  )`,
 
-  await q`create table if not exists ats_automation_jobs (
+    q`create table if not exists ats_automation_jobs (
     id uuid primary key default gen_random_uuid(),
     owner_id uuid not null,
     source_id uuid,
@@ -168,9 +181,9 @@ export async function getCrmDb(): Promise<NeonQueryFn> {
     error_message text not null default '',
     created_at timestamptz not null default now(),
     completed_at timestamptz
-  )`;
+  )`,
 
-  await q`create table if not exists ats_creative_assets (
+    q`create table if not exists ats_creative_assets (
     id uuid primary key default gen_random_uuid(),
     owner_id uuid not null,
     product text not null,
@@ -183,9 +196,9 @@ export async function getCrmDb(): Promise<NeonQueryFn> {
     status text not null default 'draft',
     created_at timestamptz not null default now(),
     updated_at timestamptz not null default now()
-  )`;
+  )`,
 
-  await q`create table if not exists ats_dialer_configs (
+    q`create table if not exists ats_dialer_configs (
     id uuid primary key default gen_random_uuid(),
     owner_id uuid not null,
     name text not null,
@@ -199,9 +212,9 @@ export async function getCrmDb(): Promise<NeonQueryFn> {
     last_heartbeat_at timestamptz,
     created_at timestamptz not null default now(),
     updated_at timestamptz not null default now()
-  )`;
+  )`,
 
-  await q`create table if not exists ats_agent_roster (
+    q`create table if not exists ats_agent_roster (
     id uuid primary key default gen_random_uuid(),
     owner_id uuid not null,
     agent_name text not null,
@@ -213,9 +226,9 @@ export async function getCrmDb(): Promise<NeonQueryFn> {
     daily_call_target integer not null default 50,
     updated_at timestamptz not null default now(),
     unique(owner_id, agent_name)
-  )`;
+  )`,
 
-  await q`create table if not exists ats_call_logs (
+    q`create table if not exists ats_call_logs (
     id uuid primary key default gen_random_uuid(),
     owner_id uuid not null,
     lead_id uuid,
@@ -231,9 +244,9 @@ export async function getCrmDb(): Promise<NeonQueryFn> {
     notes text not null default '',
     callback_at timestamptz,
     created_at timestamptz not null default now()
-  )`;
+  )`,
 
-  await q`create table if not exists ats_knowledge_base (
+    q`create table if not exists ats_knowledge_base (
     id text primary key,
     owner_id uuid not null,
     name text not null,
@@ -245,9 +258,9 @@ export async function getCrmDb(): Promise<NeonQueryFn> {
     upload_date timestamptz not null default now(),
     text_content text,
     is_text_entry boolean not null default true
-  )`;
+  )`,
 
-  await q`create table if not exists ats_activity_logs (
+    q`create table if not exists ats_activity_logs (
     id text primary key,
     owner_id uuid not null,
     agent_name text not null default '',
@@ -255,9 +268,9 @@ export async function getCrmDb(): Promise<NeonQueryFn> {
     product text not null default 'General',
     details jsonb not null default '{}'::jsonb,
     created_at timestamptz not null default now()
-  )`;
+  )`,
 
-  await q`create table if not exists ats_campaigns (
+    q`create table if not exists ats_campaigns (
     id uuid primary key default gen_random_uuid(),
     owner_id uuid not null,
     name text not null,
@@ -271,9 +284,9 @@ export async function getCrmDb(): Promise<NeonQueryFn> {
     scheduled_at timestamptz,
     created_at timestamptz not null default now(),
     updated_at timestamptz not null default now()
-  )`;
+  )`,
 
-  await q`create table if not exists ats_communication_ledger (
+    q`create table if not exists ats_communication_ledger (
     id uuid primary key default gen_random_uuid(),
     owner_id uuid not null,
     lead_id uuid not null,
@@ -289,14 +302,19 @@ export async function getCrmDb(): Promise<NeonQueryFn> {
     failure_reason text not null default '',
     sent_at timestamptz,
     created_at timestamptz not null default now()
-  )`;
+  )`,
 
-  await q`create table if not exists schema_migrations (
+    q`create table if not exists schema_migrations (
     version text primary key,
     applied_at timestamptz not null default now()
-  )`;
+  )`,
 
-  await q`insert into schema_migrations (version) values ('0001_crm_dialer_kb_schema'), ('0002_activity_logs_and_rbac'), ('0003_campaigns_and_comm_ledger') on conflict (version) do nothing`;
+    q`insert into schema_migrations (version) values ('0001_crm_dialer_kb_schema'), ('0002_activity_logs_and_rbac'), ('0003_campaigns_and_comm_ledger') on conflict (version) do nothing`,
 
+    q`create index if not exists ats_crm_leads_owner_updated_idx on ats_crm_leads(owner_id, updated_at desc)`,
+    q`create index if not exists ats_crm_events_owner_lead_created_idx on ats_crm_events(owner_id, lead_id, created_at desc)`,
+    q`create index if not exists ats_crm_tasks_owner_created_idx on ats_crm_tasks(owner_id, created_at desc)`,
+    q`create index if not exists ats_automation_jobs_owner_created_idx on ats_automation_jobs(owner_id, created_at desc)`,
+  ]);
   return q;
 }

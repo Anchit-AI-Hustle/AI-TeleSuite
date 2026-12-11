@@ -134,44 +134,45 @@ export function RevenueCrmWorkspace() {
   const [oppCrossSell, setOppCrossSell] = useState(false);
   const [csvText, setCsvText] = useState('');
 
-  const loadAll = useCallback(async () => {
+  const [leadsLoading, setLeadsLoading] = useState(true);
+  const [sectionErrors, setSectionErrors] = useState<Record<string,string>>({});
+  const [sectionLoading, setSectionLoading] = useState<Record<string,boolean>>({});
+  const loadSection = useCallback(async (section: 'leads' | 'details' | 'alerts') => {
+    setSectionLoading(old => ({...old,[section]:true}));
+    if (section === 'leads') setLeadsLoading(true);
     try {
-      const [crmRes, c360Res, alertsRes] = await Promise.all([
-        fetch('/api/revenue-crm', { cache: 'no-store' }),
-        fetch('/api/crm-360', { cache: 'no-store' }),
-        fetch('/api/crm-alerts', { cache: 'no-store' }),
-      ]);
-      if (crmRes.ok) {
-        const b = await crmRes.json();
-        setLeads(b.leads || []);
+      const path = section === 'leads' ? '/api/revenue-crm' : section === 'details' ? '/api/crm-360?includeMetrics=false' : '/api/crm-alerts';
+      const response = await fetch(path, {cache:'no-store',signal:AbortSignal.timeout(20000)});
+      if (!response.ok) throw new Error(`Unable to load ${section} (HTTP ${response.status}). Use Refresh to retry.`);
+      const data = await response.json();
+      if (section === 'leads') {
+        setLeads(data.leads || []);
+        setSelectedLead360(old => old ? (data.leads || []).find((l:Lead)=>l.id===old.id) || null : null);
+      } else if (section === 'details') {
+        setAccounts(data.accounts || []);setOpportunities(data.opportunities || []);setSubscriptions(data.subscriptions || []);setTasks(data.tasks || []);setEvents(data.events || []);
+      } else {
+        setAnomalies(data.anomalies || []);
+        const cfg = data.config as AlertConfig | undefined;
+        if(cfg){setEmailRecipientsText((cfg.email_recipients||[]).join(', '));setWhatsappRecipientsText((cfg.whatsapp_recipients||[]).join(', '));setStagnationHours(String(cfg.stagnation_hours||24));}
       }
-      if (c360Res.ok) {
-        const c = await c360Res.json();
-        setAccounts(c.accounts || []);
-        setOpportunities(c.opportunities || []);
-        setSubscriptions(c.subscriptions || []);
-        setTasks(c.tasks || []);
-        setEvents(c.events || []);
-      }
-      if (alertsRes.ok) {
-        const a = await alertsRes.json();
-        setAnomalies(a.anomalies || []);
-        const cfg = a.config as AlertConfig | undefined;
-        if (cfg) {
-          setEmailRecipientsText((cfg.email_recipients || []).join(', '));
-          setWhatsappRecipientsText((cfg.whatsapp_recipients || []).join(', '));
-          setStagnationHours(String(cfg.stagnation_hours || 24));
-        }
-      }
-      setStatusMsg('');
-    } catch (e) {
-      setStatusMsg(e instanceof Error ? e.message : 'CRM unavailable');
+      setSectionErrors(old=>({...old,[section]:''}));
+    } catch(e) {
+      setSectionErrors(old=>({...old,[section]:e instanceof Error?e.message:'CRM unavailable'}));
+    } finally {
+      setSectionLoading(old=>({...old,[section]:false}));
+      if(section==='leads')setLeadsLoading(false);
     }
   }, []);
-
-  useEffect(() => {
-    void loadAll();
-  }, [loadAll]);
+  const loadAll = useCallback(async () => {
+    await loadSection('leads');
+    if(activeTab==='customer360'||activeTab==='tasks') await loadSection('details');
+    if(activeTab==='alerts') await loadSection('alerts');
+  }, [activeTab,loadSection]);
+  useEffect(()=>{void loadSection('leads')},[loadSection]);
+  useEffect(()=>{
+    if(activeTab==='customer360'||activeTab==='tasks')void loadSection('details');
+    if(activeTab==='alerts')void loadSection('alerts');
+  },[activeTab,loadSection]);
 
   const saveLead = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -484,6 +485,9 @@ export function RevenueCrmWorkspace() {
           </div>
         </div>
 
+        {sectionErrors.leads && <p role="alert" className="text-sm text-destructive">{sectionErrors.leads}</p>}
+        {((activeTab==='customer360'||activeTab==='tasks')&&sectionErrors.details || activeTab==='alerts'&&sectionErrors.alerts) && <p role="alert" className="text-sm text-destructive">{activeTab==='alerts'?sectionErrors.alerts:sectionErrors.details}</p>}
+        {(leadsLoading || ((activeTab==='customer360'||activeTab==='tasks')&&sectionLoading.details) || (activeTab==='alerts'&&sectionLoading.alerts)) && <p role="status" className="text-sm text-muted-foreground">Loading CRM data…</p>}
         <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-4">
           <TabsList className="flex-wrap">
             <TabsTrigger value="pipeline">Pipeline & Leads ({productLeads.length})</TabsTrigger>
@@ -612,7 +616,7 @@ export function RevenueCrmWorkspace() {
                       ))}
                     </tbody>
                   </table>
-                  {productLeads.length === 0 && (
+                  {!leadsLoading && !sectionErrors.leads && productLeads.length === 0 && (
                     <p className="py-8 text-center text-sm text-muted-foreground">
                       No leads found for this product selection.
                     </p>

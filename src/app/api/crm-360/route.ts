@@ -21,6 +21,7 @@ export async function GET(req: NextRequest) {
   if (!owner) return reply({ error: 'Sign in required' }, 401);
 
   const leadId = req.nextUrl.searchParams.get('leadId');
+  const includeMetrics = req.nextUrl.searchParams.get('includeMetrics') !== 'false';
 
   try {
     const q = await getCrmDb();
@@ -38,15 +39,15 @@ export async function GET(req: NextRequest) {
       leadId
         ? q`select * from ats_crm_events where owner_id=${owner} and lead_id=${leadId} order by created_at desc limit 100`
         : q`select * from ats_crm_events where owner_id=${owner} order by created_at desc limit 200`,
-      q`select id, name, phone, product, source, consent, stage, notes, archived_at, details from ats_crm_leads where owner_id=${owner} limit 500`,
-      q`select overall_score, analysis_json from ats_automation_jobs where owner_id=${owner} order by created_at desc limit 200`,
+      includeMetrics ? q`select id, name, phone, product, source, consent, stage, notes, archived_at, details from ats_crm_leads where owner_id=${owner} limit 500` : Promise.resolve([]),
+      includeMetrics ? q`select overall_score, analysis_json from ats_automation_jobs where owner_id=${owner} order by created_at desc limit 200` : Promise.resolve([]),
     ]);
 
-    const closedLoopMetrics = computeClosedLoopMetrics({
+    const closedLoopMetrics = includeMetrics ? computeClosedLoopMetrics({
       leads: leads as CrmLeadRecord[],
       events: events as ClosedLoopEventRecord[],
       jobs: jobs as ClosedLoopJobRecord[],
-    });
+    }) : undefined;
 
     return reply({ accounts, opportunities, subscriptions, tasks, events, closedLoopMetrics });
   } catch {
