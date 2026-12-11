@@ -15,7 +15,8 @@
     "predev": "echo 'Starting dev server...'",
     "dev": "ESLINT_NO_DEV_ERRORS=true next dev --webpack",
     "start": "next start",
-    "post-commit": "git push && vercel --prod || true",
+    "cf:build": "npx @opennextjs/cloudflare build",
+    "cf:deploy": "npx @opennextjs/cloudflare build && npx wrangler deploy",
     "test": "node --experimental-strip-types --test tests/*.test.ts"
   },
   "dependencies": {
