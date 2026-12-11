@@ -21,6 +21,7 @@ export function buildProductKnowledgeBaseContext(
     return "No product or knowledge base provided.";
   }
 
+  const limit = Math.max(0, Math.floor(maxLength));
   let combinedContext = `--- START OF KNOWLEDGE BASE CONTEXT FOR PRODUCT: ${productObject.displayName} ---\n`;
   combinedContext += `Brand Name: ${productObject.brandName || 'Not provided'}\n`;
   if (customerCohort) {
@@ -33,9 +34,8 @@ export function buildProductKnowledgeBaseContext(
   );
 
   const cappedAppend = (section: string) => {
-    if (combinedContext.length + section.length <= maxLength) {
-      combinedContext += section;
-    }
+    const remaining = Math.max(0, limit - combinedContext.length);
+    if (remaining > 0) combinedContext += section.slice(0, remaining);
   };
 
   const addSection = (title: string, files: KnowledgeFile[]) => {
@@ -43,10 +43,10 @@ export function buildProductKnowledgeBaseContext(
     cappedAppend(`--- ${title.toUpperCase()} ---\n`);
     files.forEach((file) => {
       let itemContext = `\n--- Item: ${file.name} ---\n`;
-      if (file.isTextEntry && file.textContent) {
+      if (file.textContent?.trim()) {
         itemContext += `Content:\n${file.textContent}\n`;
       } else {
-        itemContext += `(Reference: ${file.type || 'asset'} - ${file.name}). Derive intent from file metadata.\n`;
+        itemContext += `(Reference: ${file.type || 'asset'} - ${file.name}). Content unavailable; do not infer product claims from metadata.\n`;
       }
       cappedAppend(itemContext);
     });
@@ -75,10 +75,10 @@ export function buildProductKnowledgeBaseContext(
     combinedContext += "No specific knowledge base files or text entries were found for this product. Never invent product facts, pricing, benefits or offers.\n";
   }
 
-  if (combinedContext.length >= maxLength) {
+  if (combinedContext.length >= limit) {
     console.warn("Knowledge base context truncated due to length limit.");
   }
 
   combinedContext += `--- END OF KNOWLEDGE BASE CONTEXT ---`;
-  return combinedContext.substring(0, maxLength);
+  return combinedContext.substring(0, limit);
 }
