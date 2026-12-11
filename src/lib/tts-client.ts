@@ -1,6 +1,6 @@
 "use client";
 
-import { APP_VERSION_STORAGE_KEY } from '@/context/app-version-context';
+
 
 /**
  * TTS Client - Server-side synthesis via /api/tts
@@ -24,89 +24,6 @@ interface SynthesisResponse {
 // Single-flight guard to prevent overlapping TTS requests
 let currentSynthesisRequest: AbortController | null = null;
 
-/**
- * Generate a mock beep sound as fallback
- */
-function generateMockBeep(): string {
-  const audioContext = new (window.AudioContext || (window as any).webkitAudioContext)();
-  const duration = 0.3;
-  const sampleRate = audioContext.sampleRate;
-  const numSamples = duration * sampleRate;
-  const buffer = audioContext.createBuffer(1, numSamples, sampleRate);
-  const channel = buffer.getChannelData(0);
-
-  // Generate a simple 440Hz sine wave (A note)
-  for (let i = 0; i < numSamples; i++) {
-    channel[i] = Math.sin(2 * Math.PI * 440 * (i / sampleRate)) * 0.3;
-  }
-
-  // Convert to WAV
-  const wav = encodeWAV(buffer);
-  return `data:audio/wav;base64,${arrayBufferToBase64(wav)}`;
-}
-
-function encodeWAV(buffer: AudioBuffer): ArrayBuffer {
-  const length = buffer.length * buffer.numberOfChannels * 2;
-  const arrayBuffer = new ArrayBuffer(44 + length);
-  const view = new DataView(arrayBuffer);
-
-  // WAV header
-  writeString(view, 0, "RIFF");
-  view.setUint32(4, 36 + length, true);
-  writeString(view, 8, "WAVE");
-  writeString(view, 12, "fmt ");
-  view.setUint32(16, 16, true);
-  view.setUint16(20, 1, true);
-  view.setUint16(22, buffer.numberOfChannels, true);
-  view.setUint32(24, buffer.sampleRate, true);
-  view.setUint32(28, buffer.sampleRate * buffer.numberOfChannels * 2, true);
-  view.setUint16(32, buffer.numberOfChannels * 2, true);
-  view.setUint16(34, 16, true);
-  writeString(view, 36, "data");
-  view.setUint32(40, length, true);
-
-  // Audio data
-  const channels = [];
-  for (let i = 0; i < buffer.numberOfChannels; i++) {
-    channels.push(buffer.getChannelData(i));
-  }
-
-  let offset = 44;
-  for (let i = 0; i < buffer.length; i++) {
-    for (let channel = 0; channel < buffer.numberOfChannels; channel++) {
-      const sample = Math.max(-1, Math.min(1, channels[channel][i]));
-      view.setInt16(offset, sample < 0 ? sample * 0x8000 : sample * 0x7fff, true);
-      offset += 2;
-    }
-  }
-
-  return arrayBuffer;
-}
-
-function writeString(view: DataView, offset: number, str: string) {
-  for (let i = 0; i < str.length; i++) {
-    view.setUint8(offset + i, str.charCodeAt(i));
-  }
-}
-
-function arrayBufferToBase64(buffer: ArrayBuffer): string {
-  const bytes = new Uint8Array(buffer);
-  let binary = "";
-  for (let i = 0; i < bytes.byteLength; i++) {
-    binary += String.fromCharCode(bytes[i]);
-  }
-  return btoa(binary);
-}
-
-/**
- * Synthesize speech via server-side /api/tts endpoint
- */
-function getStoredAppVersion(): 'current' | 'open-source' {
-  if (typeof window === 'undefined') return 'current';
-  const stored = window.localStorage.getItem(APP_VERSION_STORAGE_KEY);
-  return stored === 'open-source' ? 'open-source' : 'current';
-}
-
 export async function synthesizeSpeechOnClient(request: SynthesisRequest): Promise<SynthesisResponse> {
   // Cancel any existing request
   if (currentSynthesisRequest) {
@@ -119,15 +36,7 @@ export async function synthesizeSpeechOnClient(request: SynthesisRequest): Promi
   currentSynthesisRequest = controller;
 
   try {
-    // Check if mock mode is enabled
-    const mockMode = process.env.NEXT_PUBLIC_MOCK_TTS === "true";
-    if (mockMode) {
-      console.log("TTS: Using mock beep fallback");
-      await new Promise((resolve) => setTimeout(resolve, 200)); // Simulate network delay
-      return { audioDataUri: generateMockBeep() };
-    }
-
-    const endpoint = getStoredAppVersion() === 'open-source' ? '/api/oss/tts' : '/api/tts';
+    const endpoint = '/api/tts';
     const response = await fetch(endpoint, {
       method: "POST",
       signal: controller.signal,
@@ -157,12 +66,11 @@ export async function synthesizeSpeechOnClient(request: SynthesisRequest): Promi
         }
       }
 
-      // Fallback to mock on error
-      console.error("TTS failed, using mock beep:", errorMessage);
-      return { audioDataUri: generateMockBeep() };
+      throw new Error(errorMessage);
     }
 
     // Get audio bytes from response
+    if (!response.headers.get('content-type')?.startsWith('audio/')) throw new Error('Speech service returned non-audio content');
     const audioBlob = await response.blob();
     if (!audioBlob.size) {
       throw new Error("Received empty audio response");
@@ -183,10 +91,7 @@ export async function synthesizeSpeechOnClient(request: SynthesisRequest): Promi
       throw new Error("TTS request was canceled by a newer request");
     }
 
-    console.error("Error in synthesizeSpeechOnClient, using mock fallback:", error);
-    
-    // Return mock beep as ultimate fallback
-    return { audioDataUri: generateMockBeep() };
+    throw error;
   } finally {
     // Clear the current request reference
     if (currentSynthesisRequest === controller) {
