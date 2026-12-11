@@ -60,66 +60,50 @@ type SidebarNavSeparator = { type: 'separator' };
 type SidebarNavEntry = SidebarNavItem | SidebarNavGroup | SidebarNavSeparator;
 
 const navStructure: SidebarNavEntry[] = [
-  { type: 'item', href: "/home", label: "Home", icon: Home },
-  { type: 'item', href: "/products", label: "Products", icon: ShoppingBag },
-  { type: 'item', href: "/revenue-operations", label: "Revenue CRM & Sales Studio", icon: UsersIcon },
-  { type: 'item', href: "/knowledge-base", label: "Knowledge Base", icon: Database },
+  { type: 'item', href: "/home", label: "Command Centre", icon: Home },
   { type: 'separator' },
-  { 
-    type: 'group', 
-    label: "Sales & Support Tools", 
-    icon: Briefcase,
-    items: [
-      { href: "/pitch-generator", label: "AI Pitch Generator", icon: Lightbulb },
-      { href: "/rebuttal-generator", label: "AI Rebuttal Assistant", icon: MessageSquareReply },
-      { href: "/engagement-studio", label: "Post-call Engagement Studio", icon: MessageSquareReply },
-    ]
-  },
-  { 
-    type: 'group', 
-    label: "Analysis & Reporting", 
-    icon: BarChartBig,
-    items: [
-      { href: "/transcription", label: "Audio Transcription", icon: Mic2 },
-      { href: "/transcription-dashboard", label: "Transcription DB", icon: ListTree },
-      { href: "/call-scoring", label: "AI Call Scoring", icon: ListChecks },
-      { href: "/call-scoring-dashboard", label: "Call Scoring DB", icon: AreaChart },
-      { href: "/combined-call-analysis", label: "Combined Call Analysis", icon: PieChart },
-      { href: "/combined-call-analysis-dashboard", label: "Combined Analysis DB", icon: BarChart3 },
-    ]
-  },
-   { 
-    type: 'group', 
-    label: "Voice Agents", 
-    icon: Headset,
-    items: [
-      { href: "/voice-sales-agent", label: "AI Voice Sales Agent", icon: Voicemail },
-      { href: "/voice-sales-dashboard", label: "Voice Sales DB", icon: LayoutDashboard },
-      { href: "/voice-support-agent", label: "AI Voice Support Agent", icon: Ear },
-      { href: "/voice-support-dashboard", label: "Voice Support DB", icon: LayoutDashboard },
-    ]
-  },
-  { 
-    type: 'group', 
-    label: "Content & Data Tools", 
-    icon: CodeSquare,
-    items: [
-      { href: "/create-training-deck", label: "Training Material Creator", icon: BookOpen },
-      { href: "/training-material-dashboard", label: "Material DB", icon: Presentation },
-      { href: "/data-analysis", label: "AI Data Analyst", icon: FileSearch },
-      { href: "/data-analysis-dashboard", label: "Data Analysis DB", icon: BarChart3 },
-      { href: "/batch-audio-downloader", label: "Batch Audio Downloader", icon: DownloadCloud },
-    ]
-  },
+  { type: 'group', label: "CRM & Revenue Operations", icon: UsersIcon, items: [
+    { href: "/revenue-operations", label: "Contacts & Sales Pipeline", icon: UsersIcon },
+  ]},
+  { type: 'group', label: "AI Sales Copilot", icon: Briefcase, items: [
+    { href: "/pitch-generator", label: "Pitch Generator", icon: Lightbulb },
+    { href: "/rebuttal-generator", label: "Rebuttal Assistant", icon: MessageSquareReply },
+  ]},
+  { type: 'group', label: "Voice & Customer Support", icon: Headset, items: [
+    { href: "/voice-sales-agent", label: "AI Voice Sales Agent", icon: Voicemail },
+    { href: "/voice-sales-dashboard", label: "Sales Call History", icon: LayoutDashboard },
+    { href: "/voice-support-agent", label: "AI Voice Support Agent", icon: Ear },
+    { href: "/voice-support-dashboard", label: "Support Call History", icon: LayoutDashboard },
+  ]},
+  { type: 'group', label: "Call Intelligence", icon: Mic2, items: [
+    { href: "/batch-audio-downloader", label: "Recording Downloads", icon: DownloadCloud },
+    { href: "/transcription", label: "Transcribe Recording", icon: Mic2 },
+    { href: "/transcription-dashboard", label: "Transcript Library", icon: ListTree },
+    { href: "/call-scoring", label: "Evaluate Call Quality", icon: ListChecks },
+    { href: "/call-scoring-dashboard", label: "Quality Score History", icon: AreaChart },
+    { href: "/combined-call-analysis", label: "Combined Call Analysis", icon: PieChart },
+    { href: "/combined-call-analysis-dashboard", label: "Call Analysis History", icon: BarChart3 },
+  ]},
+  { type: 'group', label: "Lifecycle & Engagement", icon: MessageSquareReply, items: [
+    { href: "/engagement-studio", label: "Post-call Message Studio", icon: MessageSquareReply },
+  ]},
+  { type: 'group', label: "Training & Enablement", icon: BookOpen, items: [
+    { href: "/create-training-deck", label: "Create Training Material", icon: BookOpen },
+    { href: "/training-material-dashboard", label: "Training Library", icon: Presentation },
+  ]},
+  { type: 'group', label: "Analytics & Reporting", icon: BarChartBig, items: [
+    { href: "/data-analysis", label: "AI Data Analyst", icon: FileSearch },
+    { href: "/data-analysis-dashboard", label: "Saved Analyses", icon: BarChart3 },
+  ]},
   { type: 'separator' },
-  {
-    type: 'group',
-    label: "System",
-    icon: Settings2,
-    items: [
-      { href: "/activity-dashboard", label: "Global Activity Log", icon: Activity },
-    ]
-  }
+  { type: 'group', label: "Products & Knowledge", icon: ShoppingBag, items: [
+    { href: "/products", label: "Product Catalogue", icon: ShoppingBag },
+    { href: "/knowledge-base", label: "Knowledge Base", icon: Database },
+    { href: "/knowledge-base-dashboard", label: "Knowledge Library", icon: ListTree },
+  ]},
+  { type: 'group', label: "Administration", icon: Settings2, items: [
+    { href: "/activity-dashboard", label: "Activity & Audit Log", icon: Activity },
+  ]},
 ];
 
 const getItemIsActive = (itemHref: string, currentPath: string): boolean => {
@@ -150,10 +134,8 @@ export function AppSidebar({ setIsPageLoading }: AppSidebarProps) {
   const [openAccordionItems, setOpenAccordionItems] = useState<string[]>(activeGroupLabel ? [activeGroupLabel] : []);
   
   useEffect(() => {
-    if (activeGroupLabel && !openAccordionItems.includes(activeGroupLabel)) {
-      setOpenAccordionItems(prev => [...prev, activeGroupLabel]);
-    }
-  }, [activeGroupLabel, openAccordionItems]);
+    if (activeGroupLabel) setOpenAccordionItems(prev => prev.includes(activeGroupLabel) ? prev : [...prev, activeGroupLabel]);
+  }, [activeGroupLabel]);
 
 
   const handleLinkClick = (href: string) => {
@@ -216,7 +198,7 @@ export function AppSidebar({ setIsPageLoading }: AppSidebarProps) {
         "justify-start w-full",
         showItemSpecificLoading ? "opacity-70 cursor-wait" : "",
         "transition-colors duration-150 ease-in-out",
-        isSubItem ? "text-xs py-1.5 pl-8 pr-2 hover:bg-sidebar-accent/70" : "",
+        isSubItem ? "text-xs py-2 pl-2 pr-2 hover:bg-sidebar-accent/70" : "",
         isActiveForStyling && isSubItem ? "bg-sidebar-accent text-sidebar-accent-foreground font-medium" : ""
       ),
     };
@@ -234,7 +216,7 @@ export function AppSidebar({ setIsPageLoading }: AppSidebarProps) {
 
     return (
       <SidebarMenuItem key={item.href}>
-        <Link href={item.href} onClick={() => handleLinkClick(item.href)} className="w-full block">
+        <Link href={item.href} aria-current={isActiveForStyling ? "page" : undefined} onClick={() => handleLinkClick(item.href)} className="w-full block">
           {isSubItem ? (
             <div
               className={cn(
@@ -261,7 +243,7 @@ export function AppSidebar({ setIsPageLoading }: AppSidebarProps) {
         <Link href="/home" className="flex items-center gap-2 group-data-[collapsible=icon]:justify-center" onClick={() => handleLinkClick("/home")}>
           <Logo className="shrink-0" />
           <span className="font-semibold text-lg text-primary group-data-[collapsible=icon]:hidden">
-            AI_TeleSuite
+            AI TeleSuite
           </span>
         </Link>
         <div className="w-full group-data-[collapsible=icon]:hidden"><ProductSelector /></div>
@@ -285,15 +267,15 @@ export function AppSidebar({ setIsPageLoading }: AppSidebarProps) {
                     const GroupIcon = navSection.icon;
                     return (
                         <AccordionItem value={navSection.label || ''} key={navSection.label} className="border-b-0">
-                            <AccordionTrigger className="py-2 px-2 hover:no-underline hover:bg-sidebar-accent/50 rounded-md text-sm font-medium text-sidebar-foreground/90 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:size-8 group-data-[collapsible=icon]:p-2 [&>svg]:ml-auto">
+                            <AccordionTrigger className="py-2 px-2 text-left hover:no-underline hover:bg-sidebar-accent/50 rounded-md text-sm font-medium text-sidebar-foreground/90 group-data-[collapsible=icon]:justify-center group-data-[collapsible=icon]:size-8 group-data-[collapsible=icon]:p-2 [&>svg]:ml-auto">
                                 <div className="flex items-center gap-2 group-data-[collapsible=icon]:hidden">
-                                    <Folder className="shrink-0 h-4 w-4" />
+                                    <GroupIcon className="shrink-0 h-4 w-4" />
                                     <span>{navSection.label}</span>
                                 </div>
-                                <Folder className="shrink-0 h-5 w-5 hidden group-data-[collapsible=icon]:block" />
+                                <GroupIcon className="shrink-0 h-5 w-5 hidden group-data-[collapsible=icon]:block" />
                             </AccordionTrigger>
                             <AccordionContent className="pt-1 pb-0 pl-1 group-data-[collapsible=icon]:hidden">
-                                <SidebarMenu className="ml-2 border-l border-sidebar-border/50 pl-3 py-1">
+                                <SidebarMenu className="ml-3 border-l border-sidebar-border/50 pl-2 py-1">
                                     {navSection.items?.map(item => renderNavItem(item, true))}
                                 </SidebarMenu>
                             </AccordionContent>
