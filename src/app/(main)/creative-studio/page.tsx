@@ -197,6 +197,8 @@ export default function CreativeStudioPage() {
           approvedFacts,
           crossSellProduct: targetProduct?.name,
           crossSellFacts: targetFacts,
+          crossSellBenefits: (targetProduct?.approvedBenefits||[]).filter(b=>b.trim()&&b.length<=200).slice(0,30),
+          primaryBenefits: (activeProduct.approvedBenefits||[]).filter(b=>b.trim()&&b.length<=200).slice(0,30),
           crossSellName: targetProduct?.displayName,
           crossSellUrl: targetProduct?.brandUrl,
         }),
