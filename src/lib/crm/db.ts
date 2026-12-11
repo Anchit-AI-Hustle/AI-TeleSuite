@@ -233,5 +233,19 @@ export async function getCrmDb(): Promise<NeonQueryFn> {
     created_at timestamptz not null default now()
   )`;
 
+  await q`create table if not exists ats_knowledge_base (
+    id text primary key,
+    owner_id uuid not null,
+    name text not null,
+    type text not null default 'text/plain',
+    size integer not null default 0,
+    product text not null default 'General',
+    persona text,
+    category text not null default 'General',
+    upload_date timestamptz not null default now(),
+    text_content text,
+    is_text_entry boolean not null default true
+  )`;
+
   return q;
 }

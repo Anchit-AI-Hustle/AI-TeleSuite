@@ -23,6 +23,7 @@ interface ProductContextType {
   selectedProduct?: string;
   setSelectedProduct: React.Dispatch<React.SetStateAction<string | undefined>>;
   isDbSynced: boolean;
+  isProductsLoaded: boolean;
 }
 
 const ProductContext = createContext<ProductContextType | undefined>(undefined);
@@ -41,6 +42,7 @@ export const ProductProvider: React.FC<{ children: React.ReactNode }> = ({ child
     return undefined;
   });
   const [isDbSynced, setIsDbSynced] = useState(false);
+  const [isProductsLoaded, setIsProductsLoaded] = useState(false);
 
   // Persist selected product across reloads
   useEffect(() => {
@@ -71,7 +73,10 @@ export const ProductProvider: React.FC<{ children: React.ReactNode }> = ({ child
         setStoredProducts(mergeWithDefaultProducts(data.products));
         setIsDbSynced(true);
       })
-      .catch(() => undefined);
+      .catch(() => undefined)
+      .finally(() => {
+        if (active) setIsProductsLoaded(true);
+      });
     return () => {
       active = false;
     };
@@ -214,6 +219,7 @@ export const ProductProvider: React.FC<{ children: React.ReactNode }> = ({ child
     selectedProduct,
     setSelectedProduct,
     isDbSynced,
+    isProductsLoaded,
   };
 
   return <ProductContext.Provider value={value}>{children}</ProductContext.Provider>;

@@ -455,11 +455,14 @@ interface LiveCommandMetrics {
 
 export default function HomePage() {
   const { activities } = useActivityLogger();
-  const { files: knowledgeBaseFiles } = useKnowledgeBase();
-  const { availableProducts } = useProductContext();
+  const { files: knowledgeBaseFiles, isKbLoaded } = useKnowledgeBase();
+  const { availableProducts, isProductsLoaded } = useProductContext();
   const { logFeature } = useFeatureLogger();
   const [isClient, setIsClient] = useState(false);
   const [liveMetrics, setLiveMetrics] = useState<LiveCommandMetrics | null>(null);
+  const [isMetricsLoaded, setIsMetricsLoaded] = useState(false);
+
+  const isReady = isClient && isKbLoaded && isProductsLoaded && isMetricsLoaded;
 
   useEffect(() => {
     setIsClient(true);
@@ -488,6 +491,8 @@ export default function HomePage() {
         setLiveMetrics({ eligibleLeads, consentedLeads, wonConversions, dialerCalls, openAlerts });
       } catch {
         // Keep null when unauthenticated or DB unavailable
+      } finally {
+        if (active) setIsMetricsLoaded(true);
       }
     };
     void loadLiveMetrics();
@@ -508,7 +513,7 @@ export default function HomePage() {
 
   // Data for the main "Home" overview at the top
   const homeOverviewData = useMemo(() => {
-    if (!isClient) return null;
+    if (!isReady) return null;
     
     const overviewData = {
         stats: [
@@ -532,7 +537,7 @@ export default function HomePage() {
     });
 
     return overviewData;
-  }, [isClient, activities, knowledgeBaseFiles, logFeature]);
+  }, [isReady, activities, knowledgeBaseFiles, logFeature]);
 
 
   return (
@@ -550,7 +555,7 @@ export default function HomePage() {
                 Your intelligent partner for boosting telesales productivity and effectiveness. Explore your tools and insights below.
               </CardDescription>
             </CardHeader>
-            {isClient && homeOverviewData ? (
+            {isReady && homeOverviewData ? (
                  <CardContent className="space-y-4 pt-2 pb-6">
                    <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                      {homeOverviewData.stats.map((stat, index) => {
@@ -636,7 +641,7 @@ export default function HomePage() {
 
           <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
             {featureWidgetsConfig.map((feature) => {
-              const summaryData = isClient ? feature.dataFetcher(activities, knowledgeBaseFiles, availableProducts) : null;
+              const summaryData = isReady ? feature.dataFetcher(activities, knowledgeBaseFiles, availableProducts) : null;
               const FeatureIcon = feature.icon;
 
               const handleFeatureClick = () => {
@@ -687,7 +692,7 @@ export default function HomePage() {
                       </CardDescription>
                     </CardHeader>
                     <CardContent className="grow pt-2 space-y-2">
-                      {!isClient ? (
+                      {!isReady ? (
                         <>
                           <Skeleton className="h-5 w-3/4" />
                           <Skeleton className="h-4 w-1/2" />
