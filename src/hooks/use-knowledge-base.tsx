@@ -2,8 +2,12 @@
 
 import type { KnowledgeFile, CustomerCohort, Product } from '@/types';
 import { useLocalStorage } from './use-local-storage';
+<<<<<<< Updated upstream
 import { useCallback, useEffect, useState as ReactUseState, createContext, useContext, ReactNode } from 'react';
 import { LIVE_KB_PREFIX } from '@/lib/product-sources';
+=======
+import { useCallback, useEffect, useState, createContext, useContext, ReactNode } from 'react';
+>>>>>>> Stashed changes
 import { fileToDataUrl } from '@/lib/file-utils';
 
 const KNOWLEDGE_BASE_KEY = 'aiTeleSuiteKnowledgeBase_v5_with_data_uri';
@@ -196,6 +200,7 @@ export type RawTextKnowledgeEntry = {
 
 interface KnowledgeBaseContextType {
   files: KnowledgeFile[];
+  isKbLoaded: boolean;
   addFile: (entry: RawTextKnowledgeEntry) => Promise<KnowledgeFile>;
   addFilesBatch: (entries: RawKnowledgeEntry[]) => Promise<KnowledgeFile[]>;
   deleteFile: (id: string) => void;
@@ -206,6 +211,34 @@ const KnowledgeBaseContext = createContext<KnowledgeBaseContextType | undefined>
 
 export const KnowledgeBaseProvider = ({ children }: { children: ReactNode }) => {
     const [files, setFiles] = useLocalStorage<KnowledgeFile[]>(KNOWLEDGE_BASE_KEY, defaultKnowledgeBase);
+    const [isKbLoaded, setIsKbLoaded] = useState(false);
+
+    // Hydrate from Postgres /api/knowledge-base when authenticated
+    useEffect(() => {
+        let active = true;
+        fetch('/api/knowledge-base', { cache: 'no-store' })
+            .then(async (res) => (res.ok ? (res.json() as Promise<{ files?: KnowledgeFile[] }>) : null))
+            .then((data) => {
+                if (!active || !data?.files) return;
+                if (data.files.length > 0) {
+                    setFiles((prev) => {
+                        const map = new Map<string, KnowledgeFile>();
+                        for (const f of prev || defaultKnowledgeBase) map.set(f.id, f);
+                        for (const f of data.files!) map.set(f.id, f);
+                        return Array.from(map.values()).sort(
+                            (a, b) => new Date(b.uploadDate).getTime() - new Date(a.uploadDate).getTime()
+                        );
+                    });
+                }
+            })
+            .catch(() => undefined)
+            .finally(() => {
+                if (active) setIsKbLoaded(true);
+            });
+        return () => {
+            active = false;
+        };
+    }, [setFiles]);
 
     const [liveFiles, setLiveFiles] = ReactUseState<KnowledgeFile[]>([]);
     useEffect(() => {
@@ -269,6 +302,11 @@ export const KnowledgeBaseProvider = ({ children }: { children: ReactNode }) => 
         const updatedFiles = [newEntry, ...(prevFiles || [])];
         return updatedFiles.sort((a, b) => new Date(b.uploadDate).getTime() - new Date(a.uploadDate).getTime());
         });
+        void fetch('/api/knowledge-base', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ entries: [{ ...newEntry, dataUri: undefined }] }),
+        }).catch(() => undefined);
         
         return newEntry;
     }, [setFiles]);
@@ -306,6 +344,11 @@ export const KnowledgeBaseProvider = ({ children }: { children: ReactNode }) => 
         const updatedFiles = [...newEntriesForStorage, ...(prevFiles || [])];
         return updatedFiles.sort((a, b) => new Date(b.uploadDate).getTime() - new Date(a.uploadDate).getTime());
         });
+        void fetch('/api/knowledge-base', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ entries: newEntriesForStorage }),
+        }).catch(() => undefined);
         
         return newEntriesWithDataUri;
     }, [setFiles]);
@@ -315,9 +358,18 @@ export const KnowledgeBaseProvider = ({ children }: { children: ReactNode }) => 
         setFiles(prevFiles => {
         return (prevFiles || []).filter(file => file.id !== id);
         });
+        void fetch('/api/knowledge-base', {
+          method: 'DELETE',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id }),
+        }).catch(() => undefined);
     }, [setFiles]);
     
+<<<<<<< Updated upstream
     const value = { files: [...liveFiles, ...(files || []).filter(f=>!f.id.startsWith(LIVE_KB_PREFIX))], addFile, addFilesBatch, deleteFile, setFiles };
+=======
+    const value = { files: files || [], isKbLoaded, addFile, addFilesBatch, deleteFile, setFiles };
+>>>>>>> Stashed changes
 
     return (
         <KnowledgeBaseContext.Provider value={value}>
