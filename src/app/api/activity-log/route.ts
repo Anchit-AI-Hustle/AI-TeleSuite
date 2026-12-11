@@ -51,7 +51,7 @@ export async function POST(req: NextRequest) {
 
     const q = await getCrmDb();
     for (const entry of entries) {
-      await q`
+      const saved = await q`
         insert into ats_activity_logs (
           id, owner_id, agent_name, module, product, details, created_at
         ) values (
@@ -65,7 +65,10 @@ export async function POST(req: NextRequest) {
         )
         on conflict (id) do update set
           details = excluded.details
+        where ats_activity_logs.owner_id = excluded.owner_id
+        returning id
       `;
+      if (!saved.length) return NextResponse.json({ok:false,error:'Activity record ownership conflict'},{status:409});
     }
 
     return NextResponse.json({ ok: true, count: entries.length });
