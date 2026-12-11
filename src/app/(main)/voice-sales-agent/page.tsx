@@ -82,11 +82,11 @@ const QUESTION_SIGNAL_REGEX = /(\?|why|when|where|who|what|how|price|cost|discou
 
 const shouldAutoContinuePitch = (userInput: string): boolean => {
   const normalized = userInput.trim().toLowerCase();
-  if (!normalized) return true;
+  if (!normalized) return false;
   if (QUESTION_SIGNAL_REGEX.test(normalized)) return false;
   if (normalized.includes("not") || normalized.startsWith("no")) return false;
   if (AFFIRMATIVE_KEYWORDS.has(normalized)) return true;
-  return normalized.length <= 18 && normalized.split(/\s+/).length <= 3;
+  return false;
 };
 
 const getNextPitchSection = (
@@ -123,7 +123,7 @@ const getNextPitchSection = (
 const mapSpeakerToRole = (speaker: ConversationTurn['speaker']): 'AGENT' | 'USER' =>
   speaker === 'AI' ? 'AGENT' : 'USER';
 
-const SILENCE_TIMEOUT_MS = 650; // Wait ~0.65s before finalizing user turn
+const SILENCE_TIMEOUT_MS = 1100; // Wait ~0.65s before finalizing user turn
 const MAX_SILENCE_DURATION_MS = 1600;
 const MIN_VOICE_DURATION_MS = 260;
 const VOICE_SALES_MODULE = 'AI Voice Sales Agent';
@@ -546,7 +546,7 @@ export default function VoiceSalesAgentPage() {
     enableVAD: true,
     vadConfig: {
       energyThreshold: 25,
-      confidenceThreshold: 0.65,
+      confidenceThreshold: 0.35,
       smoothingFrames: 3,
       minVoiceDuration: MIN_VOICE_DURATION_MS,
       maxSilenceDuration: MAX_SILENCE_DURATION_MS,
@@ -623,10 +623,7 @@ export default function VoiceSalesAgentPage() {
     if (!selectedProduct || !selectedCohort || !productInfo) return;
     setError(null);
     
-    const nextPitchSection =
-      currentPitch && shouldAutoContinuePitch(userInputText)
-        ? getNextPitchSection(currentConversation, currentPitch)
-        : null;
+    const nextPitchSection = null as {text:string;isFinal:boolean}|null;
 
     if (nextPitchSection) {
       inactivityCounter.current = 0;
@@ -713,11 +710,7 @@ export default function VoiceSalesAgentPage() {
           if (flowResult.nextExpectedAction === 'INTERACTION_ENDED') {
             setIsAutoEnding(true);
             // Wait a bit to ensure the conversation is fully updated before auto-ending
-            setTimeout(() => {
-              if (callStateRef.current !== 'ENDED' && handleEndInteractionRef.current) {
-                handleEndInteractionRef.current();
-              }
-            }, 500);
+            // End only after actual playback finishes.
           }
           await synthesizeAndPlay(aiResponseText, aiTurn.id);
       } else {
@@ -726,7 +719,7 @@ export default function VoiceSalesAgentPage() {
 
     } catch (error: unknown) {
       const baseMessage = getErrorMessage(error);
-      const errorMessage = `I'm sorry, a critical system error occurred. Details: ${baseMessage.substring(0, 200)}...`;
+      const errorMessage = 'I’m sorry, I couldn’t process that response. Could you please repeat your question?';
       const errorTurn: ConversationTurn = { id: `error-${Date.now()}`, speaker: 'AI', text: errorMessage, timestamp: new Date().toISOString() };
       setConversation(prev => [...prev, errorTurn]);
       setError(baseMessage);
@@ -1188,9 +1181,9 @@ export default function VoiceSalesAgentPage() {
   return (
     <>
     <audio ref={audioPlayerRef} className="hidden" />
-    <div className="flex flex-col h-full">
+    <div className="flex min-w-0 flex-col h-full">
       <PageHeader title="AI Voice Sales Agent" />
-      <main className="flex-1 overflow-y-auto p-4 md:p-6 space-y-6">
+      <main className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden p-3 md:p-6 space-y-6">
         <Card className="w-full max-w-4xl mx-auto">
           <CardHeader>
             <CardTitle className="text-xl flex items-center"><Radio className="mr-2 h-6 w-6 text-primary"/> Configure AI Voice Call</CardTitle>
