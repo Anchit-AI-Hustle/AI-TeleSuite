@@ -249,23 +249,35 @@ export async function POST(req: NextRequest) {
     if (d.action === 'click_to_call') {
       // Check lead consent before dialing
       const leads = await q`
-        select id, consent, stage from ats_crm_leads
-        where owner_id=${owner} and id=${d.leadId} limit 1
+        select id, consent, stage, phone, product from ats_crm_leads
+        where owner_id=${owner} and id=${d.leadId} and archived_at is null limit 1
       `;
       const lead = leads[0];
-      if (!lead || !lead.consent || lead.stage === 'opted-out') {
+      if (!lead || !lead.consent || ['opted-out','won','lost'].includes(String(lead.stage))) {
         return reply({ error: 'Cannot dial: contact lacks active consent or is opted out.' }, 403);
       }
 
+      if (String(lead.phone) !== d.customerPhone || String(lead.product) !== d.product) {
+        return reply({ error: 'Call destination and product must match the selected CRM lead.' }, 400);
+      }
       if (d.dialerConfigId) {
         const dialers = await q`
           select * from ats_dialer_configs where owner_id=${owner} and id=${d.dialerConfigId} limit 1
         `;
         const dialer = dialers[0];
-        if (dialer?.api_endpoint && String(dialer.api_endpoint).startsWith('http')) {
+        if (!dialer) return reply({error:'Dialer configuration not found'},404);
+        if (dialer.api_endpoint) {
+          let target: URL;
+          try { target = new URL(String(dialer.api_endpoint)); } catch { return reply({error:'Invalid dialer endpoint'},400); }
+          const allowed = (process.env.DIALER_ALLOWED_HOSTS || '').split(',').map(x=>x.trim().toLowerCase()).filter(Boolean);
+          if (target.protocol !== 'https:' || target.username || target.password || target.port || !allowed.includes(target.hostname.toLowerCase())) {
+            return reply({error:'Dialer endpoint is not on the server-approved HTTPS host list.'},403);
+          }
           try {
             const res = await fetch(String(dialer.api_endpoint), {
               method: 'POST',
+              redirect: 'error',
+              signal: AbortSignal.timeout(15000),
               headers: { 'Content-Type': 'application/json' },
               body: JSON.stringify({
                 callerId: dialer.caller_id,
@@ -275,13 +287,13 @@ export async function POST(req: NextRequest) {
                 leadId: d.leadId,
               }),
             });
-            await q`update ats_dialer_configs set last_heartbeat_at=now() where id=${dialer.id}`;
             if (!res.ok) {
               return reply({
                 mode: 'dialer_error',
                 error: `Dialer API returned HTTP ${res.status}`,
               }, 502);
             }
+            await q`update ats_dialer_configs set last_heartbeat_at=now() where id=${dialer.id}`;
             return reply({ mode: 'dialer_api_connected', ok: true });
           } catch (err) {
             return reply({
@@ -299,6 +311,14 @@ export async function POST(req: NextRequest) {
       });
     }
 
+    if (d.leadId) {
+      const leads = await q`select id from ats_crm_leads where owner_id=${owner} and id=${d.leadId} and phone=${d.customerPhone} and product=${d.product} and archived_at is null`;
+      if (!leads.length) return reply({error:'Call record does not match an active CRM lead'},400);
+    }
+    if (d.dialerConfigId) {
+      const configs = await q`select id from ats_dialer_configs where owner_id=${owner} and id=${d.dialerConfigId}`;
+      if (!configs.length) return reply({error:'Dialer configuration not found'},404);
+    }
     // log_call: Persist call log, update CRM lead stage/consent if DNC, log event, and create callback task
     const rows = await q`
       insert into ats_call_logs (
@@ -333,10 +353,7 @@ export async function POST(req: NextRequest) {
           where owner_id=${owner} and id=${d.leadId}
         `;
       } else if (d.disposition === 'Sale Completed') {
-        await q`
-          update ats_crm_leads set stage='won', updated_at=now()
-          where owner_id=${owner} and id=${d.leadId} and consent
-        `;
+        // A disposition is not payment confirmation. Keep the existing stage until reconciliation.
       } else if (['Callback Requested', 'Follow-up Required', 'Interested'].includes(d.disposition)) {
         await q`
           update ats_crm_leads set stage='follow-up', updated_at=now()
