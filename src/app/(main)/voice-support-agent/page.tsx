@@ -400,11 +400,11 @@ export default function VoiceSupportAgentPage() {
     },
     onTranscribe: handleUserSpeechInput,
     inactivityTimeout: 9000,
-    silenceTimeout: 30,
+    silenceTimeout: 1100,
     enableVAD: true, // Enable voice activity detection
     vadConfig: {
       energyThreshold: 25, // Moderate threshold for typical office/home environment
-      confidenceThreshold: 0.65, // Filter out low-confidence recognition results
+      confidenceThreshold: 0.35, // Filter out low-confidence recognition results
       smoothingFrames: 3, // Require 3 consecutive frames to trigger
       minVoiceDuration: 300, // Minimum 300ms of voice to trigger
       maxSilenceDuration: 1500, // 1.5s of silence before stopping
@@ -547,10 +547,7 @@ export default function VoiceSupportAgentPage() {
       if (callStateRef.current !== 'LISTENING' && callStateRef.current !== 'AI_SPEAKING') return;
       const userInputText = text.trim();
       setCurrentTranscription("");
-      if (!userInputText) {
-          runSupportQuery("", conversationLog);
-          return;
-      }
+      if (!userInputText) return;
       const userTurn: ConversationTurn = { id: `user-${Date.now()}`, speaker: 'User', text: userInputText, timestamp: new Date().toISOString() };
       const updatedConversation = [...conversationLog, userTurn];
       setConversationLog(updatedConversation);
@@ -576,28 +573,7 @@ export default function VoiceSupportAgentPage() {
       console.warn('VoiceSupport: failed to capture live recording, falling back to synthesis', err);
     }
 
-    if (!fullAudioUri) {
-      try {
-          const response = await fetch('/api/generate-full-call-audio', {
-            method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-            },
-            body: JSON.stringify({ conversationHistory: finalConversation, agentVoiceProfile: selectedVoiceId }),
-          });
-          if (!response.ok) {
-            throw new Error(`API request failed: ${response.statusText}`);
-          }
-          const audioResult = await response.json();
-          if(audioResult.audioDataUri) {
-              fullAudioUri = audioResult.audioDataUri;
-          } else if (audioResult.errorMessage) {
-              toast({variant: 'destructive', title: "Audio Generation Failed", description: audioResult.errorMessage});
-          }
-      } catch (error: unknown) {
-          toast({variant: 'destructive', title: "Audio Generation Error", description: getErrorMessage(error)});
-      }
-    }
+    // Never substitute synthesized dialogue for a captured recording.
 
     setCallState("ENDED");
 
@@ -647,12 +623,12 @@ export default function VoiceSupportAgentPage() {
     if (audioEl) {
         audioEl.addEventListener('ended', onEnd);
         audioEl.addEventListener('timeupdate', onTimeUpdate);
-        audioEl.addEventListener('pause', onEnd);
+
         return () => {
             if(audioEl) {
                 audioEl.removeEventListener('ended', onEnd);
                 audioEl.removeEventListener('timeupdate', onTimeUpdate);
-                audioEl.removeEventListener('pause', onEnd);
+
             }
         };
     }
@@ -846,9 +822,9 @@ export default function VoiceSupportAgentPage() {
   return (
     <>
     <audio ref={audioPlayerRef} className="hidden" />
-    <div className="flex flex-col h-full">
+    <div className="flex min-w-0 flex-col h-full">
       <PageHeader title="AI Voice Support Agent" />
-      <main className="flex-1 overflow-y-auto p-4 md:p-6 space-y-6">
+      <main className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden p-3 md:p-6 space-y-6">
 
         <Card className="w-full max-w-3xl mx-auto">
           <CardHeader>
