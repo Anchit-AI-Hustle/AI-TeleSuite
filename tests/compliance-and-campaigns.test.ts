@@ -1,6 +1,7 @@
 import { describe, it } from 'node:test';
 import assert from 'node:assert/strict';
 import {
+  computeChannelContract,
   evaluateOutreachEligibility,
   isWithinCallingWindowIst,
 } from '../src/lib/compliance/consent-service.ts';
@@ -47,5 +48,31 @@ describe('Centralized Consent & Outreach Eligibility Service', () => {
       },
     });
     assert.equal(capped.allowed, false);
+  });
+
+  it('computes SMS segments, WhatsApp limits, and Email HTML fallback cleanly', () => {
+    const smsSingle = computeChannelContract({
+      channel: 'sms',
+      body: 'Hi! Your ET Prime renewal link is ready.',
+    });
+    assert.equal(smsSingle.smsSegments, 1);
+    assert.equal(smsSingle.encoding, 'gsm7');
+    assert.equal(smsSingle.withinRecommendedLimit, true);
+
+    const smsUnicodeMulti = computeChannelContract({
+      channel: 'sms',
+      body: 'नमस्ते! '.repeat(20),
+    });
+    assert.equal(smsUnicodeMulti.encoding, 'ucs2');
+    assert.ok(smsUnicodeMulti.smsSegments >= 2);
+
+    const email = computeChannelContract({
+      channel: 'email',
+      subject: 'Your ET Prime Recap',
+      body: 'Line 1\nLine 2',
+    });
+    assert.equal(email.withinRecommendedLimit, true);
+    assert.ok(email.htmlFallback?.includes('Your ET Prime Recap'));
+    assert.ok(email.htmlFallback?.includes('<br/>'));
   });
 });

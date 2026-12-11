@@ -15,6 +15,16 @@ export interface EligibilityCheckResult {
   checkedAt: string;
 }
 
+export interface ChannelContractResult {
+  channel: 'whatsapp' | 'email' | 'sms';
+  characterCount: number;
+  smsSegments: number;
+  encoding: 'gsm7' | 'ucs2' | 'utf8';
+  withinRecommendedLimit: boolean;
+  warnings: string[];
+  htmlFallback?: string;
+}
+
 /**
  * Checks whether current time (or provided UTC ms) falls within permitted
  * commercial telecalling hours in IST (09:00 to 21:00 IST).
@@ -24,6 +34,83 @@ export function isWithinCallingWindowIst(nowMs: number = Date.now()): boolean {
   const istDate = new Date(nowMs + istOffsetMs);
   const hour = istDate.getUTCHours();
   return hour >= 9 && hour < 21;
+}
+
+/**
+ * Computes channel-specific delivery contract metadata:
+ * - SMS GSM-7 (160/153) vs UCS-2 (70/67) segment count
+ * - WhatsApp concise length guard (<= 1024 chars)
+ * - Email HTML fallback wrapper alongside plain text
+ */
+export function computeChannelContract(params: {
+  channel: 'whatsapp' | 'email' | 'sms';
+  subject?: string;
+  body: string;
+}): ChannelContractResult {
+  const { channel, subject = '', body } = params;
+  const warnings: string[] = [];
+  const characterCount = body.length;
+
+  if (channel === 'sms') {
+    const isAsciiGsm = /^[\x00-\x7F]*$/.test(body);
+    const singleLimit = isAsciiGsm ? 160 : 70;
+    const multiLimit = isAsciiGsm ? 153 : 67;
+    const smsSegments =
+      characterCount <= singleLimit ? 1 : Math.ceil(characterCount / multiLimit);
+    if (smsSegments > 1) {
+      warnings.push(
+        `SMS spans ${smsSegments} segments (${characterCount} chars, ${isAsciiGsm ? 'GSM-7' : 'Unicode'}).`
+      );
+    }
+    return {
+      channel,
+      characterCount,
+      smsSegments,
+      encoding: isAsciiGsm ? 'gsm7' : 'ucs2',
+      withinRecommendedLimit: smsSegments <= 2,
+      warnings,
+    };
+  }
+
+  if (channel === 'whatsapp') {
+    const withinRecommendedLimit = characterCount <= 1024;
+    if (!withinRecommendedLimit) {
+      warnings.push(`WhatsApp message exceeds 1024 characters (${characterCount}).`);
+    }
+    return {
+      channel,
+      characterCount,
+      smsSegments: 0,
+      encoding: 'utf8',
+      withinRecommendedLimit,
+      warnings,
+    };
+  }
+
+  // Email: generate safe HTML fallback
+  const esc = (s: string) =>
+    s
+      .replace(/&/g, '&amp;')
+      .replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;')
+      .replace(/"/g, '&quot;');
+  const htmlFallback = `<!DOCTYPE html><html><body style="font-family:sans-serif;line-height:1.5;color:#1e293b;">${
+    subject ? `<h2 style="margin:0 0 12px;">${esc(subject)}</h2>` : ''
+  }<p>${esc(body).replace(/\n/g, '<br/>')}</p></body></html>`;
+
+  if (!subject.trim()) {
+    warnings.push('Email subject is empty.');
+  }
+
+  return {
+    channel: 'email',
+    characterCount,
+    smsSegments: 0,
+    encoding: 'utf8',
+    withinRecommendedLimit: characterCount <= 4000 && subject.trim().length > 0,
+    warnings,
+    htmlFallback,
+  };
 }
 
 /**

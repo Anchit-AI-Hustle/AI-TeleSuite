@@ -3,8 +3,12 @@
  */
 import { NextRequest, NextResponse } from 'next/server';
 import { costMonitor } from '@/lib/cost-monitor';
+import { requireAuthSession } from '@/lib/auth/require-auth';
 
 export async function GET(request: NextRequest) {
+  const auth = await requireAuthSession(request);
+  if (!auth.ok) return auth.response;
+
   try {
     const { searchParams } = new URL(request.url);
     const format = searchParams.get('format') || 'json';
