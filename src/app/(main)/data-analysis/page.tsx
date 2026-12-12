@@ -5,14 +5,13 @@ import { useState, useId } from 'react';
 import type { DataAnalysisInput, DataAnalysisReportOutput } from '@/types';
 import { DataAnalysisForm, DataAnalysisFormValues } from '@/components/features/data-analysis/data-analysis-form';
 import { LoadingSpinner } from '@/components/common/loading-spinner';
-import { Alert, AlertDescription, AlertTitle } from "@/components/ui/alert";
+import { Alert, AlertTitle } from "@/components/ui/alert";
 import { Terminal, Brain } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { useActivityLogger } from '@/hooks/use-activity-logger';
 import { PageHeader } from '@/components/layout/page-header';
 import { DataAnalysisResultsCard } from '@/components/features/data-analysis/data-analysis-results-card';
-import type { ActivityLogEntry } from '@/types';
-import { Card, CardHeader, CardTitle, CardContent, CardDescription } from '@/components/ui/card';
+import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import {
   Accordion,
   AccordionContent,
@@ -83,7 +82,7 @@ export default function DataAnalysisPage() {
       if (!response.ok) {
         throw new Error(`Data Analysis API failed: ${response.statusText}`);
       }
-      const result = await response.json(); 
+      const result = (await response.json()) as DataAnalysisReportOutput;
       
       const resultItem: AnalysisReportResultItem = {
           id: `${uniqueIdPrefix}-analysis`,
@@ -218,15 +217,15 @@ export default function DataAnalysisPage() {
                 <ul className="list-disc list-inside pl-4 space-y-1">
                     <li><strong>Your Detailed Prompt:</strong> This is the most crucial input. Describe:
                         <ul className="list-circle list-inside pl-5 text-xs">
-                            <li>The files you've "uploaded" (their names & types are context).</li>
+                            <li>The files you&apos;ve &quot;uploaded&quot; (their names &amp; types are context).</li>
                             <li>The likely structure of data within those files (e.g., sheet names, column headers, data types like numeric/text/date, date formats).</li>
-                            <li>Any specific decoding rules for coded fields (e.g., "NR" = Not Reachable, "CALLB" = Call Back, "INT" = Interested).</li>
-                            <li>Specific file mappings if relevant (e.g., "My file 'sales_oct.xlsx' is the 'Monthly Revenue Tracker for Oct'").</li>
-                            <li>Your specific analytical goals for *this* analysis run (e.g., "Focus on Q1 trends for conversion rates," "Identify top 3 performing agents based on revenue described in MIS").</li>
-                            <li>Any known "messiness" in the data (e.g., misaligned headers, merged rows) so the AI can simulate cleaning steps.</li>
+                            <li>Any specific decoding rules for coded fields (e.g., &quot;NR&quot; = Not Reachable, &quot;CALLB&quot; = Call Back, &quot;INT&quot; = Interested).</li>
+                            <li>Specific file mappings if relevant (e.g., &quot;My file &apos;sales_oct.xlsx&apos; is the &apos;Monthly Revenue Tracker for Oct&apos;&quot;).</li>
+                            <li>Your specific analytical goals for *this* analysis run (e.g., &quot;Focus on Q1 trends for conversion rates,&quot; &quot;Identify top 3 performing agents based on revenue described in MIS&quot;).</li>
+                            <li>Any known &quot;messiness&quot; in the data (e.g., misaligned headers, merged rows) so the AI can simulate cleaning steps.</li>
                         </ul>
                     </li>
-                    <li><strong>File Metadata:</strong> The names and types of the files you "upload" are sent to the AI.</li>
+                    <li><strong>File Metadata:</strong> The names and types of the files you &quot;upload&quot; are sent to the AI.</li>
                     <li><strong>Text Sample (Optional):</strong> If one of your primary files is a CSV or TXT, a small sample of its content (first ~10k characters) can be sent for more direct initial observations.</li>
                 </ul>
                 <p className="mt-2">

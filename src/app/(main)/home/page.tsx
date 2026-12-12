@@ -6,18 +6,17 @@ import { PageHeader } from '@/components/layout/page-header';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from '@/components/ui/card';
 import { 
     Home, Lightbulb, MessageSquareReply, LayoutDashboard, Database, BookOpen, 
-    ListChecks, Mic2, AreaChart, UserCircle, FileSearch, BarChart3, 
-    Presentation, ListTree, Voicemail, Ear, Users as UsersIcon, BarChartHorizontalIcon,
-    Briefcase, Headset, FileLock2, BarChartBig, Activity, ChevronDown, DownloadCloud, PieChart, ShoppingBag, CodeSquare, Workflow,
+    ListChecks, Mic2, AreaChart, FileSearch, BarChart3, 
+    Presentation, ListTree, Voicemail, Ear, Users as UsersIcon,
+    Briefcase, BarChartBig, Activity, DownloadCloud, PieChart, ShoppingBag, Workflow,
     PhoneCall, Sparkles, AlertTriangle, CheckCircle2
 } from "lucide-react";
 import { useActivityLogger } from '@/hooks/use-activity-logger';
 import { useKnowledgeBase } from '@/hooks/use-knowledge-base';
 import { useFeatureLogger } from '@/lib/feature-logger';
 import { useState, useEffect, useMemo } from 'react';
-import { formatDistanceToNow, parseISO, format } from 'date-fns';
+import { formatDistanceToNow, parseISO } from 'date-fns';
 import { Skeleton } from '@/components/ui/skeleton';
-import { Badge } from '@/components/ui/badge';
 import type {
     ActivityLogEntry,
     GeneratePitchOutput,
@@ -475,17 +474,17 @@ export default function HomePage() {
           fetch("/api/crm-alerts").catch(() => null),
         ]);
         if (!active) return;
-        const crmJson = crmRes && crmRes.ok ? await crmRes.json() : null;
-        const dialerJson = dialerRes && dialerRes.ok ? await dialerRes.json() : null;
-        const alertsJson = alertsRes && alertsRes.ok ? await alertsRes.json() : null;
+        const crmJson = crmRes && crmRes.ok ? ((await crmRes.json()) as { leads?: Array<{ stage?: string; archived_at?: string | null; consent?: boolean }> }) : null;
+        const dialerJson = dialerRes && dialerRes.ok ? ((await dialerRes.json()) as { callLogs?: unknown[] }) : null;
+        const alertsJson = alertsRes && alertsRes.ok ? ((await alertsRes.json()) as { alerts?: Array<{ status?: string }> }) : null;
 
         const leads = Array.isArray(crmJson?.leads) ? crmJson.leads : [];
-        const eligibleLeads = leads.filter((l: { stage?: string; archived_at?: string | null }) => !l.archived_at && l.stage !== "opted-out").length;
-        const consentedLeads = leads.filter((l: { consent?: boolean }) => Boolean(l.consent)).length;
-        const wonConversions = leads.filter((l: { stage?: string }) => l.stage === "won").length;
+        const eligibleLeads = leads.filter((l) => !l.archived_at && l.stage !== "opted-out").length;
+        const consentedLeads = leads.filter((l) => Boolean(l.consent)).length;
+        const wonConversions = leads.filter((l) => l.stage === "won").length;
         const dialerCalls = Array.isArray(dialerJson?.callLogs) ? dialerJson.callLogs.length : 0;
         const openAlerts = Array.isArray(alertsJson?.alerts)
-          ? alertsJson.alerts.filter((a: { status?: string }) => a.status === "open").length
+          ? alertsJson.alerts.filter((a) => a.status === "open").length
           : 0;
 
         setLiveMetrics({ eligibleLeads, consentedLeads, wonConversions, dialerCalls, openAlerts });

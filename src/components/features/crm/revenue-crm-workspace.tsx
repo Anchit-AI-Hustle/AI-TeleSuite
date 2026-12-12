@@ -96,6 +96,7 @@ interface DispatchResult {
   handoffUrl?: string;
 }
 
+<<<<<<< Updated upstream
 const inr = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' });
 
 interface Customer360Details {
@@ -105,6 +106,27 @@ interface Customer360Details {
   opportunities: Array<{ id: string; title: string; stage: string; currency: string; deal_value: string }>;
   tasks: Array<{ id: string; title: string; status: string }>;
   error?: string;
+=======
+interface CrmApiResponse {
+  leads?: Lead[];
+  accounts?: Array<Record<string, unknown>>;
+  opportunities?: Array<Record<string, unknown>>;
+  subscriptions?: Array<Record<string, unknown>>;
+  tasks?: Array<Record<string, unknown>>;
+  events?: Array<Record<string, unknown>>;
+  anomalies?: DataQualityAnomaly[];
+  config?: AlertConfig;
+}
+
+async function readJson<T = Record<string, unknown>>(res: Response): Promise<T> {
+  return (await res.json()) as T;
+}
+
+function str(value: unknown, fallback = ''): string {
+  if (typeof value === 'string') return value;
+  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
+  return fallback;
+>>>>>>> Stashed changes
 }
 
 export function RevenueCrmWorkspace() {
@@ -144,7 +166,6 @@ export function RevenueCrmWorkspace() {
   const [notes, setNotes] = useState('');
   const [details, setDetails] = useState(emptyDetails);
   const [busy, setBusy] = useState(false);
-  const [statusMsg, setStatusMsg] = useState('');
 
   // Quick Task / Opportunity / Account forms
   const [taskTitle, setTaskTitle] = useState('');
@@ -201,6 +222,7 @@ export function RevenueCrmWorkspace() {
       const path = section === 'leads' ? '/api/revenue-crm' : section === 'details' ? '/api/crm-360?includeMetrics=false' : '/api/crm-alerts';
       const response = await fetch(path, {cache:'no-store',signal:AbortSignal.any([controller.signal, AbortSignal.timeout(20000)])});
       if (!response.ok) throw new Error(`Unable to load ${section} (HTTP ${response.status}). Use Refresh to retry.`);
+<<<<<<< Updated upstream
       const data = await response.json() as {
         leads?: Lead[];
         accounts?: Array<Record<string, unknown>>;
@@ -229,13 +251,40 @@ export function RevenueCrmWorkspace() {
         setSectionLoading(old=>({...old,[section]:false}));
         if(section==='leads')setLeadsLoading(false);
       }
+=======
+      const data = await readJson<CrmApiResponse>(response);
+      if (section === 'leads') {
+        setLeads(data.leads || []);
+        setSelectedLead360((old) => (old ? (data.leads || []).find((l: Lead) => l.id === old.id) || null : null));
+      } else if (section === 'details') {
+        setAccounts(data.accounts || []);
+        setOpportunities(data.opportunities || []);
+        setSubscriptions(data.subscriptions || []);
+        setTasks(data.tasks || []);
+        setEvents(data.events || []);
+      } else {
+        setAnomalies(data.anomalies || []);
+        const cfg = data.config;
+        if (cfg) {
+          setEmailRecipientsText((cfg.email_recipients || []).join(', '));
+          setWhatsappRecipientsText((cfg.whatsapp_recipients || []).join(', '));
+          setStagnationHours(String(cfg.stagnation_hours || 24));
+        }
+      }
+      setSectionErrors((old) => ({ ...old, [section]: '' }));
+    } catch (e) {
+      setSectionErrors((old) => ({ ...old, [section]: e instanceof Error ? e.message : 'CRM unavailable' }));
+    } finally {
+      setSectionLoading((old) => ({ ...old, [section]: false }));
+      if (section === 'leads') setLeadsLoading(false);
+>>>>>>> Stashed changes
     }
   }, []);
   const loadDbLinks = useCallback(async () => {
     try {
       const res = await fetch('/api/crm-db-link', { cache: 'no-store' });
       if (res.ok) {
-        const data = await res.json();
+        const data = await readJson<{ links?: Array<Record<string, unknown>> }>(res);
         setSavedDbLinks(data.links || []);
       }
     } catch {
@@ -293,7 +342,7 @@ export function RevenueCrmWorkspace() {
             : { name, phone: canonical, source, product, consent, notes, details: payload }
         ),
       });
-      const b = await r.json();
+      const b = await readJson<{ error?: string }>(r);
       if (!r.ok) throw new Error(b.error || 'Save failed');
 
       setName('');
@@ -326,7 +375,7 @@ export function RevenueCrmWorkspace() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ id: l.id, stage, notes: l.notes }),
       });
-      const b = await r.json();
+      const b = await readJson<{ error?: string }>(r);
       if (!r.ok) throw new Error(b.error || 'Update failed');
       await loadAll();
     } catch (err) {
@@ -485,7 +534,7 @@ export function RevenueCrmWorkspace() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ kind: 'bulk_leads', product, rows }),
     });
-    const data = await res.json();
+    const data = await readJson<{ error?: string; inserted?: number; duplicates?: number; errors?: unknown[] }>(res);
     if (!res.ok) {
       toast({ variant: 'destructive', title: 'Import Failed', description: data.error });
       return;
@@ -494,7 +543,7 @@ export function RevenueCrmWorkspace() {
     await loadAll();
     toast({
       title: 'Bulk Import Processed',
-      description: `Inserted ${data.inserted}, skipped ${data.duplicates} duplicate(s), ${data.errors?.length || 0} invalid row(s).`,
+      description: `Inserted ${data.inserted ?? 0}, skipped ${data.duplicates ?? 0} duplicate(s), ${data.errors?.length || 0} invalid row(s).`,
     });
   };
 
@@ -503,8 +552,8 @@ export function RevenueCrmWorkspace() {
     const pick = (candidates: string[]) => {
       for (const c of candidates) {
         const found = entries.find(([k]) => k.trim().toLowerCase().replace(/[^a-z0-9]/g, '') === c);
-        if (found && found[1] != null && String(found[1]).trim()) {
-          return String(found[1]).trim();
+        if (found && found[1] != null && str(found[1]).trim()) {
+          return str(found[1]).trim();
         }
       }
       return '';
@@ -534,11 +583,12 @@ export function RevenueCrmWorkspace() {
       let rawList: Record<string, unknown>[] = [];
       if (file.name.toLowerCase().endsWith('.json')) {
         const text = await file.text();
-        const parsed = JSON.parse(text);
+        const parsed = JSON.parse(text) as unknown;
         if (Array.isArray(parsed)) {
           rawList = parsed.filter((x): x is Record<string, unknown> => Boolean(x && typeof x === 'object'));
         } else if (parsed && typeof parsed === 'object') {
-          const arr = parsed.leads || parsed.rows || parsed.data || parsed.records || parsed.items;
+          const obj = parsed as Record<string, unknown>;
+          const arr = obj.leads || obj.rows || obj.data || obj.records || obj.items;
           if (Array.isArray(arr)) {
             rawList = arr.filter((x): x is Record<string, unknown> => Boolean(x && typeof x === 'object'));
           }
@@ -546,7 +596,8 @@ export function RevenueCrmWorkspace() {
       } else {
         const buf = await file.arrayBuffer();
         const wb = XLSX.read(buf, { type: 'array' });
-        const firstSheet = wb.Sheets[wb.SheetNames[0]];
+        const firstSheetName = wb.SheetNames[0];
+        const firstSheet = firstSheetName ? wb.Sheets[firstSheetName] : undefined;
         if (firstSheet) {
           rawList = XLSX.utils.sheet_to_json<Record<string, unknown>>(firstSheet, { defval: '' });
         }
@@ -581,14 +632,14 @@ export function RevenueCrmWorkspace() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ kind: 'bulk_leads', product, rows: parsedFileRows.slice(0, 500) }),
       });
-      const data = await res.json();
+      const data = await readJson<{ error?: string; inserted?: number; duplicates?: number; errors?: unknown[] }>(res);
       if (!res.ok) throw new Error(data.error || 'Import failed');
       setParsedFileRows([]);
       setUploadedFileName('');
       await loadAll();
       toast({
         title: 'File Leads Imported',
-        description: `Inserted ${data.inserted}, skipped ${data.duplicates} duplicate(s), ${data.errors?.length || 0} invalid row(s).`,
+        description: `Inserted ${data.inserted ?? 0}, skipped ${data.duplicates ?? 0} duplicate(s), ${data.errors?.length || 0} invalid row(s).`,
       });
     } catch (err) {
       toast({
@@ -628,7 +679,16 @@ export function RevenueCrmWorkspace() {
           limit: Number(dbLimit) || 100,
         }),
       });
-      const data = await res.json();
+      const data = await readJson<{
+        error?: string;
+        detectedColumns?: string[];
+        totalFetched?: number;
+        validCount?: number;
+        invalidCount?: number;
+        preview?: Array<Record<string, unknown>>;
+        inserted?: number;
+        duplicates?: number;
+      }>(res);
       if (!res.ok) throw new Error(data.error || 'Database link request failed');
 
       if (action === 'save_link') {
@@ -650,12 +710,12 @@ export function RevenueCrmWorkspace() {
         await loadDbLinks();
         toast({
           title: 'Database Import Complete',
-          description: `Fetched ${data.totalFetched}, inserted ${data.inserted}, skipped ${data.duplicates} duplicate(s), ${data.invalidCount || 0} invalid.`,
+          description: `Fetched ${data.totalFetched ?? 0}, inserted ${data.inserted ?? 0}, skipped ${data.duplicates ?? 0} duplicate(s), ${data.invalidCount || 0} invalid.`,
         });
       } else {
         toast({
-          title: `Connection Verified (${data.totalFetched} row(s) fetched)`,
-          description: `${data.validCount} valid lead(s) ready to import.`,
+          title: `Connection Verified (${data.totalFetched ?? 0} row(s) fetched)`,
+          description: `${data.validCount ?? 0} valid lead(s) ready to import.`,
         });
       }
     } catch (err) {
@@ -673,7 +733,7 @@ export function RevenueCrmWorkspace() {
     setDbBusy(true);
     try {
       const res = await fetch(`/api/crm-db-link?id=${encodeURIComponent(id)}`, { method: 'DELETE' });
-      const data = await res.json();
+      const data = await readJson<{ error?: string }>(res);
       if (!res.ok) throw new Error(data.error || 'Delete failed');
       await loadDbLinks();
       toast({ title: 'Database Link Removed' });
@@ -698,7 +758,7 @@ export function RevenueCrmWorkspace() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ kind: 'assign_leads', leadIds: [leadId], assignedAgent: trimmed }),
       });
-      const data = await res.json().catch(() => ({}));
+      const data = await readJson<{ error?: string }>(res).catch((): { error?: string } => ({}));
       if (!res.ok) throw new Error(data.error || 'Failed to assign lead');
       setAssignAgentInput('');
       await loadAll();
@@ -738,7 +798,7 @@ export function RevenueCrmWorkspace() {
       toast({ title: 'Alert Recipients Saved' });
       await loadAll();
     } else {
-      const b = await res.json().catch(() => ({}));
+      const b = await readJson<{ error?: string }>(res).catch((): { error?: string } => ({}));
       toast({ variant: 'destructive', title: 'Save Failed', description: b.error || 'Invalid input' });
     }
   };
@@ -749,17 +809,18 @@ export function RevenueCrmWorkspace() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ action: 'scan_and_notify' }),
     });
-    const data = await res.json();
+    const data = await readJson<{ error?: string; anomaliesDetected?: number; dispatchResults?: DispatchResult[] }>(res);
     if (!res.ok) {
       toast({ variant: 'destructive', title: 'Scan Failed', description: data.error });
       return;
     }
     setDispatchResults(data.dispatchResults || []);
     await loadAll();
+    const count = data.anomaliesDetected ?? 0;
     toast({
-      title: `Scan Complete: ${data.anomaliesDetected} Issue(s)`,
+      title: `Scan Complete: ${count} Issue(s)`,
       description:
-        data.anomaliesDetected > 0
+        count > 0
           ? 'Check dispatch status and handoff links below.'
           : 'All CRM and dialer checks passed.',
     });
@@ -847,11 +908,40 @@ export function RevenueCrmWorkspace() {
     [leads, product, filterStage, search]
   );
 
+  // Active leads for the current product (ignoring pipeline search/stage filters)
+  // so Customer 360 always auto-selects an available contact when one exists.
+  const activeProductLeads = useMemo(
+    () => leads.filter((l) => !l.archived_at && l.product === product),
+    [leads, product]
+  );
+
+  useEffect(() => {
+    if (activeProductLeads.length === 0) {
+      if (selectedLead360 !== null) setSelectedLead360(null);
+      return;
+    }
+    const stillValid = selectedLead360
+      ? activeProductLeads.find((l) => l.id === selectedLead360.id)
+      : undefined;
+    if (stillValid) {
+      if (stillValid !== selectedLead360) setSelectedLead360(stillValid);
+    } else {
+      setSelectedLead360(activeProductLeads[0]);
+    }
+  }, [activeProductLeads, selectedLead360]);
+
   const crossSellSuggestions = useMemo(() => {
+<<<<<<< Updated upstream
     if (!selectedLead360 || !profile || profile.error) return [];
     const activeSubs = profile.subscriptions
       .filter((s) => s.status === 'active')
       .map((s) => String(s.product));
+=======
+    if (!selectedLead360) return [];
+    const activeSubs = subscriptions
+      .filter((s) => s.lead_id === selectedLead360.id && s.status === 'active')
+      .map((s) => str(s.product));
+>>>>>>> Stashed changes
     return getCrossSellRecommendations(
       selectedLead360.product,
       {
@@ -1065,6 +1155,7 @@ export function RevenueCrmWorkspace() {
 
           <TabsContent value="customer360">
             <Card>
+<<<<<<< Updated upstream
               <CardHeader>
                 <CardTitle className="flex items-center gap-2">
                   <UserCheck className="h-5 w-5 text-primary" />
@@ -1073,6 +1164,41 @@ export function RevenueCrmWorkspace() {
                 <CardDescription>
                   Choose a contact for the active product to inspect history, subscriptions and cross-sell opportunities.
                 </CardDescription>
+=======
+              <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
+                <div>
+                  <CardTitle className="flex items-center gap-2">
+                    <UserCheck className="h-5 w-5 text-primary" />
+                    Customer 360° Profile & Cross-Sell Intelligence
+                  </CardTitle>
+                  <CardDescription>
+                    Inspect full contact profile, linked subscriptions, tasks, interaction timeline, and eligible cross-sell offers.
+                  </CardDescription>
+                </div>
+                {activeProductLeads.length > 0 && (
+                  <div className="flex items-center gap-2">
+                    <Label htmlFor="customer360-select" className="text-xs whitespace-nowrap">
+                      Contact:
+                    </Label>
+                    <select
+                      id="customer360-select"
+                      aria-label="Select contact for Customer 360"
+                      className="h-9 rounded-md border bg-background px-3 text-sm max-w-[240px]"
+                      value={selectedLead360?.id || ''}
+                      onChange={(e) => {
+                        const found = activeProductLeads.find((l) => l.id === e.target.value);
+                        if (found) setSelectedLead360(found);
+                      }}
+                    >
+                      {activeProductLeads.map((l) => (
+                        <option key={l.id} value={l.id}>
+                          {l.name} ({l.phone})
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+                )}
+>>>>>>> Stashed changes
               </CardHeader>
               <CardContent>
                 <div className="mb-5 flex flex-wrap items-end gap-3">
@@ -1198,6 +1324,7 @@ export function RevenueCrmWorkspace() {
 
                     <div className="space-y-4">
                       <div className="rounded-lg border p-4 space-y-2">
+<<<<<<< Updated upstream
                         <h4 className="font-semibold text-sm">Opportunities</h4>
                         {profile && !profile.error && (
                           profile.opportunities.length ? (
@@ -1211,6 +1338,10 @@ export function RevenueCrmWorkspace() {
                           ) : <p className="text-sm text-muted-foreground">No opportunities recorded.</p>
                         )}
                         <form onSubmit={event => void handleCreateOpp(event)} className="grid gap-2 sm:grid-cols-3">
+=======
+                        <h4 className="font-semibold text-sm">Add Opportunity for {selectedLead360.name}</h4>
+                        <form onSubmit={(e) => void handleCreateOpp(e)} className="grid gap-2 sm:grid-cols-4 items-center">
+>>>>>>> Stashed changes
                           <Input
                             required
                             placeholder="Opportunity title"
@@ -1226,15 +1357,60 @@ export function RevenueCrmWorkspace() {
                             value={oppValue}
                             onChange={(e) => setOppValue(e.target.value)}
                           />
+<<<<<<< Updated upstream
                           <Button type="submit" size="sm" disabled={busy}>
+=======
+                          <label className="flex items-center gap-1.5 text-xs">
+                            <input
+                              type="checkbox"
+                              checked={oppCrossSell}
+                              onChange={(e) => setOppCrossSell(e.target.checked)}
+                            />
+                            Cross-sell
+                          </label>
+                          <Button type="submit" size="sm">
+>>>>>>> Stashed changes
                             <Plus className="mr-1 h-3.5 w-3.5" /> Add Deal
                           </Button>
                         </form>
                       </div>
 
                       <div className="rounded-lg border p-4 space-y-2">
+                        <h4 className="font-semibold text-sm">Linked Subscriptions &amp; Tasks</h4>
+                        <div className="space-y-1.5 text-xs">
+                          {subscriptions
+                            .filter((s) => s.lead_id === selectedLead360.id)
+                            .map((s) => (
+                              <div key={str(s.id)} className="flex items-center justify-between rounded bg-muted/40 px-2.5 py-1.5">
+                                <span className="font-medium">
+                                  {str(s.product)} · {str(s.plan_name, 'Standard')}
+                                </span>
+                                <Badge variant={s.status === 'active' ? 'default' : 'secondary'}>
+                                  {str(s.status, 'unknown')}
+                                </Badge>
+                              </div>
+                            ))}
+                          {tasks
+                            .filter((t) => t.lead_id === selectedLead360.id)
+                            .map((t) => (
+                              <div key={str(t.id)} className="flex items-center justify-between rounded border px-2.5 py-1.5">
+                                <span>{str(t.title)}</span>
+                                <Badge variant={t.status === 'completed' ? 'default' : 'outline'}>
+                                  {str(t.status, 'open')}
+                                </Badge>
+                              </div>
+                            ))}
+                          {subscriptions.filter((s) => s.lead_id === selectedLead360.id).length === 0 &&
+                            tasks.filter((t) => t.lead_id === selectedLead360.id).length === 0 && (
+                              <p className="text-muted-foreground">No linked subscriptions or tasks for this contact yet.</p>
+                            )}
+                        </div>
+                      </div>
+
+                      <div className="rounded-lg border p-4 space-y-2">
                         <h4 className="font-semibold text-sm">Interaction Timeline</h4>
                         <div className="max-h-60 overflow-y-auto space-y-2 text-xs">
+<<<<<<< Updated upstream
                           {!profile && <p role="status">Loading activity…</p>}
                           {profile && !profile.error && profile.events.length === 0 && <p>No activity recorded for this customer.</p>}
                           {profile?.events.map(ev => (
@@ -1242,6 +1418,15 @@ export function RevenueCrmWorkspace() {
                                 <span className="font-semibold">{ev.kind.replaceAll('_', ' ')}</span> ·{' '}
                                 <span className="text-muted-foreground">
                                   {new Date(ev.created_at).toLocaleString()}
+=======
+                          {events
+                            .filter((ev) => ev.lead_id === selectedLead360.id)
+                            .map((ev, i) => (
+                              <div key={i} className="rounded bg-muted/40 p-2">
+                                <span className="font-semibold">{str(ev.kind)}</span> ·{' '}
+                                <span className="text-muted-foreground">
+                                  {new Date(str(ev.created_at)).toLocaleString()}
+>>>>>>> Stashed changes
                                 </span>
                                 <pre className="mt-1 text-[11px] whitespace-pre-wrap">
                                   {JSON.stringify(ev.detail)}
@@ -1267,7 +1452,7 @@ export function RevenueCrmWorkspace() {
                 <CardTitle>Tasks & Follow-ups ({tasks.length})</CardTitle>
               </CardHeader>
               <CardContent className="space-y-3">
-                <form onSubmit={handleCreateTask} className="flex gap-2">
+                <form onSubmit={(e) => void handleCreateTask(e)} className="flex gap-2">
                   <Input
                     required
                     placeholder="New follow-up task..."
@@ -1289,15 +1474,15 @@ export function RevenueCrmWorkspace() {
                 </form>
                 <div className="space-y-2 max-h-80 overflow-y-auto">
                   {tasks.map((t) => (
-                    <div key={String(t.id)} className="flex items-center justify-between rounded border p-2.5 text-xs">
+                    <div key={str(t.id)} className="flex items-center justify-between rounded border p-2.5 text-xs">
                       <div>
-                        <p className="font-medium">{String(t.title)}</p>
+                        <p className="font-medium">{str(t.title)}</p>
                         <p className="text-muted-foreground">
-                          {String(t.product)} · {String(t.priority)} · {String(t.source)}
+                          {str(t.product)} · {str(t.priority)} · {str(t.source)}
                         </p>
                       </div>
                       <Badge variant={t.status === 'completed' ? 'default' : 'outline'}>
-                        {String(t.status)}
+                        {str(t.status)}
                       </Badge>
                     </div>
                   ))}
@@ -1313,14 +1498,14 @@ export function RevenueCrmWorkspace() {
               </CardHeader>
               <CardContent className="space-y-2 max-h-96 overflow-y-auto text-xs">
                 {opportunities.map((o) => (
-                  <div key={String(o.id)} className="flex items-center justify-between rounded border p-2.5">
+                  <div key={str(o.id)} className="flex items-center justify-between rounded border p-2.5">
                     <div>
-                      <p className="font-semibold">{String(o.title)}</p>
+                      <p className="font-semibold">{str(o.title)}</p>
                       <p className="text-muted-foreground">
-                        {String(o.product)} · {String(o.currency)} {String(o.deal_value)}
+                        {str(o.product)} · {str(o.currency)} {str(o.deal_value)}
                       </p>
                     </div>
-                    <Badge>{String(o.stage)}</Badge>
+                    <Badge>{str(o.stage)}</Badge>
                   </div>
                 ))}
                 {opportunities.length === 0 && (
@@ -1397,7 +1582,7 @@ export function RevenueCrmWorkspace() {
                 </CardDescription>
               </CardHeader>
               <CardContent>
-                <form onSubmit={handleSaveAlertConfig} className="space-y-4">
+                <form onSubmit={(e) => void handleSaveAlertConfig(e)} className="space-y-4">
                   <div className="space-y-1.5">
                     <Label className="flex items-center gap-1.5">
                       <Mail className="h-4 w-4" /> Email Recipients (comma-separated)
@@ -1442,7 +1627,7 @@ export function RevenueCrmWorkspace() {
                 <CardTitle>{editing ? 'Edit Lead Details' : 'Add Consented Lead'}</CardTitle>
               </CardHeader>
               <CardContent>
-                <form id="contact-editor" onSubmit={saveLead} className="space-y-3">
+                <form id="contact-editor" onSubmit={(e) => void saveLead(e)} className="space-y-3">
                   <div className="grid gap-3 sm:grid-cols-2">
                     <div>
                       <Label>Name</Label>
@@ -1564,7 +1749,6 @@ export function RevenueCrmWorkspace() {
                     )}
                   </div>
                 </form>
-                {statusMsg && <p className="text-xs text-destructive mt-2">{statusMsg}</p>}
               </CardContent>
             </Card>
 
@@ -1832,12 +2016,12 @@ export function RevenueCrmWorkspace() {
                           <tbody>
                             {dbPreview.preview.map((row, idx) => (
                               <tr key={idx} className="border-t">
-                                <td className="p-1.5 font-medium">{String(row.name || '')}</td>
-                                <td className="p-1.5">{String(row.phone || '')}</td>
-                                <td className="p-1.5">{String(row.email || '—')}</td>
+                                <td className="p-1.5 font-medium">{str(row.name)}</td>
+                                <td className="p-1.5">{str(row.phone)}</td>
+                                <td className="p-1.5">{str(row.email, '—')}</td>
                                 <td className="p-1.5">{row.consent ? 'Granted' : 'Not granted'}</td>
                                 <td className="p-1.5">
-                                  {[row.cohort, row.city].filter(Boolean).join(' · ') || '—'}
+                                  {[str(row.cohort), str(row.city)].filter(Boolean).join(' · ') || '—'}
                                 </td>
                               </tr>
                             ))}
@@ -1853,17 +2037,17 @@ export function RevenueCrmWorkspace() {
                     <p className="text-xs font-semibold">Saved Database Connections ({savedDbLinks.length})</p>
                     {savedDbLinks.map((lnk) => (
                       <div
-                        key={String(lnk.id)}
+                        key={str(lnk.id)}
                         className="flex flex-wrap items-center justify-between gap-2 rounded border p-2.5 text-xs"
                       >
                         <div>
                           <p className="font-medium">
-                            {String(lnk.name)} <Badge variant="outline" className="ml-1">{String(lnk.db_type)}</Badge>
+                            {str(lnk.name)} <Badge variant="outline" className="ml-1">{str(lnk.db_type)}</Badge>
                           </p>
                           <p className="text-muted-foreground">
-                            {String(lnk.masked_url || '')} · {String(lnk.table_or_endpoint || 'Custom Query')}
+                            {str(lnk.masked_url)} · {str(lnk.table_or_endpoint, 'Custom Query')}
                             {lnk.last_synced_at
-                              ? ` · Last synced ${new Date(String(lnk.last_synced_at)).toLocaleString()} (${String(lnk.last_sync_count || 0)} inserted)`
+                              ? ` · Last synced ${new Date(str(lnk.last_synced_at)).toLocaleString()} (${str(lnk.last_sync_count, '0')} inserted)`
                               : ''}
                           </p>
                         </div>
@@ -1873,7 +2057,7 @@ export function RevenueCrmWorkspace() {
                             size="sm"
                             variant="outline"
                             disabled={dbBusy}
-                            onClick={() => void handleDbLinkAction('sync_saved', String(lnk.id))}
+                            onClick={() => void handleDbLinkAction('sync_saved', str(lnk.id))}
                           >
                             <Play className="mr-1 h-3 w-3" /> Sync Now
                           </Button>
@@ -1882,7 +2066,7 @@ export function RevenueCrmWorkspace() {
                             size="sm"
                             variant="ghost"
                             disabled={dbBusy}
-                            onClick={() => void handleDeleteDbLink(String(lnk.id))}
+                            onClick={() => void handleDeleteDbLink(str(lnk.id))}
                           >
                             <Trash2 className="h-3.5 w-3.5 text-destructive" />
                           </Button>

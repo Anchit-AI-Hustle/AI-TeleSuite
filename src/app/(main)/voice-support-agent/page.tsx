@@ -1,7 +1,7 @@
 
 "use client";
 
-import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { PageHeader } from '@/components/layout/page-header';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle, CardFooter } from '@/components/ui/card';
@@ -27,7 +27,7 @@ import { assessTranscriptForScoring } from '@/lib/transcript/scoring-eligibility
 
 import { Product, ConversationTurn, VoiceSupportAgentActivityDetails, KnowledgeFile, VoiceSupportAgentFlowInput, ScoreCallOutput, ProductObject } from '@/types';
 
-import { Headphones, Send, AlertTriangle, Bot, SquareTerminal, User as UserIcon, Info, Mic, Wifi, Redo, Settings, Volume2, Loader2, PhoneOff, Star, Download, Copy, FileAudio, PlayCircle, BookOpen } from 'lucide-react';
+import { Headphones, Send, AlertTriangle, Bot, SquareTerminal, User as UserIcon, Mic, Wifi, Redo, Settings, Loader2, PhoneOff, Star, Download, FileAudio, PlayCircle } from 'lucide-react';
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
 import { Badge } from '@/components/ui/badge';
 import { exportPlainTextFile, downloadDataUriFile } from '@/lib/export';
@@ -38,8 +38,7 @@ import { Separator } from '@/components/ui/separator';
 // Helper to prepare Knowledge Base context
 const prepareKnowledgeBaseContext = (
   knowledgeBaseFiles: KnowledgeFile[],
-  productObject: ProductObject,
-  conversationHistory: ConversationTurn[]
+  productObject: ProductObject
 ): string => {
     const MAX_CONTEXT_LENGTH = 30000;
     let combinedContext = `--- START OF KNOWLEDGE BASE CONTEXT FOR PRODUCT: ${productObject.displayName} ---\n`;
@@ -101,16 +100,10 @@ const getErrorMessage = (error: unknown): string =>
   error instanceof Error ? error.message : String(error);
 
 const shouldIgnorePlaybackError = (error: unknown): boolean => {
-  const name =
-    typeof error === 'object' && error !== null && 'name' in error
-      ? String((error as { name?: unknown }).name ?? '')
-      : '';
-  const message =
-    error instanceof Error
-      ? error.message
-      : typeof error === 'object' && error !== null && 'message' in error
-        ? String((error as { message?: unknown }).message ?? '')
-        : '';
+  const rawName = typeof error === 'object' && error !== null && 'name' in error ? (error as { name?: unknown }).name : '';
+  const name = typeof rawName === 'string' ? rawName : '';
+  const rawMsg = typeof error === 'object' && error !== null && 'message' in error ? (error as { message?: unknown }).message : '';
+  const message = error instanceof Error ? error.message : typeof rawMsg === 'string' ? rawMsg : '';
   return name === 'AbortError' || message.includes('The play() request was interrupted');
 };
 
@@ -127,10 +120,8 @@ export default function VoiceSupportAgentPage() {
   const supportsMediaRecorder = typeof window !== 'undefined' && typeof MediaRecorder !== 'undefined';
 
   const audioPlayerRef = useRef<HTMLAudioElement | null>(null);
-  const audioQueueRef = useRef<string[]>([]);
   const [currentlyPlayingId, setCurrentlyPlayingId] = useState<string | null>(null);
   const [currentWordIndex, setCurrentWordIndex] = useState(-1);
-  const [isAutoEnding, setIsAutoEnding] = useState(false);
 
   const { toast } = useToast();
   const { activities, logActivity, updateActivity } = useActivityLogger();
@@ -298,26 +289,7 @@ export default function VoiceSupportAgentPage() {
     });
   }, []);
 
-  const getCurrentRecordingBlob = useCallback(() => {
-    if (recordedChunksRef.current.length > 0) {
-      return new Blob(recordedChunksRef.current, {
-        type: mediaRecorderRef.current?.mimeType || 'audio/webm',
-      });
-    }
-    return null;
-  }, []);
 
-  const updateCurrentRecording = useCallback(async () => {
-    const blob = getCurrentRecordingBlob();
-    if (blob) {
-      try {
-        const dataUri = await blobToDataUri(blob);
-        setCurrentRecordingDataUri(dataUri);
-      } catch (err: unknown) {
-        console.warn('Failed to update current recording:', err);
-      }
-    }
-  }, [getCurrentRecordingBlob, blobToDataUri]);
 
    useEffect(() => {
     void isCloudTtsAvailable();
@@ -380,15 +352,12 @@ export default function VoiceSupportAgentPage() {
   };
 
   const playAudioSafely = useCallback((audioEl: HTMLAudioElement, onError: (err: unknown) => void) => {
-    const playPromise = audioEl.play();
-    if (playPromise && typeof playPromise.catch === 'function') {
-      playPromise.catch((err: unknown) => {
-        if (shouldIgnorePlaybackError(err)) {
-          return;
-        }
-        onError(err);
-      });
-    }
+    void audioEl.play().catch((err: unknown) => {
+      if (shouldIgnorePlaybackError(err)) {
+        return;
+      }
+      onError(err);
+    });
   }, []);
 
   const handleTurnAudioPlayback = useCallback((audioUri: string, turnId: string) => {
@@ -456,7 +425,7 @@ export default function VoiceSupportAgentPage() {
       }
       
       // Generate new context and cache it
-      const newContext = prepareKnowledgeBaseContext(knowledgeBaseFiles, productObject, currentConversation);
+      const newContext = prepareKnowledgeBaseContext(knowledgeBaseFiles, productObject);
       kbContextCacheRef.current = {
         filesHash: currentFilesHash,
         productName: productObject.name,
@@ -525,7 +494,7 @@ export default function VoiceSupportAgentPage() {
       if (!response.ok) {
         throw new Error(`API request failed: ${response.statusText}`);
       }
-      const result = await response.json();
+      const result = (await response.json()) as { errorMessage?: string; aiResponseText?: string };
       const flowEndTime = performance.now();
       console.log(`VoiceSupport: AI flow completed in ${(flowEndTime - flowStartTime).toFixed(2)}ms`);
 
@@ -543,7 +512,7 @@ export default function VoiceSupportAgentPage() {
 
       const activityDetails: Partial<VoiceSupportAgentActivityDetails> = {
         flowInput: flowInput,
-        flowOutput: result,
+        flowOutput: result as unknown as VoiceSupportAgentActivityDetails['flowOutput'],
         fullTranscriptText: updatedConversation.map(t => `${mapSpeakerToRole(t.speaker)}: ${t.text}`).join('\n'),
         fullConversation: updatedConversation,
         error: result.errorMessage
@@ -575,7 +544,7 @@ export default function VoiceSupportAgentPage() {
       const userTurn: ConversationTurn = { id: `user-${Date.now()}`, speaker: 'User', text: userInputText, timestamp: new Date().toISOString() };
       const updatedConversation = [...conversationLog, userTurn];
       setConversationLog(updatedConversation);
-      runSupportQuery(userInputText, updatedConversation);
+      void runSupportQuery(userInputText, updatedConversation);
   };
 
   const handleEndInteraction = useCallback(async (status: 'Completed' | 'Completed (Page Unloaded)' = 'Completed') => {
@@ -675,9 +644,9 @@ export default function VoiceSupportAgentPage() {
   }, [callState, isRecording, startRecording, stopRecording]);
 
   useEffect(() => {
-    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+    const handleBeforeUnload = () => {
         if (isInteractionStarted && currentActivityId.current) {
-            handleEndInteraction('Completed (Page Unloaded)');
+            void handleEndInteraction('Completed (Page Unloaded)');
         }
     };
     window.addEventListener('beforeunload', handleBeforeUnload);
@@ -697,17 +666,14 @@ export default function VoiceSupportAgentPage() {
           return;
         }
         const tempAudio = new Audio(result.audioDataUri);
-        const playPromise = tempAudio.play();
-        if (playPromise && typeof playPromise.catch === 'function') {
-            playPromise.catch((err: unknown) => {
-                if (shouldIgnorePlaybackError(err)) {
-                    return;
-                }
-                console.error("Audio preview playback error:", err);
-                toast({variant: 'destructive', title: 'Audio Playback Error', description: 'Could not play the generated voice sample.'});
-                setIsVoicePreviewPlaying(false);
-            });
-        }
+        void tempAudio.play().catch((err: unknown) => {
+            if (shouldIgnorePlaybackError(err)) {
+                return;
+            }
+            console.error("Audio preview playback error:", err);
+            toast({variant: 'destructive', title: 'Audio Playback Error', description: 'Could not play the generated voice sample.'});
+            setIsVoicePreviewPlaying(false);
+        });
         tempAudio.onended = () => setIsVoicePreviewPlaying(false);
         tempAudio.onerror = (e) => {
             console.error("Audio preview playback error:", e);
@@ -825,7 +791,7 @@ export default function VoiceSupportAgentPage() {
     setIsScoringPostCall(true);
     try {
         const productData = availableProducts.find(p => p.name === selectedProduct);
-        const productContext = productData ? prepareKnowledgeBaseContext(knowledgeBaseFiles, productData, []) : "No product context available.";
+        const productContext = productData ? prepareKnowledgeBaseContext(knowledgeBaseFiles, productData) : "No product context available.";
 
         const response = await fetch('/api/call-scoring', {
           method: 'POST',
@@ -847,7 +813,7 @@ export default function VoiceSupportAgentPage() {
           }
           throw new Error(errBody?.error || `API request failed: ${response.statusText}`);
         }
-        const scoreOutput = await response.json();
+        const scoreOutput = (await response.json()) as ScoreCallOutput;
 
         setFinalCallArtifacts(prev => prev ? { ...prev, score: scoreOutput } : null);
         if (currentActivityId.current) {
@@ -901,7 +867,7 @@ export default function VoiceSupportAgentPage() {
           <CardContent className="space-y-4">
              <Accordion type="single" collapsible defaultValue={callState === 'CONFIGURING' ? "item-config" : ""} className="w-full">
                 <AccordionItem value="item-config">
-                    <AccordionTrigger className="text-md font-semibold hover:no-underline py-2 text-foreground/90 [&[data-state=open]>&svg]:rotate-180">
+                    <AccordionTrigger className="text-md font-semibold hover:no-underline py-2 text-foreground/90 [&[data-state=open]>svg]:rotate-180">
                          <div className="flex items-center"><Settings className="mr-2 h-4 w-4 text-accent"/>Context Configuration</div>
                     </AccordionTrigger>
                     <AccordionContent className="pt-3 space-y-4">
@@ -913,7 +879,7 @@ export default function VoiceSupportAgentPage() {
                                         <SelectTrigger className="grow"><SelectValue placeholder={"Loading voices..."} /></SelectTrigger>
                                         <SelectContent>{GOOGLE_PRESET_VOICES.map(v => <SelectItem key={v.id} value={v.id}>{v.name}</SelectItem>)}</SelectContent>
                                     </Select>
-                                    <Button variant="outline" size="sm" onClick={handlePreviewVoice} disabled={isVoicePreviewPlaying || isInteractionStarted}>
+                                    <Button variant="outline" size="sm" onClick={() => void handlePreviewVoice()} disabled={isVoicePreviewPlaying || isInteractionStarted}>
                                        {isVoicePreviewPlaying ? <Loader2 className="h-4 w-4 animate-spin"/> : <PlayCircle className="h-4 w-4"/>}
                                     </Button>
                                 </div>
@@ -940,7 +906,7 @@ export default function VoiceSupportAgentPage() {
                 </AccordionItem>
             </Accordion>
              {callState === 'CONFIGURING' && (
-                <Button onClick={handleStartInteraction} disabled={callState !== 'CONFIGURING' || !selectedProduct || !agentName.trim()} className="w-full mt-4">
+                <Button onClick={() => void handleStartInteraction()} disabled={callState !== 'CONFIGURING' || !selectedProduct || !agentName.trim()} className="w-full mt-4">
                     <Wifi className="mr-2 h-4 w-4"/> Start Interaction
                 </Button>
             )}
@@ -955,7 +921,7 @@ export default function VoiceSupportAgentPage() {
                          {getCallStatusBadge()}
                     </CardTitle>
                      <CardDescription>
-                        Type your question below and hit send, or just start speaking. The AI will respond based on its Knowledge Base for product '{selectedProduct}'.
+                        Type your question below and hit send, or just start speaking. The AI will respond based on its Knowledge Base for product &apos;{selectedProduct}&apos;.
                     </CardDescription>
                 </CardHeader>
                 <CardContent>
@@ -1051,13 +1017,13 @@ export default function VoiceSupportAgentPage() {
                           const updatedConversation = [...conversationLog, userTurn];
                           setConversationLog(updatedConversation);
                           setCurrentTranscription("");
-                          runSupportQuery(text, updatedConversation);
+                          void runSupportQuery(text, updatedConversation);
                         }}
                         disabled={callState !== 'LISTENING' && callState !== 'AI_SPEAKING'}
                     />
                 </CardContent>
                  <CardFooter className="flex justify-between items-center pt-4">
-                     <Button onClick={()=> handleEndInteraction()} variant="destructive" size="sm" disabled={callState === "PROCESSING"}>
+                     <Button onClick={() => void handleEndInteraction()} variant="destructive" size="sm" disabled={callState === "PROCESSING"}>
                        <PhoneOff className="mr-2 h-4 w-4"/> End Interaction
                     </Button>
                     <Button onClick={handleReset} variant="outline" size="sm" disabled={(callState as SupportCallState) !== "ENDED"}>
@@ -1090,7 +1056,7 @@ export default function VoiceSupportAgentPage() {
                             </div>
                             <audio id="final-audio-support" controls src={finalCallArtifacts.audioUri} className="w-full mt-1 h-10">Your browser does not support the audio element.</audio>
                              <div className="mt-2 flex gap-2">
-                                 <Button variant="outline" size="xs" onClick={() => downloadDataUriFile(finalCallArtifacts.audioUri!, `SupportInteraction_${userName || 'User'}.${finalCallArtifacts.audioUri!.startsWith('data:audio/wav') ? 'wav' : 'webm'}`)}><FileAudio className="mr-1 h-3"/>Download Recording</Button>
+                                 <Button variant="outline" size="xs" onClick={() => void downloadDataUriFile(finalCallArtifacts.audioUri!, `SupportInteraction_${userName || 'User'}.${finalCallArtifacts.audioUri!.startsWith('data:audio/wav') ? 'wav' : 'webm'}`)}><FileAudio className="mr-1 h-3"/>Download Recording</Button>
                              </div>
                         </div>
                     )}
@@ -1113,7 +1079,7 @@ export default function VoiceSupportAgentPage() {
                         <div>
                              <h4 className="text-md font-semibold">Score this Interaction</h4>
                              <p className="text-sm text-muted-foreground mb-2">Run AI analysis on the final transcript.</p>
-                             <Button onClick={handleScorePostCall} disabled={isScoringPostCall || !finalCallArtifacts.transcript}>
+                             <Button onClick={() => void handleScorePostCall()} disabled={isScoringPostCall || !finalCallArtifacts.transcript}>
                                 {isScoringPostCall ? <Loader2 className="mr-2 h-4 w-4 animate-spin"/> : <Star className="mr-2 h-4 w-4"/>}
                                 {isScoringPostCall ? "Scoring..." : "Run AI Scoring"}
                             </Button>

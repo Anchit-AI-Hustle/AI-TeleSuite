@@ -146,7 +146,13 @@ export function TelecallingWorkspace() {
     try {
       const res = await fetch('/api/dialer', { cache: 'no-store' });
       if (!res.ok) return;
-      const data = await res.json();
+      const data = (await res.json()) as {
+        dialers?: DialerConfig[];
+        agents?: AgentRosterRow[];
+        callLogs?: CallLogRow[];
+        prioritizedQueue?: PrioritizedQueueItem[];
+        agentLeaderboard?: AgentLeaderboardRow[];
+      };
       setDialers(data.dialers || []);
       setAgents(data.agents || []);
       setCallLogs(data.callLogs || []);
@@ -196,7 +202,7 @@ export function TelecallingWorkspace() {
           product: item.lead.product,
         }),
       });
-      const data = await res.json();
+      const data = (await res.json()) as { mode?: string; telUri?: string; error?: string };
       if (data.mode === 'dialer_api_connected') {
         toast({ title: 'Dialer Connected', description: `Calling ${item.lead.name} via configured dialer.` });
       } else if (data.mode === 'softphone_handoff' && data.telUri) {
@@ -236,7 +242,7 @@ export function TelecallingWorkspace() {
           callbackAt: callbackAt ? new Date(callbackAt).toISOString() : null,
         }),
       });
-      const data = await res.json();
+      const data = (await res.json()) as { error?: string };
       if (!res.ok) throw new Error(data.error || 'Failed to log call');
       setActiveLead(null);
       setCallTimerSec(0);
@@ -412,7 +418,7 @@ export function TelecallingWorkspace() {
               </CardHeader>
               <CardContent>
                 {activeLead ? (
-                  <form onSubmit={handleLogDisposition} className="space-y-4">
+                  <form onSubmit={(e) => void handleLogDisposition(e)} className="space-y-4">
                     <div className="rounded-md bg-muted/40 p-3 text-xs space-y-1">
                       <p className="font-semibold text-sm">{activeLead.lead.name}</p>
                       <p>{activeLead.lead.phone} · {activeLead.lead.product}</p>
@@ -602,7 +608,7 @@ export function TelecallingWorkspace() {
                 </CardDescription>
               </CardHeader>
               <CardContent>
-                <form onSubmit={handleSaveDialer} className="space-y-3">
+                <form onSubmit={(e) => void handleSaveDialer(e)} className="space-y-3">
                   <div className="space-y-1">
                     <Label>Dialer Connection Name</Label>
                     <Input
@@ -683,7 +689,7 @@ export function TelecallingWorkspace() {
                 </CardTitle>
               </CardHeader>
               <CardContent className="space-y-4">
-                <form onSubmit={handleSaveAgent} className="grid gap-3 sm:grid-cols-2">
+                <form onSubmit={(e) => void handleSaveAgent(e)} className="grid gap-3 sm:grid-cols-2">
                   <Input
                     required
                     placeholder="Agent Name"

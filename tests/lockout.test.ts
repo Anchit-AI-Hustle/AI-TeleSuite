@@ -12,7 +12,7 @@ import assert from 'node:assert/strict';
 import { memoryStore, upstashStore, claimCapped, capMessage, LOCK_MS } from '../src/lib/auth/lockout.ts';
 
 test('the cap lets five through, refuses the sixth, and says for how long', async () => {
-  let t = 1_000_000;
+  const t = 1_000_000;
   const store = memoryStore(() => t);
   for (let i = 1; i <= 5; i++) assert.deepEqual(await claimCapped(store, 'signup:1.2.3.4', 5), { ok: true }, `sign-up ${i}`);
   assert.deepEqual(await claimCapped(store, 'signup:1.2.3.4', 5), { ok: false, lockedUntil: t + LOCK_MS });
@@ -54,7 +54,7 @@ test('on Redis the sixth claim asks for the expiring lock, which is what clears 
     const isClaim = args[1].includes('INCR');
     return { ok: true, status: 200, json: async () => ({ result: isClaim ? [++tries, 0] : LOCK_MS }) };
   };
-  const store = upstashStore('https://redis.example', 'token', fake as never, () => 0);
+  const store = upstashStore('https://redis.example', 'token', fake, () => 0);
   for (let i = 0; i < 5; i++) assert.deepEqual(await claimCapped(store, 'signup:9.9.9.9', 5), { ok: true });
   assert.deepEqual(await claimCapped(store, 'signup:9.9.9.9', 5), { ok: false, lockedUntil: LOCK_MS });
   const last = calls.at(-1)!;

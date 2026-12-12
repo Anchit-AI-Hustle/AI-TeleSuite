@@ -148,7 +148,7 @@ export default function VoiceSalesDashboardPage() {
       ...activity,
       module: VOICE_SALES_MODULE,
       details: voiceDetails,
-    } as HistoricalSalesCallItem;
+    };
   }, []);
 
   useEffect(() => {
@@ -556,7 +556,7 @@ export default function VoiceSalesDashboardPage() {
                             results={selectedCall.details.finalScore}
                             fileName={`Simulated Call - ${selectedCall.details.input.userName}`}
                             agentName={selectedCall.details.input.agentName}
-                            product={selectedCall.product as Product}
+                            product={selectedCall.product}
                             isHistoricalView={true}
                         />
                      ) : (

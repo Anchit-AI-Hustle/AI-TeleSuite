@@ -380,7 +380,7 @@ export function CallScoringDashboardTable({ history, selectedIds, onSelectionCha
                         results={selectedItem.details.scoreOutput} 
                         fileName={selectedItem.details.fileName} 
                         agentName={selectedItem.agentName}
-                        product={selectedItem.product as Product}
+                        product={selectedItem.product}
                         audioDataUri={selectedItem.details.audioDataUri}
                         isHistoricalView={true} 
                     />

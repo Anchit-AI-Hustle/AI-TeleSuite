@@ -24,7 +24,7 @@ class AICache {
 
     const sortedKeys = Array.isArray(input)
       ? undefined
-      : Object.keys(input as Record<string, Json>).sort();
+      : Object.keys(input).sort();
     return JSON.stringify(input, sortedKeys);
   }
 

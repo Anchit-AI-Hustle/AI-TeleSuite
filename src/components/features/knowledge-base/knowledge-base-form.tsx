@@ -151,7 +151,7 @@ export function KnowledgeBaseForm({ onSingleEntrySubmit, onMultipleFilesSubmit }
         name: data.textEntryName, 
         textContent: data.textContent,
         product: data.product,
-        persona: data.persona as CustomerCohort,
+        persona: data.persona,
         category: data.category,
         isTextEntry: true,
       });

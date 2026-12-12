@@ -44,9 +44,9 @@ test('a demo visitor on a browser with real history gets sample calls and the re
   const real = JSON.stringify([{ id: 'real-1', module: 'Call Scoring' }]);
   const { store, attrs } = browser('ats_demo=1', { [REAL]: real });
   assert.equal(store.get(REAL), real);
-  const demo = JSON.parse(store.get(DEMO_PREFIX + REAL)!);
+  const demo = JSON.parse(store.get(DEMO_PREFIX + REAL)!) as Array<{ id: string }>;
   assert.ok(demo.length >= 8);
-  assert.ok(demo.every((a: { id: string }) => a.id.startsWith('demo-')));
+  assert.ok(demo.every((a) => a.id.startsWith('demo-')));
   assert.equal(attrs['data-demo'], '1');
 });
 

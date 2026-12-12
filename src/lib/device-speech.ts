@@ -224,6 +224,14 @@ export function warmUpDeviceSpeech(): void {
     if (synth.paused) {
       synth.resume();
     }
+    // Speak a silent prime utterance synchronously inside the click handler
+    // so Chromium/Safari preserves user activation across async LLM calls.
+    if (!synth.speaking && !synth.pending && typeof SpeechSynthesisUtterance !== 'undefined') {
+      const prime = new SpeechSynthesisUtterance(' ');
+      prime.volume = 0;
+      prime.rate = 10;
+      synth.speak(prime);
+    }
   } catch {
     // Ignore browser warmup failures
   }

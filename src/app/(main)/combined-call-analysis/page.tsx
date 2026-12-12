@@ -149,7 +149,7 @@ export default function CombinedCallAnalysisPage() {
       const normalizedScoreOutput: ScoreCallOutput = {
         ...rawScoreOutput,
         timestamp: rawScoreOutput.timestamp ?? activity.timestamp,
-      } as ScoreCallOutput;
+      };
 
       const stagedItem: StagedItem = {
         id: activity.id,

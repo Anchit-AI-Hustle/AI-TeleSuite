@@ -55,7 +55,7 @@ test('a PIN is exactly four numbers', () => {
   assert.equal(isPinShape('4827'), true);
   assert.equal(isPinShape('482'), false);
   assert.equal(isPinShape('48a7'), false);
-  assert.equal(isPinShape(4827 as unknown), false, 'a number is not a PIN; only the typed string is');
+  assert.equal(isPinShape(4827), false, 'a number is not a PIN; only the typed string is');
 });
 
 test('the PINs a thief tries first are refused at sign-up', () => {

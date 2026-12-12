@@ -1,5 +1,10 @@
+<<<<<<< Updated upstream
 import { GoogleGenerativeAI, type GenerativeModel, type Part, type ResponseSchema } from '@google/generative-ai';
 import type { ZodType } from 'zod';
+=======
+import { GoogleGenerativeAI, type GenerativeModel, type Part } from '@google/generative-ai';
+import type { ZodType, ZodTypeDef } from 'zod';
+>>>>>>> Stashed changes
 
 type PromptPart = { text: string } | { media: { url: string; contentType?: string } };
 
@@ -8,8 +13,12 @@ type GenerateOptions<TOutput = unknown> = {
   prompt: string | PromptPart[];
   output?: {
     format?: 'json' | 'text';
+<<<<<<< Updated upstream
     schema?: ZodType<TOutput, any, any>;
     responseSchema?: ResponseSchema;
+=======
+    schema?: ZodType<TOutput, ZodTypeDef, unknown>;
+>>>>>>> Stashed changes
   };
   config?: {
     temperature?: number;
@@ -19,14 +28,14 @@ type GenerateOptions<TOutput = unknown> = {
 
 type FlowConfig<I = unknown, O = unknown> = {
   name: string;
-  inputSchema?: ZodType<I, any, any>;
-  outputSchema?: ZodType<O, any, any>;
+  inputSchema?: ZodType<I, ZodTypeDef, unknown>;
+  outputSchema?: ZodType<O, ZodTypeDef, unknown>;
 };
 
 type PromptConfig<I extends TemplateContext, O = unknown> = {
   name: string;
-  input?: { schema?: ZodType<I, any, any> };
-  output?: { schema?: ZodType<O, any, any> };
+  input?: { schema?: ZodType<I, ZodTypeDef, unknown> };
+  output?: { schema?: ZodType<O, ZodTypeDef, unknown> };
   prompt: string | PromptPart[] | (( _input: I) => string | PromptPart[]);
   model: string;
   config?: { temperature?: number };
@@ -130,22 +139,62 @@ const renderTemplate = (template: string, context: TemplateContext): string => {
   return render(template, context);
 };
 
-const extractJson = (text: string): unknown => {
+export const extractJson = (text: string): unknown => {
   const trimmed = text.trim();
   if (!trimmed) {
     throw new Error('Model returned an empty response while JSON was expected.');
   }
+  const unfenced = trimmed
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/i, '')
+    .trim();
   try {
-    return JSON.parse(trimmed);
+    return JSON.parse(unfenced);
   } catch {
-    const first = trimmed.indexOf('{');
-    const last = trimmed.lastIndexOf('}');
-    if (first === -1 || last === -1 || last <= first) {
-      throw new Error('Unable to parse JSON from model output.');
+    const firstObj = unfenced.indexOf('{');
+    const lastObj = unfenced.lastIndexOf('}');
+    if (firstObj !== -1 && lastObj > firstObj) {
+      try {
+        return JSON.parse(unfenced.slice(firstObj, lastObj + 1));
+      } catch {
+        // Fall through to array extraction
+      }
     }
-    const slice = trimmed.slice(first, last + 1);
-    return JSON.parse(slice);
+    const firstArr = unfenced.indexOf('[');
+    const lastArr = unfenced.lastIndexOf(']');
+    if (firstArr !== -1 && lastArr > firstArr) {
+      return JSON.parse(unfenced.slice(firstArr, lastArr + 1));
+    }
+    throw new Error('Unable to parse JSON from model output.');
   }
+};
+
+export const coerceJsonForSchema = <TOutput>(parsed: unknown, schema: ZodType<TOutput, ZodTypeDef, unknown>): TOutput => {
+  const direct = schema.safeParse(parsed);
+  if (direct.success) {
+    return direct.data;
+  }
+
+  // Unwrap single-element array if model wrapped the object in [...]
+  if (Array.isArray(parsed) && parsed.length > 0 && isObject(parsed[0])) {
+    const unwrappedArr = schema.safeParse(parsed[0]);
+    if (unwrappedArr.success) {
+      return unwrappedArr.data;
+    }
+  }
+
+  // Unwrap single-key wrapper object (e.g. { "result": { ... } } or { "pitch": { ... } })
+  if (isObject(parsed)) {
+    const keys = Object.keys(parsed);
+    if (keys.length === 1 && isObject(parsed[keys[0]])) {
+      const unwrappedObj = schema.safeParse(parsed[keys[0]]);
+      if (unwrappedObj.success) {
+        return unwrappedObj.data;
+      }
+    }
+  }
+
+  throw new Error(`Model output did not match expected schema: ${direct.error.message}`);
 };
 
 const partFromPrompt = (part: PromptPart): Part => {
@@ -242,11 +291,7 @@ class GoogleAIClient {
     if (wantsJson) {
       parsed = extractJson(text);
       if (options.output?.schema) {
-        const result = options.output.schema.safeParse(parsed);
-        if (!result.success) {
-          throw new Error(`Model output did not match expected schema: ${result.error.message}`);
-        }
-        parsed = result.data;
+        parsed = coerceJsonForSchema(parsed, options.output.schema);
       }
     }
 
@@ -258,10 +303,10 @@ class GoogleAIClient {
 
   defineFlow<I = unknown, O = unknown>(config: FlowConfig<I, O>, handler: (_input: I) => Promise<O>) {
     return async (input: I): Promise<O> => {
-      const validatedInput: I = config.inputSchema ? (config.inputSchema.parse(input) as I) : input;
+      const validatedInput: I = config.inputSchema ? (config.inputSchema.parse(input)) : input;
       const result = await handler(validatedInput);
       if (config.outputSchema) {
-        return config.outputSchema.parse(result) as O;
+        return config.outputSchema.parse(result);
       }
       return result;
     };
@@ -269,7 +314,7 @@ class GoogleAIClient {
 
   definePrompt<I extends TemplateContext = TemplateContext, O = unknown>(config: PromptConfig<I, O>) {
     return async (input: I): Promise<{ output: O }> => {
-      const validatedInput: I = config.input?.schema ? (config.input.schema.parse(input) as I) : input;
+      const validatedInput: I = config.input?.schema ? (config.input.schema.parse(input)) : input;
       const serializableInput = cloneForTemplate(validatedInput);
       const promptPayload =
         typeof config.prompt === 'function'

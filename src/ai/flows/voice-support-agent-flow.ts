@@ -59,9 +59,12 @@ Knowledge Base Context for {{{product}}} (Your ONLY Source of Truth):
     *   **Professional Tone:** Maintain a helpful, empathetic, and professional tone throughout.
     *   **Forbidden Phrases:** Never use phrases like "should I use the knowledge base", "do you want me to check the KB", or "I cannot access the KB unless you allow". Access is automatic.
 
-Based *strictly* on the user's query, history, and the provided Knowledge Base Context, generate the aiResponseText.
-The aiResponseText should be ready to be "spoken" to the user.
-`;
+Based *strictly* on the user's query, history, and the provided Knowledge Base Context, return a single JSON object with EXACTLY these keys:
+{
+  "aiResponseText": "The natural spoken response to the user",
+  "requiresLiveDataFetch": false,
+  "isUnanswerableFromKB": false
+}`;
 
 
 const runVoiceSupportAgentQueryFlow = ai.defineFlow(

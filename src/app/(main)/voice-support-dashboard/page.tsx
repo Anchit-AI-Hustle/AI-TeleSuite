@@ -448,10 +448,10 @@ export default function VoiceSupportDashboardPage() {
                      )}
                      {selectedInteraction.details.finalScore && (
                         <CallScoringResultsCard 
-                            results={selectedInteraction.details.finalScore as ScoreCallOutput}
+                            results={selectedInteraction.details.finalScore}
                             fileName={`Simulated Call - ${selectedInteraction.details.flowInput.userName}`}
                             agentName={selectedInteraction.details.flowInput.agentName}
-                            product={selectedInteraction.product as Product}
+                            product={selectedInteraction.product}
                             isHistoricalView={true}
                         />
                      )}

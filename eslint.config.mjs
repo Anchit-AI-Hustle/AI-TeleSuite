@@ -6,7 +6,7 @@ import next from "@next/eslint-plugin-next";
 import globals from "globals";
 
 export default [
-  { ignores: ["dist/**", ".vercel/**", "coverage/**", ".next/**", "node_modules/**", "next-env.d.ts", "scripts/**", "demonstration.js"] },
+  { ignores: ["dist/**", ".vercel/**", "coverage/**", ".next/**", ".open-next/**", ".wrangler/**", "node_modules/**", "next-env.d.ts", "scripts/**", "demonstration.js"] },
 
   js.configs.recommended,
 
@@ -46,5 +46,12 @@ export default [
       // Next.js best practices
       "@next/next/no-html-link-for-pages": "off"
     }
-  }
+  },
+  {
+    files: ["tests/**/*.test.ts"],
+    rules: {
+      "@typescript-eslint/no-floating-promises": "off",
+      "@typescript-eslint/require-await": "off",
+    },
+  },
 ];

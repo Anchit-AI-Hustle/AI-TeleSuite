@@ -152,7 +152,7 @@ describe('Sales Intelligence Layer Safeguards', () => {
       ],
     };
 
-    const res = validateProductOffers(product as never, Date.parse('2026-12-11T00:00:00.000Z'));
+    const res = validateProductOffers(product, Date.parse('2026-12-11T00:00:00.000Z'));
     assert.equal(res.approvedOffers.length, 1);
     assert.equal(res.approvedOffers[0].code, 'ET-ACTIVE');
     assert.equal(res.blockedOffers.length, 2);

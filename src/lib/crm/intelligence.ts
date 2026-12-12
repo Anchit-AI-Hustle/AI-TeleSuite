@@ -244,7 +244,7 @@ export function detectOperationalAnomalies(params: {
   const missingInfoIds: string[] = [];
   for (const l of activeLeads) {
     if (['won', 'lost', 'opted-out'].includes(l.stage)) continue;
-    const d = (l.details || {}) as Record<string, unknown>;
+    const d = (l.details || {});
     const hasCohort = typeof d.cohort === 'string' && d.cohort.trim().length > 0;
     const hasLangOrCity =
       (typeof d.language === 'string' && d.language.trim().length > 0) ||
@@ -408,7 +408,7 @@ export function computeClosedLoopMetrics(params: {
 
   for (const ev of events) {
     if (ev.lead_id && !consentedLeadIds.has(ev.lead_id)) continue;
-    const d = (ev.detail || {}) as Record<string, unknown>;
+    const d = (ev.detail || {});
     const amt = Number(d.amount || 0);
     if (ev.kind === 'order' || d.eventType === 'order') {
       ordersCount++;
@@ -430,7 +430,7 @@ export function computeClosedLoopMetrics(params: {
     if (Number.isFinite(score) && score > 0) {
       totalScored++;
       scoreSum += score;
-      const analysis = (job.analysis_json || {}) as Record<string, unknown>;
+      const analysis = (job.analysis_json || {});
       if (Boolean(analysis.needsQaReview) || score < 6) {
         needsReviewCount++;
       }

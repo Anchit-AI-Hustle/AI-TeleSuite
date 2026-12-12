@@ -217,7 +217,7 @@ export async function POST(req: NextRequest) {
 
     let effective = {
       name: v.name,
-      dbType: v.dbType as ExternalDbType,
+      dbType: v.dbType,
       connectionUrl: v.connectionUrl,
       apiKey: v.apiKey,
       tableOrEndpoint: v.tableOrEndpoint,
@@ -225,7 +225,7 @@ export async function POST(req: NextRequest) {
       dataPath: v.dataPath,
       dbSchema: v.dbSchema,
       apiKeyHeader: v.apiKeyHeader,
-      columnMapping: v.columnMapping as ColumnMapping,
+      columnMapping: v.columnMapping,
       product: v.product,
       defaultSource: v.defaultSource,
       limit: v.limit,

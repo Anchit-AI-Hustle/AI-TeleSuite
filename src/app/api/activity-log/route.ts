@@ -23,7 +23,7 @@ export async function GET(req: NextRequest) {
       agentName: r.agent_name ? String(r.agent_name) : undefined,
       module: String(r.module),
       product: String(r.product || 'General'),
-      details: (r.details ?? {}) as ActivityLogEntry['details'],
+      details: (r.details ?? {}),
     }));
 
     return NextResponse.json({ ok: true, activities });
