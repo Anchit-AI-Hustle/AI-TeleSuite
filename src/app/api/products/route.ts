@@ -1,5 +1,4 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { clientKey, rateLimit, rateLimited } from '@/lib/rate-limit';
 import { neon } from '@neondatabase/serverless';
 import { z } from 'zod';
 import { SESSION_COOKIE, sessionSecret, verifySessionToken } from '@/lib/auth/session';
@@ -75,9 +74,6 @@ function reply(data: unknown, status = 200) {
 }
 
 export async function GET(req: NextRequest) {
-  const _rl = rateLimit(clientKey(req, 'products'), 60, 60_000);
-  if (!_rl.ok) return rateLimited(_rl.retryAfter);
-
   const owner = await access(req);
   if (!owner) return reply({ error: 'Sign in required' }, 401);
 
