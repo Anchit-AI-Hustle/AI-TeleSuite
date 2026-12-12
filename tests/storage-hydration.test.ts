@@ -1,5 +1,9 @@
 import assert from 'node:assert/strict';
 import * as nodeModule from 'node:module';
+<<<<<<< HEAD
+=======
+
+>>>>>>> 98641dab8d224091cdc8a90337796366622a406f
 // `registerHooks` landed in Node 22.15 and is not in every @types/node this repo
 // can resolve, so its shape is declared here rather than imported. The guard
 // below skips the test on a Node without it instead of failing the type check.

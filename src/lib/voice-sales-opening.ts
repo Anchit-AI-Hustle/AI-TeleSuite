@@ -1,6 +1,4 @@
-export function getVoiceSalesLanguage(voiceId: string): 'en' | 'hi' {
-  return voiceId.startsWith('hi-') ? 'hi' : 'en';
-}
+export { getVoiceLanguage as getVoiceSalesLanguage } from './voice-profile.ts';
 
 export function buildVoiceSalesOpening({
   agentName,

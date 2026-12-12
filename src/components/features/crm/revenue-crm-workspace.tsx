@@ -105,6 +105,7 @@ interface Customer360Details {
   opportunities: Array<{ id: string; title: string; stage: string; currency: string; deal_value: string }>;
   tasks: Array<{ id: string; title: string; status: string }>;
   error?: string;
+<<<<<<< HEAD
 }
 
 interface CrmApiResponse {
@@ -116,10 +117,12 @@ interface CrmApiResponse {
   events?: Array<Record<string, unknown>>;
   anomalies?: DataQualityAnomaly[];
   config?: AlertConfig;
+=======
+>>>>>>> 98641dab8d224091cdc8a90337796366622a406f
 }
 
-async function readJson<T = Record<string, unknown>>(res: Response): Promise<T> {
-  return (await res.json()) as T;
+async function readJson<T = Record<string, unknown>>(response: Response): Promise<T> {
+  return await response.json() as T;
 }
 
 function str(value: unknown, fallback = ''): string {
@@ -221,7 +224,18 @@ export function RevenueCrmWorkspace() {
       const path = section === 'leads' ? '/api/revenue-crm' : section === 'details' ? '/api/crm-360?includeMetrics=false' : '/api/crm-alerts';
       const response = await fetch(path, {cache:'no-store',signal:AbortSignal.any([controller.signal, AbortSignal.timeout(20000)])});
       if (!response.ok) throw new Error(`Unable to load ${section} (HTTP ${response.status}). Use Refresh to retry.`);
+<<<<<<< HEAD
       const data = await readJson<CrmApiResponse>(response);
+=======
+      const data = await response.json() as {
+        leads?: Lead[];
+        accounts?: Array<Record<string, unknown>>;
+        opportunities?: Array<Record<string, unknown>>;
+        tasks?: Array<Record<string, unknown>>;
+        anomalies?: DataQualityAnomaly[];
+        config?: AlertConfig;
+      };
+>>>>>>> 98641dab8d224091cdc8a90337796366622a406f
       if (controller.signal.aborted) return;
       if (section === 'leads') {
         setLeads(data.leads || []);
@@ -871,7 +885,10 @@ export function RevenueCrmWorkspace() {
     [leads, product, filterStage, search]
   );
 
+<<<<<<< HEAD
 
+=======
+>>>>>>> 98641dab8d224091cdc8a90337796366622a406f
   const crossSellSuggestions = useMemo(() => {
     if (!selectedLead360 || !profile || profile.error) return [];
     const activeSubs = profile.subscriptions
@@ -1257,7 +1274,10 @@ export function RevenueCrmWorkspace() {
                         </form>
                       </div>
 
+<<<<<<< HEAD
 
+=======
+>>>>>>> 98641dab8d224091cdc8a90337796366622a406f
                       <div className="rounded-lg border p-4 space-y-2">
                         <h4 className="font-semibold text-sm">Interaction Timeline</h4>
                         <div className="max-h-60 overflow-y-auto space-y-2 text-xs">

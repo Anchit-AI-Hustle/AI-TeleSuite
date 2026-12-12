@@ -59,12 +59,9 @@ Knowledge Base Context for {{{product}}} (Your ONLY Source of Truth):
     *   **Professional Tone:** Maintain a helpful, empathetic, and professional tone throughout.
     *   **Forbidden Phrases:** Never use phrases like "should I use the knowledge base", "do you want me to check the KB", or "I cannot access the KB unless you allow". Access is automatic.
 
-Based *strictly* on the user's query, history, and the provided Knowledge Base Context, return a single JSON object with EXACTLY these keys:
-{
-  "aiResponseText": "The natural spoken response to the user",
-  "requiresLiveDataFetch": false,
-  "isUnanswerableFromKB": false
-}`;
+Based *strictly* on the user's query, history, and the provided Knowledge Base Context, return one JSON object with an aiResponseText string and the requiresLiveDataFetch and isUnanswerableFromKB boolean fields.
+Write aiResponseText in {{{replyLanguage}}}, ready to speak aloud.
+`;
 
 
 const runVoiceSupportAgentQueryFlow = ai.defineFlow(
@@ -99,7 +96,8 @@ const runVoiceSupportAgentQueryFlow = ai.defineFlow(
           .replace(/\{\{\{userQuery\}\}\}/g, flowInput.userQuery)
           .replace(/\{\{\{conversationHistory\}\}\}/g, JSON.stringify(recentHistory))
           .replace(/\{\{\{knowledgeBaseContext\}\}\}/g, compactKb)
-          .replace(/\{\{\{brandUrl\}\}\}/g, flowInput.brandUrl || '');
+          .replace(/\{\{\{brandUrl\}\}\}/g, flowInput.brandUrl || '')
+          .replace('{{{replyLanguage}}}', flowInput.language === 'hi' ? 'Hindi using Devanagari script' : 'English');
         try {
           const { output } = await ai.generate({
             model: AI_MODELS.COST_EFFICIENT,
@@ -128,7 +126,9 @@ const runVoiceSupportAgentQueryFlow = ai.defineFlow(
 
       if (promptResponse.requiresLiveDataFetch || promptResponse.isUnanswerableFromKB) {
           if (!aiResponseText.toLowerCase().includes("human") && !aiResponseText.toLowerCase().includes("team member") && !aiResponseText.toLowerCase().includes("connect you")) {
-              aiResponseText += `\n\nWould you like me to connect you with a team member for further assistance with this?`;
+              aiResponseText += flowInput.language === 'hi'
+                ? '\n\nक्या आप हमारी सहायता टीम से बात करना चाहेंगे?'
+                : '\n\nWould you like me to connect you with a team member for further assistance?';
           }
           escalationSuggested = true;
       }

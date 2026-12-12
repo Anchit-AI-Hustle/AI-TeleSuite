@@ -17,6 +17,7 @@ const turnActions = [
   'ACKNOWLEDGE_AND_WAIT',
 ] as const;
 
+<<<<<<< HEAD
 const UnifiedVoiceTurnSchema = z.preprocess(
   (raw) => {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return raw;
@@ -31,6 +32,12 @@ const UnifiedVoiceTurnSchema = z.preprocess(
     spokenResponse: z.string().trim().min(1).max(600),
   })
 );
+=======
+const UnifiedVoiceTurnSchema = z.object({
+  action: z.enum(turnActions),
+  spokenResponse: z.string().trim().min(1).max(600),
+});
+>>>>>>> 98641dab8d224091cdc8a90337796366622a406f
 
 const modelResponseSchema: ResponseSchema = {
   type: SchemaType.OBJECT,
@@ -203,7 +210,11 @@ const runVoiceSalesAgentTurnFlow = ai.defineFlow(
         return response;
       }
 
+<<<<<<< HEAD
       throw new Error(`Invalid action received by the flow: ${String(action)}.`);
+=======
+      throw new Error(`Invalid action received by the flow: ${action}.`);
+>>>>>>> 98641dab8d224091cdc8a90337796366622a406f
     } catch {
       response.errorMessage = 'The voice agent could not answer this turn. Please try again.';
       response.nextExpectedAction = 'USER_RESPONSE';

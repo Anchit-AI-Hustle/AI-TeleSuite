@@ -428,6 +428,7 @@ export type VoiceSalesAgentFlowOutput = z.infer<typeof VoiceSalesAgentFlowOutput
 
 export const VoiceSupportAgentFlowInputSchema = z.object({
   product: z.string(),
+  language: z.enum(['en', 'hi']).optional(),
   agentName: z.string().optional().describe("Name of the AI agent (for dialogue)."),
   userName: z.string().optional().describe("Name of the user/customer (for dialogue)."),
   userQuery: z.string().min(1, "User query text must be provided."),
@@ -586,6 +587,7 @@ export interface VoiceSalesAgentActivityDetails {
     selectedKbIds?: string[];
   };
   finalScore?: Partial<ScoreCallOutput>;
+  review?: import('../lib/transcript/voice-call-review').VoiceCallReview;
   lastCallFeedbackContext?: string;
   fullTranscriptText?: string;
   fullConversation?: ConversationTurn[];
@@ -605,7 +607,8 @@ export interface VoiceSupportAgentActivityDetails {
   fullCallAudioDataUri?: string;
   recordingScope?: 'full' | 'customer_mic_only';
   finalScore?: Partial<ScoreCallOutput>;
-  status?: 'In Progress' | 'Completed' | 'Error' | 'Completed (Reset)' | 'Completed (Page Unloaded)';
+  review?: import('../lib/transcript/voice-call-review').VoiceCallReview;
+  status?: 'In Progress' | 'Completed' | 'Error' | 'Completed (Reset)' | 'Completed (Page Unloaded)' | 'Processing Audio';
   error?: string;
 }
 

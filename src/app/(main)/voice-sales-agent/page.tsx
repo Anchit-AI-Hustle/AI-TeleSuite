@@ -20,14 +20,15 @@ import { useActivityLogger } from '@/hooks/use-activity-logger';
 import { useKnowledgeBase } from '@/hooks/use-knowledge-base';
 import { useWhisper } from '@/hooks/useWhisper';
 import { useProductContext } from '@/hooks/useProductContext';
-import { GOOGLE_PRESET_VOICES, SAMPLE_TEXT } from '@/hooks/use-voice-samples';
+import { useAgentVoiceOptions } from '@/hooks/use-agent-voice-options';
+import { getVoiceLanguage, getVoiceLocale, getVoicePreviewText } from '@/lib/voice-profile';
 import { synthesizeSpeechOnClient, cancelCurrentSynthesis } from '@/lib/tts-client';
-import { synthesizeOrSpeak, cancelDeviceSpeech, warmUpDeviceSpeech, isCloudTtsAvailable } from '@/lib/device-speech';
-import { assessTranscriptForScoring } from '@/lib/transcript/scoring-eligibility';
+import { synthesizeOrSpeak, cancelDeviceSpeech, warmUpDeviceSpeech } from '@/lib/device-speech';
+import { prepareVoiceCallReview, scoreVoiceCall } from '@/lib/transcript/voice-call-review';
 import { formatTranscriptSegments } from '@/lib/transcript-utils';
 import { buildProductKnowledgeBaseContext } from '@/lib/knowledge-base-context';
 import { downloadDataUriFile } from '@/lib/export';
-import { buildVoiceSalesOpening, getVoiceSalesLanguage } from '@/lib/voice-sales-opening';
+import { buildVoiceSalesOpening } from '@/lib/voice-sales-opening';
 import { useAppVersion } from '@/context/app-version-context';
 
 import {
@@ -67,7 +68,10 @@ const PostCallReview = dynamic<PostCallReviewProps>(
   }
 );
 
+<<<<<<< HEAD
 
+=======
+>>>>>>> 98641dab8d224091cdc8a90337796366622a406f
 const mapSpeakerToRole = (speaker: ConversationTurn['speaker']): 'AGENT' | 'USER' =>
   speaker === 'AI' ? 'AGENT' : 'USER';
 
@@ -141,7 +145,7 @@ export default function VoiceSalesAgentPage() {
   const { appVersion } = useAppVersion();
   const isOpenSourceVersion = appVersion === 'open-source';
 
-  const [selectedVoiceId, setSelectedVoiceId] = useState<string>(GOOGLE_PRESET_VOICES[0].id);
+  const { options: voiceOptions, selectedVoiceId, setVoice: setSelectedVoiceId, loading: voicesLoading, canUseVoice } = useAgentVoiceOptions();
   const isCallInProgress = callState !== 'CONFIGURING' && callState !== 'IDLE' && callState !== 'ENDED';
   const canRecordCalls =
     supportsMediaRecorder &&
@@ -378,7 +382,6 @@ export default function VoiceSalesAgentPage() {
 
   useEffect(() => {
     setIsClient(true);
-    void isCloudTtsAvailable();
   }, []);
 
   const cancelAudio = useCallback(() => {
@@ -484,6 +487,7 @@ export default function VoiceSalesAgentPage() {
     }, []);
 
   const { isRecording, startRecording, stopRecording } = useWhisper({
+    language: getVoiceLocale(selectedVoiceId),
     onTranscriptionComplete: onTranscriptionComplete,
     onTranscribe: onTranscribe,
     silenceTimeout: SILENCE_TIMEOUT_MS,
@@ -575,7 +579,7 @@ export default function VoiceSalesAgentPage() {
     } catch (error: unknown) {
       if (signal.aborted || shouldIgnorePlaybackError(error)) return;
       console.error('Voice sales speech synthesis failed', error);
-      setError('The agent’s reply is in the conversation log. Audio is unavailable right now.');
+      setError(getErrorMessage(error).startsWith('The selected') ? getErrorMessage(error) : 'Audio is unavailable. You can read the agent’s reply in the conversation log.');
       if (callStateRef.current === 'AI_SPEAKING' || callStateRef.current === 'PROCESSING') {
         setCallState('LISTENING');
       }
@@ -593,7 +597,10 @@ export default function VoiceSalesAgentPage() {
     callStateRef.current = 'PROCESSING';
     setCallState('PROCESSING');
     setError(null);
+<<<<<<< HEAD
 
+=======
+>>>>>>> 98641dab8d224091cdc8a90337796366622a406f
 
     if (isOpenSourceVersion) {
       try {
@@ -626,7 +633,7 @@ export default function VoiceSalesAgentPage() {
         customerCohort: selectedCohort, agentName, userName,
         knowledgeBaseContext: kbContext,
         conversationHistory: currentConversation, currentPitchState: null,
-        language: getVoiceSalesLanguage(selectedVoiceId),
+        language: getVoiceLanguage(selectedVoiceId),
         currentUserInputText: userInputText,
         inactivityCounter: inactivityCounter.current,
         brandUrl: productInfo.brandUrl,
@@ -673,7 +680,7 @@ export default function VoiceSalesAgentPage() {
     } catch {
       if (signal.aborted) return;
       const message = 'The voice agent could not respond. Please repeat your question.';
-      const spokenRecovery = getVoiceSalesLanguage(selectedVoiceId) === 'hi'
+      const spokenRecovery = getVoiceLanguage(selectedVoiceId) === 'hi'
         ? 'मैं अभी जवाब नहीं दे पाया। क्या आप अपना सवाल दोहरा सकते हैं?'
         : 'I couldn’t answer just now. Could you repeat your question?';
       setError(message);
@@ -690,91 +697,22 @@ export default function VoiceSalesAgentPage() {
 
   processAgentTurnRef.current = processAgentTurn;
 
-  const handleScorePostCall = useCallback(async ({ transcript, audioDataUri, transcriptAccuracy, turns }: { transcript: string; audioDataUri?: string; transcriptAccuracy?: string; turns?: ConversationTurn[]; }) => {
-    const assessment = assessTranscriptForScoring(transcript, turns);
-    if (!selectedProduct || !assessment.scoreable) {
-      console.warn('VoiceAgent: Skipping scoring -', assessment.reason);
-      setFinalCallArtifacts(prev => prev
-        ? { ...prev, scoringStatus: 'incomplete', scoringMessage: assessment.reason }
-        : { transcript: assessment.normalizedTranscript || transcript, transcriptAccuracy, audioUri: audioDataUri, recordingScope: recordingScopeRef.current, scoringStatus: 'incomplete', scoringMessage: assessment.reason }
-      );
-      toast({ title: "Interaction incomplete", description: assessment.reason });
-      return;
+  const handleScorePostCall = useCallback(async (id: string, transcript: string, retry = false) => {
+    if (!selectedProduct) return;
+    if (retry) {
+      const pending = prepareVoiceCallReview(transcript).review;
+      setFinalCallArtifacts(prev => prev ? { ...prev, review: pending } : prev);
+      updateActivity(id, { review: pending });
     }
-
-    try {
-        const productData = getProductByName(selectedProduct);
-        if(!productData) throw new Error("Product details not found for scoring.");
-
-        const productContext = (() => {
-          // Check if we have a valid cached context
-          const cache = kbContextCacheRef.current;
-          const currentFilesHash = productKbFiles.map(f => `${f.id}-${f.name}-${f.product}-${f.category}`).join('|');
-          if (cache && 
-              cache.filesHash === currentFilesHash && 
-              cache.productName === productData.name && 
-              cache.cohort === (selectedCohort || '')) {
-            return cache.context;
-          }
-          
-          // Generate new context and cache it
-          const newContext = buildProductKnowledgeBaseContext(productKbFiles, productData, {
-            customerCohort: selectedCohort,
-            maxLength: 10000,
-          });
-          kbContextCacheRef.current = {
-            filesHash: currentFilesHash,
-            productName: productData.name,
-            cohort: selectedCohort || '',
-            context: newContext
-          };
-          return newContext;
-        })();
-
-        const response = await fetch('/api/call-scoring', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            product: selectedProduct,
-            agentName,
-            audioDataUri: recordingScopeRef.current === 'full' ? audioDataUri : undefined,
-            transcriptOverride: assessment.normalizedTranscript,
-            productContext,
-            brandUrl: productData.brandUrl,
-          }),
-        });
-        if (!response.ok) {
-          const errBody = await response.json().catch(() => null) as { error?: string; code?: string } | null;
-          if (response.status === 422 || errBody?.code === 'INCOMPLETE_INTERACTION') {
-            const msg = errBody?.error || assessment.reason;
-            setFinalCallArtifacts(prev => prev ? { ...prev, scoringStatus: 'incomplete', scoringMessage: msg } : null);
-            toast({ title: 'Interaction incomplete', description: msg });
-            return;
-          }
-          throw new Error(errBody?.error || `API request failed: ${response.statusText}`);
-        }
-        const scoreOutput = (await response.json()) as import('@/types').ScoreCallOutput;
-
-        setFinalCallArtifacts(prev => prev
-          ? { ...prev, transcript: assessment.normalizedTranscript, transcriptAccuracy, audioUri: audioDataUri, recordingScope: recordingScopeRef.current, score: scoreOutput, scoringStatus: 'complete' }
-          : { transcript: assessment.normalizedTranscript, transcriptAccuracy, audioUri: audioDataUri, recordingScope: recordingScopeRef.current, score: scoreOutput, scoringStatus: 'complete' }
-        );
-
-        if (currentActivityId.current) {
-          const existingActivity = activities.find(a => a.id === currentActivityId.current);
-          if (existingActivity) {
-            updateActivity(currentActivityId.current, { ...(typeof existingActivity.details === 'object' && existingActivity.details !== null ? existingActivity.details : {}), finalScore: scoreOutput });
-          }
-        }
-        toast({ title: "Scoring Complete!", description: "The call has been scored successfully."});
-    } catch (error: unknown) {
-        const msg = getErrorMessage(error);
-        setFinalCallArtifacts(prev => prev ? { ...prev, scoringStatus: 'error', scoringMessage: msg } : null);
-        toast({ variant: 'destructive', title: "Scoring Failed", description: msg });
+    const result = await scoreVoiceCall(transcript, {
+      product: selectedProduct, agentName, brandUrl: productInfo?.brandUrl,
+      productContext: getCachedKnowledgeContext(),
+    });
+    updateActivity(id, { review: result.review, ...(result.score ? { finalScore: result.score } : {}) });
+    if (currentActivityId.current === id) {
+      setFinalCallArtifacts(prev => prev ? { ...prev, review: result.review, score: result.score } : prev);
     }
-  }, [selectedProduct, selectedCohort, getProductByName, productKbFiles, agentName, updateActivity, toast, activities]);
+  }, [selectedProduct, agentName, productInfo, getCachedKnowledgeContext, updateActivity]);
 
   const handleEndInteraction = useCallback(async (status: 'Completed' | 'Completed (Page Unloaded)' = 'Completed') => {
     const interaction = interactionRef.current;
@@ -785,7 +723,8 @@ export default function VoiceSalesAgentPage() {
     cancelAudio();
     setCallState("PROCESSING");
 
-    if (!currentActivityId.current) {
+    const activityId = currentActivityId.current;
+    if (!activityId) {
       await stopRecordingGraph().catch(() => {});
       interactionRef.current = null;
       setError(null);
@@ -793,6 +732,7 @@ export default function VoiceSalesAgentPage() {
       return;
     }
 
+    updateActivity(activityId, { status: 'Processing Audio' });
     const finalConversation = conversationRef.current.filter(turn => !turn.isLive);
     let audioDataUri: string | undefined;
     let transcriptAccuracy: string | undefined;
@@ -828,12 +768,13 @@ export default function VoiceSalesAgentPage() {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ audioDataUri }),
+          signal: AbortSignal.timeout(15000),
         });
         if (response.ok) {
           const transcription = (await response.json()) as TranscriptionOutput;
           // Use standard formatting utility
           const diarizedTranscript = formatTranscriptSegments(transcription);
-          if (diarizedTranscript) {
+          if (diarizedTranscript && prepareVoiceCallReview(diarizedTranscript).review.status === 'pending') {
             transcriptText = diarizedTranscript;
           }
           transcriptAccuracy = "Completed";
@@ -843,49 +784,26 @@ export default function VoiceSalesAgentPage() {
       }
     }
 
+    const { assessment, review } = prepareVoiceCallReview(transcriptText, finalConversation);
     setFinalCallArtifacts({
-      transcript: transcriptText,
-      transcriptAccuracy,
-      audioUri: audioDataUri,
-      recordingScope: recordingScopeRef.current,
-      scoringStatus: status === 'Completed' ? 'pending' : undefined,
+      transcript: transcriptText, transcriptAccuracy, audioUri: audioDataUri,
+      recordingScope: recordingScopeRef.current, review,
     });
-
-    if (currentActivityId.current) {
-        const existingActivity = activities.find(a => a.id === currentActivityId.current);
-        if(existingActivity) {
-          updateActivity(currentActivityId.current, {
-            ...(typeof existingActivity.details === 'object' && existingActivity.details !== null ? existingActivity.details : {}),
-            status,
-            fullTranscriptText: transcriptText,
-            fullConversation: finalConversation,
-            fullCallAudioDataUri: audioDataUri,
-            recordingScope: recordingScopeRef.current,
-            selectedKbIds: productKbFiles.map(f => f.id)
-          });
-        }
-    }
-
+    updateActivity(activityId, {
+      status, review, fullTranscriptText: transcriptText, fullConversation: finalConversation,
+      fullCallAudioDataUri: audioDataUri, recordingScope: recordingScopeRef.current,
+      selectedKbIds: productKbFiles.map(file => file.id),
+    });
     interactionRef.current = null;
-    setCallState("ENDED");
+    setCallState('ENDED');
 
-    if (status === 'Completed') {
-      // Small delay to ensure all state is settled before scoring
-      setTimeout(() => {
-        void handleScorePostCall({ transcript: transcriptText, audioDataUri, transcriptAccuracy, turns: finalConversation });
-      }, 100);
-    }
-  }, [stopRecording, cancelAudio, stopRecordingGraph, blobToDataUri, toast, activities, updateActivity, productKbFiles, handleScorePostCall]);
-
-  useEffect(() => {
-    handleEndInteractionRef.current = handleEndInteraction;
-  }, [handleEndInteraction]);
-
+    if (review.status === 'pending') void handleScorePostCall(activityId, assessment.normalizedTranscript);
+  }, [stopRecording, cancelAudio, stopRecordingGraph, blobToDataUri, toast, updateActivity, productKbFiles, handleScorePostCall]);
 
   handleEndInteractionRef.current = handleEndInteraction;
 
   const handleStartConversation = useCallback(async () => {
-    if (interactionRef.current) return;
+    if (interactionRef.current || !canUseVoice || isVoicePreviewPlaying) return;
     if (!userName.trim() || !agentName.trim() || !selectedProduct || !selectedCohort || !productInfo) {
       toast({ variant: "destructive", title: "Missing Info", description: "Agent Name, Customer Name, Product, and Cohort are required." });
       return;
@@ -899,6 +817,7 @@ export default function VoiceSalesAgentPage() {
       return;
     }
 
+    setSelectedVoiceId(selectedVoiceId);
     const interaction = new AbortController();
     interactionRef.current = interaction;
     setError(null);
@@ -942,7 +861,7 @@ export default function VoiceSalesAgentPage() {
       const openingText = buildVoiceSalesOpening({
         agentName, userName, brandName: productInfo.brandName,
         productDisplayName: productInfo.displayName,
-        language: getVoiceSalesLanguage(selectedVoiceId),
+        language: getVoiceLanguage(selectedVoiceId),
       });
       const opening: ConversationTurn = {
         id: `ai-${Date.now()}`,
@@ -966,7 +885,7 @@ export default function VoiceSalesAgentPage() {
         setCallState('CONFIGURING');
       }
     }
-  }, [userName, agentName, selectedProduct, productInfo, selectedCohort, selectedVoiceId, selectedSalesPlan, selectedSpecialConfig, offerDetails, logActivity, toast, productKbFiles, synthesizeAndPlay, setupRecordingGraph, stopRecordingGraph, canRecordCalls, isOpenSourceVersion]);
+  }, [userName, agentName, selectedProduct, productInfo, selectedCohort, selectedVoiceId, selectedSalesPlan, selectedSpecialConfig, offerDetails, logActivity, toast, productKbFiles, synthesizeAndPlay, setupRecordingGraph, stopRecordingGraph, canRecordCalls, isOpenSourceVersion, canUseVoice, isVoicePreviewPlaying, setSelectedVoiceId]);
 
   const handlePreviewVoice = useCallback(async () => {
       const player = new Audio();
@@ -980,7 +899,7 @@ export default function VoiceSalesAgentPage() {
       setIsVoicePreviewPlaying(true);
       warmUpDeviceSpeech();
       try {
-        const textToSynthesize = SAMPLE_TEXT.replace(/\bET\b/g, 'E T');
+        const textToSynthesize = getVoicePreviewText(selectedVoiceId);
         const result = await synthesizeOrSpeak({ text: textToSynthesize, voice: selectedVoiceId }, synthesizeSpeechOnClient);
         if (result.mode === 'device') {
           setIsVoicePreviewPlaying(false);
@@ -1003,7 +922,7 @@ export default function VoiceSalesAgentPage() {
   }, [selectedVoiceId, toast]);
 
   const handleReset = useCallback(async () => {
-    if (currentActivityId.current && callStateRef.current !== 'CONFIGURING') {
+    if (currentActivityId.current && callStateRef.current !== 'CONFIGURING' && callStateRef.current !== 'ENDED') {
         const finalConversation = Array.isArray(conversation) ? conversation : [];
         const existingActivity = activities.find(a => a.id === currentActivityId.current);
         if(existingActivity) {
@@ -1197,11 +1116,11 @@ export default function VoiceSalesAgentPage() {
                          <div className="space-y-1">
                              <Label>AI Voice Profile (Agent)</Label>
                               <div className="mt-2 flex items-center gap-2">
-                                <Select value={selectedVoiceId} onValueChange={setSelectedVoiceId} disabled={isCallInProgress}>
-                                    <SelectTrigger className="grow"><SelectValue placeholder={"Select a voice"} /></SelectTrigger>
-                                    <SelectContent>{GOOGLE_PRESET_VOICES.map(v => <SelectItem key={v.id} value={v.id}>{v.name}</SelectItem>)}</SelectContent>
+                                <Select value={selectedVoiceId} onValueChange={setSelectedVoiceId} disabled={isCallInProgress || isVoicePreviewPlaying || !voiceOptions.length}>
+                                    <SelectTrigger className="grow"><SelectValue placeholder={voicesLoading ? "Loading voices…" : "Select a voice"} /></SelectTrigger>
+                                    <SelectContent>{voiceOptions.map(v => <SelectItem key={v.id} value={v.id}>{v.name}</SelectItem>)}{selectedVoiceId && !canUseVoice && <SelectItem value={selectedVoiceId} disabled>Previously selected voice unavailable</SelectItem>}</SelectContent>
                                 </Select>
-                                <Button variant="outline" size="sm" onClick={() => void handlePreviewVoice()} disabled={isVoicePreviewPlaying || isCallInProgress}>
+                                <Button variant="outline" size="sm" aria-label="Preview selected voice" onClick={() => void handlePreviewVoice()} disabled={!canUseVoice || isVoicePreviewPlaying || isCallInProgress}>
                                   {isVoicePreviewPlaying ? <Loader2 className="h-4 w-4 animate-spin"/> : <PlayCircle className="h-4 w-4"/>}
                                 </Button>
                             </div>
@@ -1250,6 +1169,9 @@ export default function VoiceSalesAgentPage() {
                     </AccordionContent>
                 </AccordionItem>
             </Accordion>
+            {!voicesLoading && !canUseVoice && (
+              <p role="status" className="mt-2 text-sm text-muted-foreground">Choose an available English or Hindi voice. If none are listed, enable a browser speech voice.</p>
+            )}
             {callState === 'CONFIGURING' && error && (
               <Alert variant="destructive" className="mt-4">
                 <AlertTriangle className="h-4 w-4" />
@@ -1258,7 +1180,7 @@ export default function VoiceSalesAgentPage() {
               </Alert>
             )}
             {callState === 'CONFIGURING' && (
-                 <Button onClick={() => void handleStartConversation()} disabled={!selectedProduct || !selectedCohort || !userName.trim() || !agentName.trim() || !canRecordCalls} className="w-full mt-4">
+                 <Button onClick={() => void handleStartConversation()} disabled={!canUseVoice || isVoicePreviewPlaying || !selectedProduct || !selectedCohort || !userName.trim() || !agentName.trim() || !canRecordCalls} className="w-full mt-4">
                     <PhoneCall className="mr-2 h-4 w-4"/> Start Voice Call
                 </Button>
             )}
@@ -1387,7 +1309,11 @@ export default function VoiceSalesAgentPage() {
               )}
             </CardContent>
             <CardFooter className="flex justify-between items-center">
+<<<<<<< HEAD
                  <Button onClick={() => void handleEndInteraction()} variant="destructive" size="sm" disabled={callState === "ENDED" || interactionRef.current?.signal.aborted}>
+=======
+                 <Button onClick={() => handleEndInteraction()} variant="destructive" size="sm" disabled={callState === "ENDED" || interactionRef.current?.signal.aborted}>
+>>>>>>> 98641dab8d224091cdc8a90337796366622a406f
                    <PhoneOff className="mr-2 h-4 w-4"/> End Interaction
                 </Button>
                  <div className="flex gap-2">
@@ -1427,6 +1353,9 @@ export default function VoiceSalesAgentPage() {
               agentName={agentName}
               userName={userName}
               product={selectedProduct as Product}
+              onRetry={() => {
+                if (currentActivityId.current) void handleScorePostCall(currentActivityId.current, prepareVoiceCallReview(finalCallArtifacts.transcript).assessment.normalizedTranscript, true);
+              }}
            />
         )}
       </main>

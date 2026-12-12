@@ -11,6 +11,7 @@ import {
 interface UseWhisperProps {
   onTranscribe: (text: string) => void;
   onTranscriptionComplete: (text: string) => void;
+  language?: string;
   onRecognitionError?: (error: SpeechRecognitionErrorEvent) => void;
   silenceTimeout?: number; // For turn-taking
   inactivityTimeout?: number; // For reminders
@@ -41,6 +42,7 @@ export function useWhisper({
   onTranscribe,
   onTranscriptionComplete,
   onRecognitionError,
+  language = 'en-IN',
   silenceTimeout = 750, // Fast turn hand-off after speech ends
   inactivityTimeout = 9000, // Triple the reminder window.
   vadConfig,
@@ -77,7 +79,6 @@ export function useWhisper({
     const recognition = new SpeechRecognition();
     recognition.continuous = true;
     recognition.interimResults = true;
-    recognition.lang = 'en-IN';
     recognitionRef.current = recognition;
 
     return () => {
@@ -290,6 +291,7 @@ export function useWhisper({
             });
         }
         
+        recognitionRef.current.lang = language;
         recognitionRef.current.start();
         setRecognitionState('recording');
       } catch (e) {
@@ -301,7 +303,7 @@ export function useWhisper({
         }
       }
     }
-  }, [enableVAD, vadConfigMerged]);
+  }, [enableVAD, vadConfigMerged, language]);
 
 
   const stopRecording = useCallback(() => {
