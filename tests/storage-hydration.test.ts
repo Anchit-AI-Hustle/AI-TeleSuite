@@ -1,10 +1,29 @@
 import assert from 'node:assert/strict';
-import { registerHooks } from 'node:module';
+import * as nodeModule from 'node:module';
+
+// `registerHooks` landed in Node 22.15 and is not in every @types/node this repo
+// can resolve, so its shape is declared here rather than imported. The guard
+// below skips the test on a Node without it instead of failing the type check.
+type ResolveContext = { parentURL?: string; conditions?: string[] };
+type ResolveResult = { url: string; shortCircuit?: boolean };
+type ResolveHook = (
+  specifier: string,
+  context: ResolveContext,
+  nextResolve: (specifier: string, context: ResolveContext) => ResolveResult
+) => ResolveResult;
+type Registration = { deregister: () => void };
+const registerHooks = (nodeModule as unknown as {
+  registerHooks?: (hooks: { resolve: ResolveHook }) => Registration;
+}).registerHooks;
 import { test } from 'node:test';
 
 // A small hook harness models state, effect dependencies and batched renders
 // without running the production app or making any network requests.
-test('storage hydration does not re-fetch after writing state', async () => {
+test('storage hydration does not re-fetch after writing state', async (t) => {
+  if (!registerHooks) {
+    t.skip('node:module registerHooks needs Node 22.15 or newer');
+    return;
+  }
   const values: unknown[] = [];
   const deps: (unknown[] | undefined)[] = [];
   let slot = 0;
