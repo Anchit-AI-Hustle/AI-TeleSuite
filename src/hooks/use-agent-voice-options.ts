@@ -6,6 +6,7 @@ import { ensureVoicesLoaded, isCloudTtsAvailable } from '@/lib/device-speech';
 import {
   browserVoiceId,
   getVoiceLocale,
+  inferVoiceGender,
   PORTABLE_DEVICE_PROFILES,
   resolveBrowserVoice,
 } from '@/lib/voice-profile';
@@ -82,15 +83,26 @@ export function useAgentVoiceOptions() {
       name: `${voice.name} (${voice.lang}) · ${voice.localService ? 'Downloaded on device' : 'Browser service'}`,
     }])).values()];
 
-  const deviceLocales = new Set(sortedVoices.map(v => v.lang.replace(/_/g, '-').toLowerCase()));
+  const hasDeviceLocaleGender = (locale: string, gender?: 'female' | 'male') => {
+    const target = locale.toLowerCase();
+    return sortedVoices.some(v => {
+      if (v.lang.replace(/_/g, '-').toLowerCase() !== target) return false;
+      return gender ? inferVoiceGender(v.name) === gender : true;
+    });
+  };
+
   const portableOptions = PORTABLE_DEVICE_PROFILES
-    .filter(profile => !deviceLocales.has(profile.locale.toLowerCase()))
+    .filter(profile => !hasDeviceLocaleGender(profile.locale, profile.gender))
     .map(profile => ({ id: profile.id, name: profile.name }));
+
+  const indianEnglishPortable = portableOptions.filter(p => p.id.startsWith('locale:en-IN'));
+  const otherPortable = portableOptions.filter(p => !p.id.startsWith('locale:en-IN'));
 
   const options = [
     ...(cloud ? GOOGLE_PRESET_VOICES.map(voice => ({ ...voice, name: `${voice.name} · Cloud` })) : []),
+    ...indianEnglishPortable,
     ...deviceOptions,
-    ...portableOptions,
+    ...otherPortable,
   ];
 
   const loading = cloud === null || !browserReady;
@@ -102,7 +114,11 @@ export function useAgentVoiceOptions() {
     if (options.some(option => option.id === choice)) return choice;
     const matchedDeviceVoice = resolveBrowserVoice(sortedVoices, choice);
     if (matchedDeviceVoice) return browserVoiceId(matchedDeviceVoice);
-    const fallbackLocaleId = `locale:${getVoiceLocale(choice)}`;
+    const locale = getVoiceLocale(choice);
+    const gender = inferVoiceGender(choice);
+    const genderedLocaleId = gender ? `locale:${locale}:${gender}` : '';
+    if (genderedLocaleId && options.some(option => option.id === genderedLocaleId)) return genderedLocaleId;
+    const fallbackLocaleId = `locale:${locale}`;
     if (options.some(option => option.id === fallbackLocaleId)) return fallbackLocaleId;
     return '';
   })();

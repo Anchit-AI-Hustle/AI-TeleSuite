@@ -5,14 +5,18 @@ export interface BrowserVoiceIdentity {
   localService: boolean;
 }
 
+export type VoiceGender = 'female' | 'male';
+
 export interface PortableVoiceProfile {
   id: string;
   locale: string;
   name: string;
+  gender?: VoiceGender;
 }
 
 export const PORTABLE_DEVICE_PROFILES: PortableVoiceProfile[] = [
-  { id: 'locale:en-IN', locale: 'en-IN', name: 'English (India) · Cross-device' },
+  { id: 'locale:en-IN:female', locale: 'en-IN', gender: 'female', name: 'English (India) - Female · Cross-device' },
+  { id: 'locale:en-IN:male', locale: 'en-IN', gender: 'male', name: 'English (India) - Male · Cross-device' },
   { id: 'locale:hi-IN', locale: 'hi-IN', name: 'Hindi (India) · Cross-device' },
   { id: 'locale:ta-IN', locale: 'ta-IN', name: 'Tamil (India) · Cross-device' },
   { id: 'locale:te-IN', locale: 'te-IN', name: 'Telugu (India) · Cross-device' },
@@ -29,6 +33,18 @@ export const PORTABLE_DEVICE_PROFILES: PortableVoiceProfile[] = [
   { id: 'locale:de-DE', locale: 'de-DE', name: 'German · Cross-device' },
   { id: 'locale:ja-JP', locale: 'ja-JP', name: 'Japanese · Cross-device' },
 ];
+
+const FEMALE_VOICE_HINTS = /\b(female|woman|veena|sangeeta|isha|kavya|heera|neerja|aditi|raveena|kajal|lekha|priya|vani|shruti|swara|tara|samantha|karen|victoria|moira|tessa|fiona|serena|kate|zira|aria|jenny|sonia|libby)\b/i;
+const MALE_VOICE_HINTS = /\b(male|man|rishi|prabhat|ravi|hemant|madhur|arjun|kabir|daniel|alex|oliver|george|ryan|arthur|david|mark|guy|christopher)\b/i;
+
+export function inferVoiceGender(nameOrId: string): VoiceGender | undefined {
+  const lower = nameOrId.toLowerCase();
+  if (lower.endsWith(':female')) return 'female';
+  if (lower.endsWith(':male')) return 'male';
+  if (FEMALE_VOICE_HINTS.test(lower)) return 'female';
+  if (MALE_VOICE_HINTS.test(lower)) return 'male';
+  return undefined;
+}
 
 const LANGUAGE_NAMES: Record<string, string> = {
   en: 'English',
@@ -115,8 +131,8 @@ export function findBrowserVoice<T extends BrowserVoiceIdentity>(voices: readonl
 /**
  * Resolves a voice profile across devices:
  * 1. Exact browserVoiceId match on the current device.
- * 2. Downloaded/on-device voice matching the exact locale (e.g. hi-IN).
- * 3. Any voice matching the exact locale.
+ * 2. Downloaded/on-device voice matching the exact locale (and gender if specified).
+ * 3. Any voice matching the exact locale (and gender if specified).
  * 4. Downloaded/on-device voice matching the base language (e.g. hi, en, ta).
  * 5. Any voice matching the base language.
  */
@@ -126,16 +142,23 @@ export function resolveBrowserVoice<T extends BrowserVoiceIdentity>(voices: read
 
   const targetLocale = getVoiceLocale(profile).toLowerCase();
   const targetLang = getVoiceLanguage(profile).toLowerCase();
+  const targetGender = inferVoiceGender(profile);
+
+  const pickBest = (candidates: readonly T[]): T | undefined => {
+    if (candidates.length === 0) return undefined;
+    if (targetGender) {
+      const genderMatched = candidates.filter(v => inferVoiceGender(v.name) === targetGender);
+      if (genderMatched.length > 0) {
+        return genderMatched.find(v => v.localService) ?? genderMatched[0];
+      }
+    }
+    return candidates.find(v => v.localService) ?? candidates[0];
+  };
 
   const sameLocale = voices.filter(v => v.lang.replace(/_/g, '-').toLowerCase() === targetLocale);
-  if (sameLocale.length > 0) {
-    return sameLocale.find(v => v.localService) ?? sameLocale[0];
-  }
+  const localeMatch = pickBest(sameLocale);
+  if (localeMatch) return localeMatch;
 
   const sameLang = voices.filter(v => v.lang.replace(/_/g, '-').toLowerCase().split('-')[0] === targetLang);
-  if (sameLang.length > 0) {
-    return sameLang.find(v => v.localService) ?? sameLang[0];
-  }
-
-  return undefined;
+  return pickBest(sameLang);
 }

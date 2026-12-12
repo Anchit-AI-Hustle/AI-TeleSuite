@@ -2,7 +2,14 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { romanizeToEnglishScript } from '../src/lib/romanize.ts';
 import { buildVoiceSalesOpeningPair } from '../src/lib/voice-sales-opening.ts';
-import { getVoiceLanguage, getVoiceLanguageName, getVoiceLocale, getVoicePreviewText, resolveBrowserVoice } from '../src/lib/voice-profile.ts';
+import {
+  getVoiceLanguage,
+  getVoiceLanguageName,
+  getVoiceLocale,
+  getVoicePreviewText,
+  PORTABLE_DEVICE_PROFILES,
+  resolveBrowserVoice,
+} from '../src/lib/voice-profile.ts';
 import { splitSpeechChunks } from '../src/lib/device-speech.ts';
 
 test('romanizeToEnglishScript converts Hindi Devanagari into readable Roman script', () => {
@@ -60,6 +67,21 @@ test('voice-profile supports all languages and localized previews', () => {
   assert.equal(getVoiceLanguageName('browser:es-ES:Monica'), 'Spanish');
   assert.match(getVoicePreviewText('browser:ta-IN:Lekha'), /வணக்கம்/);
   assert.match(getVoicePreviewText('browser:es-ES:Monica'), /Hola/);
+});
+
+test('PORTABLE_DEVICE_PROFILES includes Indian English male and female and resolveBrowserVoice matches gender', () => {
+  const enInIds = PORTABLE_DEVICE_PROFILES.filter(p => p.locale === 'en-IN').map(p => p.id);
+  assert.ok(enInIds.includes('locale:en-IN:female'));
+  assert.ok(enInIds.includes('locale:en-IN:male'));
+  assert.equal(getVoiceLocale('locale:en-IN:female'), 'en-IN');
+  assert.equal(getVoiceLocale('locale:en-IN:male'), 'en-IN');
+
+  const voices = [
+    { voiceURI: 'rishi', name: 'Rishi', lang: 'en-IN', localService: true },
+    { voiceURI: 'veena', name: 'Veena', lang: 'en-IN', localService: true },
+  ];
+  assert.equal(resolveBrowserVoice(voices, 'locale:en-IN:female')?.name, 'Veena');
+  assert.equal(resolveBrowserVoice(voices, 'locale:en-IN:male')?.name, 'Rishi');
 });
 
 test('splitSpeechChunks splits Hindi sentences on Devanagari danda', () => {

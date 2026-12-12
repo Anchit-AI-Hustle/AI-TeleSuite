@@ -15,11 +15,11 @@ function resolveLocaleFromVoice(voice:string,explicitLanguageCode?:unknown):stri
   return voice.split('-').slice(0,2).join('-');
  }
  if(voice.startsWith('locale:')){
-  const loc=voice.slice('locale:'.length).trim().replace(/_/g,'-');
+  const loc=(voice.slice('locale:'.length).split(':')[0]||'').trim().replace(/_/g,'-');
   return BCP47_RE.test(loc)?loc:null;
  }
  if(voice.startsWith('browser:')){
-  const loc=(voice.split('|')[1]||'').trim().replace(/_/g,'-');
+  const loc=(voice.slice('browser:'.length).split(':')[0]||'').trim().replace(/_/g,'-');
   return BCP47_RE.test(loc)?loc:null;
  }
  return null;
