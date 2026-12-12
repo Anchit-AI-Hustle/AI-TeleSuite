@@ -1,13 +1,9 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { clientKey, rateLimit, rateLimited } from '@/lib/rate-limit';
 import { getCrmDb } from '@/lib/crm/db';
 import { requireAuthSession } from '@/lib/auth/require-auth';
 import type { ActivityLogEntry } from '@/types';
 
 export async function GET(req: NextRequest) {
-  const _rl = rateLimit(clientKey(req, 'activity-log'), 60, 60_000);
-  if (!_rl.ok) return rateLimited(_rl.retryAfter);
-
   const authResult = await requireAuthSession(req, 'agent');
   if (!authResult.ok) return authResult.response;
 
