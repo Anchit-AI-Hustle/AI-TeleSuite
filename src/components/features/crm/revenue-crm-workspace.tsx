@@ -186,7 +186,7 @@ export function RevenueCrmWorkspace() {
       const data = await response.json();
       if (section === 'leads') {
         setLeads(data.leads || []);
-        setSelectedLead360(old => old ? (data.leads || []).find((l:Lead)=>l.id===old.id) || null : null);
+
       } else if (section === 'details') {
         setAccounts(data.accounts || []);setOpportunities(data.opportunities || []);setSubscriptions(data.subscriptions || []);setTasks(data.tasks || []);setEvents(data.events || []);
       } else {
@@ -334,6 +334,11 @@ export function RevenueCrmWorkspace() {
     return () => cancelAnimationFrame(frame);
   }, [activeTab, editing]);
 
+  const customer360Contacts = useMemo(() => leads.filter(l => l.product === product), [leads, product]);
+  useEffect(() => {
+    if (activeTab !== 'customer360' || leadsLoading || sectionErrors.leads) return;
+    setSelectedLead360(old => customer360Contacts.find(l => l.id === old?.id) ?? customer360Contacts[0] ?? null);
+  }, [activeTab, customer360Contacts, leadsLoading, sectionErrors.leads]);
   const openCustomer360 = (lead: Lead) => { setSelectedLead360(lead); setActiveTab("customer360"); };
 
   const handleBulkCsvImport = async () => {
@@ -934,11 +939,21 @@ export function RevenueCrmWorkspace() {
                   Customer 360° Profile & Cross-Sell Intelligence
                 </CardTitle>
                 <CardDescription>
-                  Select any contact from the Pipeline tab (click 360°) to inspect full history, subscriptions, and eligible cross-sell offers.
+                  Choose a contact for the active product to inspect history, subscriptions and cross-sell opportunities.
                 </CardDescription>
               </CardHeader>
               <CardContent>
-                {selectedLead360 ? (
+                <div className="mb-5 flex flex-wrap items-end gap-3">
+                  <label className="flex min-w-[220px] flex-1 flex-col gap-1 text-sm font-medium">
+                    Customer
+                    <select className="w-full rounded-md border bg-background p-2" value={customer360Contacts.some(l=>l.id===selectedLead360?.id)?selectedLead360?.id||'':''} onChange={e=>setSelectedLead360(customer360Contacts.find(l=>l.id===e.target.value)||null)} disabled={leadsLoading||!customer360Contacts.length}>
+                      <option value="" disabled>{leadsLoading?'Loading contacts…':'Select a customer'}</option>
+                      {customer360Contacts.map(l=><option key={l.id} value={l.id}>{l.name} · {l.phone}</option>)}
+                    </select>
+                  </label>
+                  <Button variant="outline" onClick={()=>void loadAll()}>Refresh profile</Button>
+                </div>
+                {selectedLead360 && selectedLead360.product === product ? (
                   <div className="grid gap-6 lg:grid-cols-2">
                     <div className="space-y-4">
                       <div className="rounded-lg border p-4 space-y-2">
@@ -1053,7 +1068,7 @@ export function RevenueCrmWorkspace() {
                   </div>
                 ) : (
                   <p className="text-sm text-muted-foreground py-8 text-center">
-                    Click <strong>360°</strong> on any lead in the Pipeline tab to view their complete profile.
+                    {leadsLoading ? 'Loading contacts…' : sectionErrors.leads ? 'Contacts could not be loaded. Use Refresh profile to retry.' : 'No contacts available for this product. Add or import a contact first.'}
                   </p>
                 )}
               </CardContent>
