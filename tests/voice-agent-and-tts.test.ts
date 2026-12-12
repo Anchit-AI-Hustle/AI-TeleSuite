@@ -3,13 +3,11 @@ import assert from 'node:assert/strict';
 import { z } from 'zod';
 import { extractJson, coerceJsonForSchema } from '../src/ai/genkit.ts';
 import {
-  parseLocaleFromProfile,
-  selectCompatibleVoice,
   splitSpeechChunks,
   warmUpDeviceSpeech,
   synthesizeOrSpeak,
-  resetCloudTtsCache,
 } from '../src/lib/device-speech.ts';
+import { browserVoiceId } from '../src/lib/voice-profile.ts';
 
 test('extractJson handles markdown code fences and surrounding prose', () => {
   const fenced = '```json\n{"pitchTitle":"ET Prime","warmIntroduction":"Hello!"}\n```';
@@ -44,26 +42,14 @@ test('coerceJsonForSchema unwraps single-element arrays and wrapper objects', ()
   });
 });
 
-test('device-speech locale parsing, voice selection, and chunk splitting work cleanly', () => {
-  assert.equal(parseLocaleFromProfile('en-IN-Wavenet-A'), 'en-IN');
-  assert.equal(parseLocaleFromProfile('hi_IN_Wavenet_B'), 'hi-IN');
-
-  const voices = [
-    { name: 'Daniel', lang: 'en-GB', localService: true },
-    { name: 'Rishi', lang: 'en-IN', localService: true },
-    { name: 'Veena', lang: 'en-IN', localService: true },
-  ];
-  const selected = selectCompatibleVoice(voices, 'en-IN-Wavenet-A');
-  assert.equal(selected?.name, 'Veena');
-
+test('device-speech splits long utterances into workable chunks', () => {
   const chunks = splitSpeechChunks('First sentence. Second sentence is a bit longer to test splitting cleanly.', 30);
   assert.ok(chunks.length >= 2);
   assert.ok(chunks.every((c) => c.length <= 30));
 });
 
-test('warmUpDeviceSpeech does not throw outside browser and synthesizeOrSpeak falls back cleanly when cloud TTS is unavailable', async () => {
+test('warmUpDeviceSpeech does not throw outside browser and synthesizeOrSpeak uses the explicitly selected browser voice', async () => {
   assert.doesNotThrow(() => warmUpDeviceSpeech());
-  resetCloudTtsCache();
 
   // Mock fetch returning 503 for /api/tts GET and minimal window.speechSynthesis
   const originalFetch = globalThis.fetch;
@@ -93,15 +79,18 @@ test('warmUpDeviceSpeech does not throw outside browser and synthesizeOrSpeak fa
     }
 
     (globalThis as { SpeechSynthesisUtterance?: unknown }).SpeechSynthesisUtterance = MockUtterance;
+    const voice = { voiceURI: 'veena', name: 'Veena', lang: 'en-IN', localService: true };
+    let playedVoice: unknown;
     (globalThis as { window?: unknown }).window = {
       speechSynthesis: {
         speaking: false,
         pending: false,
         paused: false,
-        getVoices: () => [{ name: 'Veena', lang: 'en-IN', localService: true }],
+        getVoices: () => [voice],
         resume: () => {},
         cancel: () => {},
         speak: (u: MockUtterance) => {
+          playedVoice = u.voice;
           setTimeout(() => {
             u.onstart?.();
             u.onend?.();
@@ -111,12 +100,14 @@ test('warmUpDeviceSpeech does not throw outside browser and synthesizeOrSpeak fa
     };
 
     const result = await synthesizeOrSpeak(
-      { text: 'Hello Anchit, welcome to ET Prime.', voice: 'en-IN-Wavenet-A' },
+      { text: 'Hello Anchit, welcome to ET Prime.', voice: browserVoiceId(voice) },
       async () => {
         throw new Error('Should not call cloud synthesize when unconfigured');
       }
     );
     assert.deepEqual(result, { mode: 'device' });
+    assert.equal(playedVoice, voice);
+    await assert.rejects(synthesizeOrSpeak({ text: 'Hello', voice: 'en-IN-Wavenet-A' }, async () => { throw new Error('503'); }), /selected cloud voice is unavailable/);
   } finally {
     globalThis.fetch = originalFetch;
     if (originalWindow === undefined) {

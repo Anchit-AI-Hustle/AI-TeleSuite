@@ -7,7 +7,8 @@ import { ScrollArea } from '@/components/ui/scroll-area';
 import { Separator } from '@/components/ui/separator';
 import { Button } from '@/components/ui/button';
 import { Badge } from '@/components/ui/badge';
-import { Alert, AlertDescription, AlertTitle } from '@/components/ui/alert';
+import { VoiceCallFeedback } from '@/components/features/voice-agents/voice-call-feedback';
+import type { VoiceCallReview } from '@/lib/transcript/voice-call-review';
 import { CallScoringResultsCard } from '@/components/features/call-scoring/call-scoring-results-card';
 import { exportPlainTextFile, downloadDataUriFile } from '@/lib/export';
 import { TranscriptViewer } from '@/components/transcript/TranscriptViewer';
@@ -18,7 +19,7 @@ import {
     ScoreCallOutput,
 } from '@/types';
 
-import { Loader2, FileAudio, Download, Info, AlertTriangle } from 'lucide-react';
+import { FileAudio, Download } from 'lucide-react';
 
 function getAudioExtension(dataUri?: string): string {
     if (!dataUri) return 'webm';
@@ -34,8 +35,7 @@ export interface PostCallArtifacts {
     audioUri?: string;
     recordingScope?: 'full' | 'customer_mic_only';
     score?: ScoreCallOutput;
-    scoringStatus?: 'pending' | 'complete' | 'incomplete' | 'error';
-    scoringMessage?: string;
+    review?: VoiceCallReview;
 }
 
 export interface PostCallReviewProps {
@@ -43,10 +43,10 @@ export interface PostCallReviewProps {
     agentName: string;
     userName: string;
     product: Product;
+    onRetry?: () => void;
 }
 
-export function PostCallReview({ artifacts, agentName, userName, product }: PostCallReviewProps) {
-    const isScoring = artifacts.scoringStatus === 'pending' || (!artifacts.score && !artifacts.scoringStatus);
+export function PostCallReview({ artifacts, agentName, userName, product, onRetry }: PostCallReviewProps) {
     const isPartialRecording = artifacts.recordingScope === 'customer_mic_only';
 
     // Normalize transcript to canonical format
@@ -102,29 +102,7 @@ export function PostCallReview({ artifacts, agentName, userName, product }: Post
                      </div>
                 </div>
                 <Separator/>
-                {isScoring && !artifacts.score && (
-                     <div className="flex items-center gap-2 text-muted-foreground">
-                        <Loader2 className="mr-2 h-4 w-4 animate-spin"/> Scoring in progress...
-                     </div>
-                )}
-                {!artifacts.score && artifacts.scoringStatus === 'incomplete' && (
-                    <Alert>
-                        <Info className="h-4 w-4" />
-                        <AlertTitle>Interaction Incomplete — Scoring Skipped</AlertTitle>
-                        <AlertDescription>
-                            {artifacts.scoringMessage || 'A conversation with both the agent and customer is required for quality scoring. Your transcript has been retained.'}
-                        </AlertDescription>
-                    </Alert>
-                )}
-                {!artifacts.score && artifacts.scoringStatus === 'error' && (
-                    <Alert variant="destructive">
-                        <AlertTriangle className="h-4 w-4" />
-                        <AlertTitle>Call Scoring Failed</AlertTitle>
-                        <AlertDescription>
-                            {artifacts.scoringMessage || 'Unable to score this call.'}
-                        </AlertDescription>
-                    </Alert>
-                )}
+                {artifacts.review && <VoiceCallFeedback review={artifacts.review} score={artifacts.score?.overallScore} onRetry={onRetry} />}
                 {artifacts.score && (
                     <div className="space-y-2">
                         <h4 className="text-md font-semibold">Call Scoring Report</h4>

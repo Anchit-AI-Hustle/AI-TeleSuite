@@ -16,7 +16,7 @@ import { CallScoringResultsCard } from '@/components/features/call-scoring/call-
 import { exportToCsv, exportTableDataToPdf, exportTableDataForDoc, exportPlainTextFile, downloadDataUriFile } from '@/lib/export';
 import { useToast } from '@/hooks/use-toast';
 import { format, parseISO } from 'date-fns';
-import { Eye, List, FileSpreadsheet, FileText, AlertCircleIcon, Info, Copy, Download, FileAudio, RadioTower, CheckCircle, Star, Loader2, PlayCircle, PauseCircle } from 'lucide-react';
+import { Eye, List, FileSpreadsheet, FileText, AlertCircleIcon, Info, Copy, Download, FileAudio, RadioTower, CheckCircle, PlayCircle, PauseCircle } from 'lucide-react';
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -30,7 +30,8 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from '@
 import { useKnowledgeBase } from '@/hooks/use-knowledge-base';
 import { TranscriptViewer } from '@/components/transcript/TranscriptViewer';
 import { normalizeTranscript } from '@/lib/transcript/normalize';
-import { assessTranscriptForScoring } from '@/lib/transcript/scoring-eligibility';
+import { prepareVoiceCallReview, scoreVoiceCall, voiceCallReviewLabels } from '@/lib/transcript/voice-call-review';
+import { VoiceCallFeedback } from '@/components/features/voice-agents/voice-call-feedback';
 
 interface HistoricalSalesCallItem extends Omit<ActivityLogEntry, 'details'> {
   details: VoiceSalesAgentActivityDetails;
@@ -242,60 +243,29 @@ export default function VoiceSalesDashboardPage() {
   };
 
   const handleScoreCall = useCallback(async (item: HistoricalSalesCallItem) => {
-    const assessment = assessTranscriptForScoring(item.details.fullTranscriptText, item.details.fullConversation);
-    if (!item.product || !assessment.scoreable) {
-        toast({
-          title: assessment.status === 'empty' ? 'Scoring Error' : 'Interaction Incomplete',
-          description: !item.product ? 'Product context is missing.' : assessment.reason,
-          variant: assessment.status === 'empty' || !item.product ? 'destructive' : 'default',
-        });
-        return;
-    }
+    const { assessment, review } = prepareVoiceCallReview(item.details.fullTranscriptText, item.details.fullConversation);
+    const product = getProductByName(item.product || '');
+    const updateReview = (details: Partial<typeof item.details>) => {
+      updateActivity(item.id, details);
+      setSelectedCall(prev => prev?.id === item.id ? { ...prev, details: { ...prev.details, ...details } } : prev);
+    };
+
+    updateReview({ review });
+    if (review.status !== 'pending') return;
+
     setScoringInProgress(item.id);
     try {
-        const productData = getProductByName(item.product);
-        if(!productData) throw new Error("Product details not found for scoring.");
-        const productContext = prepareKnowledgeBaseContext(knowledgeBaseFiles, productData, item.details.input.customerCohort);
-        
-        const response = await fetch('/api/call-scoring', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            transcriptOverride: assessment.normalizedTranscript,
-            product: item.product,
-            agentName: item.details.input.agentName,
-            productContext: productContext,
-          }),
-        });
-        if (!response.ok) {
-          const errBody = await response.json().catch(() => null) as { error?: string; code?: string } | null;
-          if (response.status === 422 || errBody?.code === 'INCOMPLETE_INTERACTION') {
-            toast({ title: 'Interaction Incomplete', description: errBody?.error || assessment.reason });
-            return;
-          }
-          throw new Error(errBody?.error || `API request failed: ${response.statusText}`);
-        }
-        const scoreOutput = await response.json();
-        
-        const updatedDetails: Partial<VoiceSalesAgentActivityDetails> = {
-            finalScore: scoreOutput
-        };
-        updateActivity(item.id, { ...item.details, ...updatedDetails });
-        
-        setSelectedCall(prev => prev ? { ...prev, details: { ...prev.details, finalScore: scoreOutput } } : null);
-
-        toast({ title: 'Scoring Complete', description: `Call with ${item.details.input.userName} has been scored.` });
-
-    } catch (error: unknown) {
-        const errorMessage = error instanceof Error ? error.message : String(error);
-        toast({ variant: 'destructive', title: 'AI Scoring Failed', description: errorMessage });
+      const result = await scoreVoiceCall(assessment.normalizedTranscript, {
+        product: item.product || 'General',
+        agentName: item.details.input.agentName,
+        brandUrl: product?.brandUrl,
+        productContext: product ? prepareKnowledgeBaseContext(knowledgeBaseFiles, product, item.details.input.customerCohort) : undefined,
+      });
+      updateReview({ review: result.review, ...(result.score ? { finalScore: result.score } : {}) });
     } finally {
-        setScoringInProgress(null);
+      setScoringInProgress(null);
     }
-  }, [updateActivity, toast, getProductByName, knowledgeBaseFiles]);
-
+  }, [updateActivity, getProductByName, knowledgeBaseFiles]);
 
   const handleExportTable = (formatType: 'csv' | 'pdf' | 'doc') => {
     if (filteredHistory.length === 0) {
@@ -390,7 +360,7 @@ export default function VoiceSalesDashboardPage() {
                             <TableHead>Timestamp</TableHead>
                             <TableHead>Customer</TableHead>
                             <TableHead>Product</TableHead>
-                            <TableHead className="text-center">Score</TableHead>
+                            <TableHead className="text-center">Status &amp; feedback</TableHead>
                             <TableHead className="text-center">Disposition</TableHead>
                             <TableHead className="text-center">Recording</TableHead>
                             <TableHead className="text-center">Status</TableHead>
@@ -416,16 +386,24 @@ export default function VoiceSalesDashboardPage() {
                                   )}
                                 </TableCell>
                                 <TableCell className="text-center text-xs">
-          {item.details.finalScore && item.details.finalScore.overallScore !== undefined ? (
-            <span className="font-semibold">{item.details.finalScore.overallScore.toFixed(1)}/5</span>
-                                  ) : item.details.error ? (
-                                    'N/A'
-                                  ) : (
-                                    <Button size="xs" variant="secondary" onClick={() => handleScoreCall(item)} disabled={scoringInProgress === item.id || !(item.details.fullTranscriptText?.trim() || item.details.fullConversation?.some(t=>!t.isLive && t.text?.trim()))}>
-                                      {scoringInProgress === item.id ? <Loader2 className="mr-1 h-3 w-3 animate-spin"/> : <Star className="mr-1 h-3 w-3" />}
-                                      Score Call
-                                    </Button>
-                                  )}
+          <div className="space-y-1">
+                                    <p className="font-medium">{item.details.status || 'Status unavailable'}</p>
+                                    {item.details.review && (
+                                      <>
+                                        <p>{voiceCallReviewLabels[item.details.review.status]}</p>
+                                        <p className="mx-auto max-w-64 text-muted-foreground">{item.details.review.feedback}</p>
+                                      </>
+                                    )}
+                                    {item.details.finalScore?.overallScore !== undefined && (
+                                      <p className="font-semibold">{item.details.finalScore.overallScore.toFixed(1)}/5</p>
+                                    )}
+                                    {!item.details.finalScore && item.details.status !== 'In Progress' &&
+                                      (!item.details.review || ['retry', 'pending'].includes(item.details.review.status)) && (
+                                      <Button size="xs" variant="secondary" onClick={() => void handleScoreCall(item)} disabled={scoringInProgress !== null}>
+                                        {scoringInProgress === item.id ? 'Scoring…' : item.details.review ? 'Retry scoring' : 'Review call'}
+                                      </Button>
+                                    )}
+                                  </div>
                                 </TableCell>
                                 <TableCell className="text-center text-xs">
                                   {item.details.finalScore?.suggestedDisposition ? (
@@ -551,6 +529,11 @@ export default function VoiceSalesDashboardPage() {
                             </CardContent>
                         </Card>
                     )}
+                     {selectedCall.details.review && <VoiceCallFeedback
+                        review={selectedCall.details.review}
+                        score={selectedCall.details.finalScore?.overallScore}
+                        onRetry={() => void handleScoreCall(selectedCall)}
+                     />}
                      {selectedCall.details.finalScore ? (
                         <CallScoringResultsCard 
                             results={selectedCall.details.finalScore}
@@ -559,19 +542,7 @@ export default function VoiceSalesDashboardPage() {
                             product={selectedCall.product}
                             isHistoricalView={true}
                         />
-                     ) : (
-                        <Card className="mt-4">
-                          <CardHeader>
-                            <CardTitle className="text-md">Score this Call</CardTitle>
-                          </CardHeader>
-                          <CardContent>
-                             <Button onClick={() => { handleScoreCall(selectedCall); }} disabled={scoringInProgress === selectedCall.id || !(selectedCall.details.fullTranscriptText?.trim() || selectedCall.details.fullConversation?.some(t=>!t.isLive && t.text?.trim()))}>
-                                {scoringInProgress === selectedCall.id ? <Loader2 className="mr-2 h-4 w-4 animate-spin"/> : <Star className="mr-2 h-4 w-4"/>}
-                                {scoringInProgress === selectedCall.id ? 'Scoring...' : 'Run AI Scoring'}
-                            </Button>
-                          </CardContent>
-                        </Card>
-                     )}
+                     ) : null}
                 </ScrollArea>
                 <DialogFooter className="shrink-0 p-3 border-t bg-background">
                     <Button onClick={() => setIsDialogOpen(false)} size="sm">Close</Button>

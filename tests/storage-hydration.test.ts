@@ -1,6 +1,5 @@
 import assert from 'node:assert/strict';
 import * as nodeModule from 'node:module';
-<<<<<<< Updated upstream
 
 // `registerHooks` landed in Node 22.15 and is not in every @types/node this repo
 // can resolve, so its shape is declared here rather than imported. The guard
@@ -16,21 +15,7 @@ type Registration = { deregister: () => void };
 const registerHooks = (nodeModule as unknown as {
   registerHooks?: (hooks: { resolve: ResolveHook }) => Registration;
 }).registerHooks;
-=======
->>>>>>> Stashed changes
 import { test } from 'node:test';
-
-type ResolveHookContext = { parentURL?: string; [key: string]: unknown };
-type ResolveHookResult = { url: string; shortCircuit?: boolean };
-type RegisterHooksFn = (_hooks: {
-  resolve: (
-    _specifier: string,
-    _context: ResolveHookContext,
-    _nextResolve: (_specifier: string, _context: ResolveHookContext) => ResolveHookResult,
-  ) => ResolveHookResult;
-}) => { deregister: () => void };
-
-const registerHooks = (nodeModule as unknown as { registerHooks: RegisterHooksFn }).registerHooks;
 
 // A small hook harness models state, effect dependencies and batched renders
 // without running the production app or making any network requests.

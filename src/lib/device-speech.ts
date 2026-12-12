@@ -1,11 +1,6 @@
 'use client';
 
-export interface SpeechVoiceLike {
-  name: string;
-  lang: string;
-  localService: boolean;
-  default?: boolean;
-}
+import { findBrowserVoice } from './voice-profile.ts';
 
 export type SynthesisOrSpeakResult =
   | { mode: 'audio'; audioDataUri: string }
@@ -29,7 +24,7 @@ export async function isCloudTtsAvailable(): Promise<boolean> {
     return cloudTtsAvailability.available;
   }
   try {
-    const res = await fetch('/api/tts', { method: 'GET', cache: 'no-store' });
+    const res = await fetch('/api/tts', { method: 'GET', cache: 'no-store', signal: AbortSignal.timeout(5000) });
     if (!res.ok) {
       cloudTtsAvailability = { available: false, checkedAt: now };
       return false;
@@ -42,78 +37,6 @@ export async function isCloudTtsAvailable(): Promise<boolean> {
     cloudTtsAvailability = { available: false, checkedAt: now };
     return false;
   }
-}
-
-export function parseLocaleFromProfile(profile: string): string {
-  const normalized = (profile || '').replace(/_/g, '-');
-  const match = normalized.match(/^[a-z]{2}-[A-Z]{2}/i);
-  if (!match) return 'en-IN';
-  const [lang, region] = match[0].split('-');
-  return `${lang.toLowerCase()}-${region.toUpperCase()}`;
-}
-
-function inferGenderHint(profile: string): 'female' | 'male' | null {
-  const upper = (profile || '').toUpperCase();
-  if (/-WAVENET-[ADF]$/.test(upper) || /NEERJA|SONIA|ARIA|FEMALE/.test(upper)) return 'female';
-  if (/-WAVENET-[BC]$/.test(upper) || /PRABHAT|MADHUR|MALE/.test(upper)) return 'male';
-  return null;
-}
-
-export function selectCompatibleVoice<T extends SpeechVoiceLike>(
-  voices: readonly T[],
-  profile: string
-): T | null {
-  if (!voices || voices.length === 0) return null;
-
-  const targetLocale = parseLocaleFromProfile(profile).toLowerCase();
-  const targetLang = targetLocale.slice(0, 2);
-  const genderHint = inferGenderHint(profile);
-
-  const femaleHints = /\b(female|samantha|veena|lekha|neerja|heera|kalpana|swara|aria|sonia|zira|victoria|karen|tessa|fiona|moira|kathy|alice|google uk english female)\b/i;
-  const maleHints = /\b(male|rishi|prabhat|madhur|daniel|alex|david|mark|aaron|oliver|fred|google uk english male)\b/i;
-
-  let bestVoice: T | null = null;
-  let bestScore = -1;
-
-  for (const voice of voices) {
-    const voiceLang = (voice.lang || '').replace(/_/g, '-').toLowerCase();
-    const voiceBase = voiceLang.slice(0, 2);
-    let score = 0;
-
-    if (voiceLang === targetLocale) {
-      score += 120;
-    } else if (voiceBase === targetLang) {
-      if (targetLocale === 'en-in') {
-        if (voiceLang === 'en-gb') score += 75;
-        else if (voiceLang === 'en-au') score += 70;
-        else if (voiceLang === 'en-us') score += 65;
-        else score += 55;
-      } else {
-        score += 75;
-      }
-    } else if (targetLang === 'hi' && voiceLang === 'en-in') {
-      // Indian English voices handle Romanized Hindi/Hinglish much better than failing silently
-      score += 35;
-    } else if (voiceLang.startsWith('en')) {
-      score += 15;
-    } else {
-      score += 5;
-    }
-
-    if (voice.localService) score += 15;
-    if (voice.default) score += 6;
-    if (/natural|enhanced|premium|siri/i.test(voice.name)) score += 4;
-
-    if (genderHint === 'female' && femaleHints.test(voice.name)) score += 10;
-    if (genderHint === 'male' && maleHints.test(voice.name)) score += 10;
-
-    if (score > bestScore) {
-      bestScore = score;
-      bestVoice = voice;
-    }
-  }
-
-  return bestVoice;
 }
 
 export function splitSpeechChunks(text: string, maxLen = 180): string[] {
@@ -382,13 +305,14 @@ export async function speakOnDevice(text: string, profile: string): Promise<void
     }
   }
 
-  const lang = parseLocaleFromProfile(profile);
   const voices = await ensureVoicesLoaded(synth);
   if (generation !== speechGeneration) {
     throw new DOMException('Speech cancelled', 'AbortError');
   }
 
-  const voice = selectCompatibleVoice(voices, profile);
+  const voice = findBrowserVoice(voices, profile);
+  if (!voice) throw new Error('The selected browser voice is no longer available. Choose an available voice.');
+  const lang = voice.lang;
   const chunks = splitSpeechChunks(text);
 
   for (const chunk of chunks) {
@@ -403,26 +327,20 @@ export async function synthesizeOrSpeak(
   request: { text: string; voice: string },
   synthesize: (r: { text: string; voice: string }) => Promise<{ audioDataUri: string }>
 ): Promise<SynthesisOrSpeakResult> {
-  const generationAtRequest = speechGeneration;
-  const cloudEnabled = await isCloudTtsAvailable();
-  if (generationAtRequest !== speechGeneration) throw new DOMException('Speech cancelled','AbortError');
-  if (cloudEnabled) {
-    try {
-      const result = await synthesize(request);
-      if (generationAtRequest !== speechGeneration) throw new DOMException('Speech cancelled','AbortError');
-      return { mode: 'audio', audioDataUri: result.audioDataUri };
-    } catch (e) {
-      if (e instanceof Error && (e.name === 'AbortError' || /cancel/i.test(e.message))) {
-        throw e;
-      }
-      // If cloud TTS is unconfigured/503, avoid hitting /api/tts on subsequent turns
-      if (e instanceof Error && /not configured|503/i.test(e.message)) {
-        cloudTtsAvailability = { available: false, checkedAt: Date.now() };
-      }
-    }
+  if (request.voice.startsWith('browser:')) {
+    await speakOnDevice(request.text, request.voice);
+    return { mode: 'device' };
   }
 
-  if (generationAtRequest !== speechGeneration) throw new DOMException('Speech cancelled','AbortError');
-  await speakOnDevice(request.text, request.voice);
-  return { mode: 'device' };
+  const generationAtRequest = speechGeneration;
+  try {
+    const result = await synthesize(request);
+    if (generationAtRequest !== speechGeneration) throw new DOMException('Speech cancelled', 'AbortError');
+    return { mode: 'audio', audioDataUri: result.audioDataUri };
+  } catch (error) {
+    if (generationAtRequest !== speechGeneration || (error instanceof Error && /abort|cancel/i.test(error.message))) {
+      throw new DOMException('Speech cancelled', 'AbortError');
+    }
+    throw new Error('The selected cloud voice is unavailable. Choose a browser voice or try again.');
+  }
 }

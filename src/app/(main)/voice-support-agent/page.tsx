@@ -19,15 +19,18 @@ import { useActivityLogger } from '@/hooks/use-activity-logger';
 import { useKnowledgeBase } from '@/hooks/use-knowledge-base';
 import { useWhisper } from '@/hooks/useWhisper';
 import { useProductContext } from '@/hooks/useProductContext';
-import { GOOGLE_PRESET_VOICES, SAMPLE_TEXT } from '@/hooks/use-voice-samples';
+import { useAgentVoiceOptions } from '@/hooks/use-agent-voice-options';
+import { getVoiceLanguage, getVoiceLocale, getVoicePreviewText } from '@/lib/voice-profile';
 import { synthesizeSpeechOnClient, cancelCurrentSynthesis } from '@/lib/tts-client';
-import { synthesizeOrSpeak, cancelDeviceSpeech, warmUpDeviceSpeech, isCloudTtsAvailable } from '@/lib/device-speech';
-import { assessTranscriptForScoring } from '@/lib/transcript/scoring-eligibility';
+import { synthesizeOrSpeak, cancelDeviceSpeech, warmUpDeviceSpeech } from '@/lib/device-speech';
+import { prepareVoiceCallReview, scoreVoiceCall } from '@/lib/transcript/voice-call-review';
+import { VoiceCallFeedback } from '@/components/features/voice-agents/voice-call-feedback';
+import type { PostCallArtifacts } from '@/components/features/voice-sales-agent/post-call-review';
 
 
 import { Product, ConversationTurn, VoiceSupportAgentActivityDetails, KnowledgeFile, VoiceSupportAgentFlowInput, ScoreCallOutput, ProductObject } from '@/types';
 
-import { Headphones, Send, AlertTriangle, Bot, SquareTerminal, User as UserIcon, Mic, Wifi, Redo, Settings, Loader2, PhoneOff, Star, Download, FileAudio, PlayCircle } from 'lucide-react';
+import { Headphones, Send, AlertTriangle, Bot, SquareTerminal, User as UserIcon, Info, Mic, Wifi, Redo, Settings, Volume2, Loader2, PhoneOff, Download, Copy, FileAudio, PlayCircle, BookOpen } from 'lucide-react';
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
 import { Badge } from '@/components/ui/badge';
 import { exportPlainTextFile, downloadDataUriFile } from '@/lib/export';
@@ -120,6 +123,8 @@ export default function VoiceSupportAgentPage() {
   const supportsMediaRecorder = typeof window !== 'undefined' && typeof MediaRecorder !== 'undefined';
 
   const audioPlayerRef = useRef<HTMLAudioElement | null>(null);
+  const [audioPlayerVersion, setAudioPlayerVersion] = useState(0);
+  const audioQueueRef = useRef<string[]>([]);
   const [currentlyPlayingId, setCurrentlyPlayingId] = useState<string | null>(null);
   const [currentWordIndex, setCurrentWordIndex] = useState(-1);
 
@@ -130,7 +135,7 @@ export default function VoiceSupportAgentPage() {
   const conversationEndRef = useRef<null | HTMLDivElement>(null);
   const currentActivityId = useRef<string | null>(null);
 
-  const [selectedVoiceId, setSelectedVoiceId] = useState<string>(GOOGLE_PRESET_VOICES[0].id);
+  const { options: voiceOptions, selectedVoiceId, setVoice: setSelectedVoiceId, loading: voicesLoading, canUseVoice } = useAgentVoiceOptions();
   const isInteractionStarted = callState !== 'CONFIGURING' && callState !== 'IDLE' && callState !== 'ENDED';
   const [isVoicePreviewPlaying, setIsVoicePreviewPlaying] = useState(false);
 
@@ -141,8 +146,9 @@ export default function VoiceSupportAgentPage() {
   const [conversationLog, setConversationLog] = useState<ConversationTurn[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [currentTranscription, setCurrentTranscription] = useState("");
-  const [finalCallArtifacts, setFinalCallArtifacts] = useState<{ transcript: string, transcriptAccuracy?: string, audioUri?: string, recordingScope?: 'full' | 'customer_mic_only', score?: ScoreCallOutput } | null>(null);
-  const [isScoringPostCall, setIsScoringPostCall] = useState(false);
+  const [finalCallArtifacts, setFinalCallArtifacts] = useState<PostCallArtifacts | null>(null);
+  const endingRef = useRef(false);
+  const [starting, setStarting] = useState(false);
   const [recordingScope, setRecordingScope] = useState<'full' | 'customer_mic_only'>('full');
   const recordingScopeRef = useRef<'full' | 'customer_mic_only'>('full');
   const [isLiveRecordingActive, setIsLiveRecordingActive] = useState(false);
@@ -257,8 +263,11 @@ export default function VoiceSupportAgentPage() {
     micStreamRef.current = null;
     micSourceRef.current?.disconnect();
     micSourceRef.current = null;
-    agentSourceRef.current?.disconnect();
-    agentSourceRef.current = null;
+    if (agentSourceRef.current) {
+      agentSourceRef.current.disconnect();
+      agentSourceRef.current = null;
+      setAudioPlayerVersion(version => version + 1);
+    }
     recordingDestinationRef.current = null;
     mediaRecorderRef.current = null;
     recordedChunksRef.current = [];
@@ -290,10 +299,6 @@ export default function VoiceSupportAgentPage() {
   }, []);
 
 
-
-   useEffect(() => {
-    void isCloudTtsAvailable();
-  }, []);
 
    useEffect(() => {
     if (conversationEndRef.current) {
@@ -374,6 +379,7 @@ export default function VoiceSupportAgentPage() {
   }, [playAudioSafely]);
 
   const { isRecording, startRecording, stopRecording } = useWhisper({
+    language: getVoiceLocale(selectedVoiceId),
     onTranscriptionComplete: (text: string) => {
         if (onTranscriptionCompleteRef.current) {
             onTranscriptionCompleteRef.current(text);
@@ -394,6 +400,9 @@ export default function VoiceSupportAgentPage() {
   });
 
   const runSupportQuery = useCallback(async (queryText: string, currentConversation: ConversationTurn[]) => {
+    const callId = currentActivityId.current;
+    const isCurrentCall = () => callId && callId === currentActivityId.current && !endingRef.current;
+    if (!isCurrentCall()) return;
     const startTime = performance.now();
     console.log(`VoiceSupport: Starting support query processing for turn ${currentConversation.length + 1}`);
 
@@ -443,6 +452,7 @@ export default function VoiceSupportAgentPage() {
       agentName: agentName,
       userName: userName,
       userQuery: queryText,
+      language: getVoiceLanguage(selectedVoiceId),
       knowledgeBaseContext: kbContext,
       conversationHistory: currentConversation,
     };
@@ -450,8 +460,10 @@ export default function VoiceSupportAgentPage() {
     const synthesizeAndPlay = async (text: string, turnId: string) => {
         try {
             const textToSynthesize = text.replace(/\bET\b/g, 'E T');
+            callStateRef.current = 'AI_SPEAKING';
             setCallState('AI_SPEAKING');
             const synthesisResult = await synthesizeOrSpeak({ text: textToSynthesize, voice: selectedVoiceId }, synthesizeSpeechOnClient);
+            if (!isCurrentCall()) return;
             if (synthesisResult.mode === 'device') {
                 recordingScopeRef.current = 'customer_mic_only';
                 setRecordingScope('customer_mic_only');
@@ -494,7 +506,8 @@ export default function VoiceSupportAgentPage() {
       if (!response.ok) {
         throw new Error(`API request failed: ${response.statusText}`);
       }
-      const result = (await response.json()) as { errorMessage?: string; aiResponseText?: string };
+      const result = await response.json() as import('@/types').VoiceSupportAgentFlowOutput;
+      if (!isCurrentCall()) return;
       const flowEndTime = performance.now();
       console.log(`VoiceSupport: AI flow completed in ${(flowEndTime - flowStartTime).toFixed(2)}ms`);
 
@@ -510,6 +523,7 @@ export default function VoiceSupportAgentPage() {
           setCallState("LISTENING");
       }
 
+      if (!isCurrentCall()) return;
       const activityDetails: Partial<VoiceSupportAgentActivityDetails> = {
         flowInput: flowInput,
         flowOutput: result as unknown as VoiceSupportAgentActivityDetails['flowOutput'],
@@ -528,11 +542,10 @@ export default function VoiceSupportAgentPage() {
       const endTime = performance.now();
       console.log(`VoiceSupport: Complete turn ${currentConversation.length + 1} processed in ${(endTime - startTime).toFixed(2)}ms`);
     } catch (error: unknown) {
-      const detailedError = getErrorMessage(error) || "An unexpected error occurred.";
-      setError(detailedError);
-      setCallState("ERROR");
-      const errorTurn: ConversationTurn = { id: `error-${Date.now()}`, speaker: 'AI', text: detailedError, timestamp: new Date().toISOString() };
-      setConversationLog(prev => [...prev, errorTurn]);
+      if (!isCurrentCall()) return;
+      console.error('Support response failed', error);
+      setError('The support agent could not answer. Please repeat your question.');
+      setCallState('LISTENING');
     }
   }, [selectedProduct, agentName, userName, getProductByName, knowledgeBaseFiles, logActivity, updateActivity, toast, selectedVoiceId, playAudioSafely]);
 
@@ -547,8 +560,29 @@ export default function VoiceSupportAgentPage() {
       void runSupportQuery(userInputText, updatedConversation);
   };
 
+  const handleScorePostCall = useCallback(async (id: string, transcript: string, retry = false) => {
+    if (!selectedProduct) return;
+    if (retry) {
+      const pending = prepareVoiceCallReview(transcript).review;
+      setFinalCallArtifacts(prev => prev ? { ...prev, review: pending } : prev);
+      updateActivity(id, { review: pending });
+    }
+    const product = getProductByName(selectedProduct);
+    const result = await scoreVoiceCall(transcript, {
+      product: selectedProduct, agentName, brandUrl: product?.brandUrl,
+      productContext: product ? prepareKnowledgeBaseContext(knowledgeBaseFiles, product) : undefined,
+    });
+    updateActivity(id, { review: result.review, ...(result.score ? { finalScore: result.score } : {}) });
+    if (currentActivityId.current === id) {
+      setFinalCallArtifacts(prev => prev ? { ...prev, review: result.review, score: result.score } : prev);
+    }
+  }, [selectedProduct, agentName, getProductByName, knowledgeBaseFiles, updateActivity]);
+
   const handleEndInteraction = useCallback(async (status: 'Completed' | 'Completed (Page Unloaded)' = 'Completed') => {
-    if (callStateRef.current === "ENDED") return;
+    const id = currentActivityId.current;
+    if (endingRef.current || !id || callStateRef.current === "ENDED") return;
+    endingRef.current = true;
+    updateActivity(id, { status: 'Processing Audio' });
 
     stopRecording();
     cancelAudio();
@@ -579,27 +613,14 @@ export default function VoiceSupportAgentPage() {
     if (fullAudioUri) {
       setCurrentRecordingDataUri(fullAudioUri);
     }
-    setFinalCallArtifacts({
-      transcript: finalTranscriptText,
-      audioUri: fullAudioUri,
-      recordingScope: recordingScopeRef.current,
+    const { assessment, review } = prepareVoiceCallReview(finalTranscriptText, finalConversation);
+    setFinalCallArtifacts({ transcript: finalTranscriptText, audioUri: fullAudioUri, recordingScope: recordingScopeRef.current, review });
+    updateActivity(id, {
+      status, review, fullTranscriptText: finalTranscriptText, fullConversation: finalConversation,
+      fullCallAudioDataUri: fullAudioUri, recordingScope: recordingScopeRef.current,
     });
-
-    if (currentActivityId.current) {
-      const existingActivity = activities.find(a => a.id === currentActivityId.current);
-      if(existingActivity) {
-        updateActivity(currentActivityId.current, {
-            ...(typeof existingActivity.details === 'object' && existingActivity.details !== null ? existingActivity.details : {}),
-            status: status,
-            fullTranscriptText: finalTranscriptText,
-            fullConversation: finalConversation,
-            fullCallAudioDataUri: fullAudioUri,
-            recordingScope: recordingScopeRef.current,
-        });
-      }
-    }
-
-  }, [conversationLog, updateActivity, toast, selectedVoiceId, stopRecording, cancelAudio, activities, stopRecordingGraph, blobToDataUri]);
+    if (review.status === 'pending') void handleScorePostCall(id, assessment.normalizedTranscript);
+  }, [conversationLog, updateActivity, stopRecording, cancelAudio, stopRecordingGraph, blobToDataUri, handleScorePostCall]);
 
   useEffect(() => {
     const audioEl = audioPlayerRef.current;
@@ -633,7 +654,7 @@ export default function VoiceSupportAgentPage() {
             }
         };
     }
-  }, [conversationLog, currentlyPlayingId]);
+  }, [audioPlayerVersion, conversationLog, currentlyPlayingId]);
 
   useEffect(() => {
     if (callState === 'LISTENING' && !isRecording) {
@@ -660,7 +681,7 @@ export default function VoiceSupportAgentPage() {
     setIsVoicePreviewPlaying(true);
     warmUpDeviceSpeech();
     try {
-        const result = await synthesizeOrSpeak({ text: SAMPLE_TEXT, voice: selectedVoiceId }, synthesizeSpeechOnClient);
+        const result = await synthesizeOrSpeak({ text: getVoicePreviewText(selectedVoiceId), voice: selectedVoiceId }, synthesizeSpeechOnClient);
         if (result.mode === 'device') {
           setIsVoicePreviewPlaying(false);
           return;
@@ -689,12 +710,16 @@ export default function VoiceSupportAgentPage() {
   }, [selectedVoiceId, toast]);
 
   const handleStartInteraction = async () => {
+    if (starting || !canUseVoice || isVoicePreviewPlaying) return;
     if (!selectedProduct || !agentName.trim()) {
       toast({ variant: "destructive", title: "Missing Info", description: "Please select a Product and enter an Agent Name." });
       return;
     }
 
+    setStarting(true);
+    setSelectedVoiceId(selectedVoiceId);
     warmUpDeviceSpeech();
+    endingRef.current = false;
     recordingScopeRef.current = 'full';
     setRecordingScope('full');
     setCurrentRecordingDataUri(null);
@@ -706,10 +731,14 @@ export default function VoiceSupportAgentPage() {
       console.warn('VoiceSupport: Failed to set up recording graph, continuing without full audio recording', err);
     }
 
-    const welcomeText = `Hello ${userName || 'there'}, this is ${agentName}. How can I help you today regarding ${availableProducts.find(p=>p.name===selectedProduct)?.displayName || selectedProduct}?`;
+    const productName = availableProducts.find(p => p.name === selectedProduct)?.displayName || selectedProduct;
+    const welcomeText = getVoiceLanguage(selectedVoiceId) === 'hi'
+      ? `नमस्ते${userName ? ` ${userName}` : ''}, मैं ${agentName}, एक एआई सहायक हूँ। मैं ${productName} के बारे में आपकी क्या मदद कर सकता हूँ?`
+      : `Hello${userName ? ` ${userName}` : ''}, I'm ${agentName}, an AI assistant. How can I help you with ${productName}?`;
     const welcomeTurn: ConversationTurn = { id: `ai-${Date.now()}`, speaker: 'AI', text: welcomeText, timestamp: new Date().toISOString()};
     setConversationLog([welcomeTurn]);
     setCallState("PROCESSING");
+    setStarting(false);
 
     const activityDetails: Partial<VoiceSupportAgentActivityDetails> = {
       flowInput: {
@@ -725,8 +754,10 @@ export default function VoiceSupportAgentPage() {
     currentActivityId.current = activityId;
 
     try {
+        callStateRef.current = 'AI_SPEAKING';
         setCallState('AI_SPEAKING');
         const synthesisResult = await synthesizeOrSpeak({ text: welcomeText, voice: selectedVoiceId }, synthesizeSpeechOnClient);
+        if (activityId !== currentActivityId.current || endingRef.current) return;
         if (synthesisResult.mode === 'device') {
           recordingScopeRef.current = 'customer_mic_only';
           setRecordingScope('customer_mic_only');
@@ -756,7 +787,7 @@ export default function VoiceSupportAgentPage() {
   }
 
   const handleReset = () => {
-    if (currentActivityId.current && callStateRef.current !== 'CONFIGURING') {
+    if (currentActivityId.current && callStateRef.current !== 'CONFIGURING' && callStateRef.current !== 'ENDED') {
       const existingActivity = activities.find(a => a.id === currentActivityId.current);
       if(existingActivity) {
           updateActivity(currentActivityId.current, {
@@ -774,62 +805,9 @@ export default function VoiceSupportAgentPage() {
     setError(null);
     setFinalCallArtifacts(null);
     setCurrentTranscription("");
-    setIsScoringPostCall(false);
+    endingRef.current = false;
     cancelAudio();
   };
-
-    const handleScorePostCall = async () => {
-    if (!finalCallArtifacts || !finalCallArtifacts.transcript || !selectedProduct) {
-        toast({variant: 'destructive', title: "Error", description: "No final transcript or product context available to score."});
-        return;
-    }
-    const assessment = assessTranscriptForScoring(finalCallArtifacts.transcript, conversationLog);
-    if (!assessment.scoreable) {
-        toast({ title: 'Interaction incomplete', description: assessment.reason });
-        return;
-    }
-    setIsScoringPostCall(true);
-    try {
-        const productData = availableProducts.find(p => p.name === selectedProduct);
-        const productContext = productData ? prepareKnowledgeBaseContext(knowledgeBaseFiles, productData) : "No product context available.";
-
-        const response = await fetch('/api/call-scoring', {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({
-            product: selectedProduct,
-            agentName: agentName,
-            transcriptOverride: assessment.normalizedTranscript,
-            productContext: productContext
-          }),
-        });
-        if (!response.ok) {
-          const errBody = await response.json().catch(() => null) as { error?: string; code?: string } | null;
-          if (response.status === 422 || errBody?.code === 'INCOMPLETE_INTERACTION') {
-            toast({ title: 'Interaction incomplete', description: errBody?.error || assessment.reason });
-            return;
-          }
-          throw new Error(errBody?.error || `API request failed: ${response.statusText}`);
-        }
-        const scoreOutput = (await response.json()) as ScoreCallOutput;
-
-        setFinalCallArtifacts(prev => prev ? { ...prev, score: scoreOutput } : null);
-        if (currentActivityId.current) {
-          const existingActivity = activities.find(a => a.id === currentActivityId.current);
-          if (existingActivity) {
-            updateActivity(currentActivityId.current, { ...(typeof existingActivity.details === 'object' && existingActivity.details !== null ? existingActivity.details : {}), finalScore: scoreOutput });
-          }
-        }
-        toast({ title: "Scoring Complete!", description: "The interaction has been scored successfully."});
-    } catch (error: unknown) {
-        toast({ variant: 'destructive', title: "Scoring Failed", description: getErrorMessage(error) });
-    } finally {
-        setIsScoringPostCall(false);
-    }
-  };
-
 
   const getCallStatusBadge = () => {
     switch (callState) {
@@ -852,7 +830,7 @@ export default function VoiceSupportAgentPage() {
 
   return (
     <>
-    <audio ref={audioPlayerRef} className="hidden" />
+    <audio key={audioPlayerVersion} ref={audioPlayerRef} className="hidden" />
     <div className="flex min-w-0 flex-col h-full">
       <PageHeader title="AI Voice Support Agent" />
       <main className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden p-3 md:p-6 space-y-6">
@@ -875,11 +853,11 @@ export default function VoiceSupportAgentPage() {
                              <Label>AI Voice Profile <span className="text-destructive">*</span></Label>
                               <div className="mt-2">
                                  <div className="flex items-center gap-2">
-                                    <Select value={selectedVoiceId} onValueChange={setSelectedVoiceId} disabled={isInteractionStarted}>
-                                        <SelectTrigger className="grow"><SelectValue placeholder={"Loading voices..."} /></SelectTrigger>
-                                        <SelectContent>{GOOGLE_PRESET_VOICES.map(v => <SelectItem key={v.id} value={v.id}>{v.name}</SelectItem>)}</SelectContent>
+                                    <Select value={selectedVoiceId} onValueChange={setSelectedVoiceId} disabled={starting || isInteractionStarted || isVoicePreviewPlaying || !voiceOptions.length}>
+                                        <SelectTrigger className="grow"><SelectValue placeholder={voicesLoading ? "Loading voices…" : "Select a voice"} /></SelectTrigger>
+                                        <SelectContent>{voiceOptions.map(v => <SelectItem key={v.id} value={v.id}>{v.name}</SelectItem>)}{selectedVoiceId && !canUseVoice && <SelectItem value={selectedVoiceId} disabled>Previously selected voice unavailable</SelectItem>}</SelectContent>
                                     </Select>
-                                    <Button variant="outline" size="sm" onClick={() => void handlePreviewVoice()} disabled={isVoicePreviewPlaying || isInteractionStarted}>
+                                    <Button variant="outline" size="sm" aria-label="Preview selected voice" onClick={() => void handlePreviewVoice()} disabled={starting || !canUseVoice || isVoicePreviewPlaying || isInteractionStarted}>
                                        {isVoicePreviewPlaying ? <Loader2 className="h-4 w-4 animate-spin"/> : <PlayCircle className="h-4 w-4"/>}
                                     </Button>
                                 </div>
@@ -905,8 +883,11 @@ export default function VoiceSupportAgentPage() {
                     </AccordionContent>
                 </AccordionItem>
             </Accordion>
-             {callState === 'CONFIGURING' && (
-                <Button onClick={() => void handleStartInteraction()} disabled={callState !== 'CONFIGURING' || !selectedProduct || !agentName.trim()} className="w-full mt-4">
+             {!voicesLoading && !canUseVoice && (
+              <p role="status" className="mt-2 text-sm text-muted-foreground">Choose an available English or Hindi voice. If none are listed, enable a browser speech voice.</p>
+            )}
+            {callState === 'CONFIGURING' && (
+                <Button onClick={() => void handleStartInteraction()} disabled={starting || callState !== 'CONFIGURING' || !canUseVoice || isVoicePreviewPlaying || !selectedProduct || !agentName.trim()} className="w-full mt-4">
                     <Wifi className="mr-2 h-4 w-4"/> Start Interaction
                 </Button>
             )}
@@ -1026,9 +1007,6 @@ export default function VoiceSupportAgentPage() {
                      <Button onClick={() => void handleEndInteraction()} variant="destructive" size="sm" disabled={callState === "PROCESSING"}>
                        <PhoneOff className="mr-2 h-4 w-4"/> End Interaction
                     </Button>
-                    <Button onClick={handleReset} variant="outline" size="sm" disabled={(callState as SupportCallState) !== "ENDED"}>
-                        <Redo className="mr-2 h-4 w-4"/> New Interaction
-                    </Button>
                 </CardFooter>
             </Card>
         )}
@@ -1036,8 +1014,13 @@ export default function VoiceSupportAgentPage() {
          {finalCallArtifacts && callState === 'ENDED' && (
             <Card className="w-full max-w-4xl mx-auto mt-4">
                 <CardHeader>
-                    <CardTitle>Interaction Review & Scoring</CardTitle>
-                    <CardDescription>Review the completed interaction transcript and score it.</CardDescription>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                        <CardTitle>Interaction Review &amp; Scoring</CardTitle>
+                        <Button onClick={handleReset} variant="outline" size="sm">
+                            <Redo className="mr-2 h-4 w-4" /> New Interaction
+                        </Button>
+                    </div>
+                    <CardDescription>Review the completed interaction and its feedback.</CardDescription>
                 </CardHeader>
                 <CardContent className="space-y-4">
                     {finalCallArtifacts.audioUri && (
@@ -1068,23 +1051,13 @@ export default function VoiceSupportAgentPage() {
                         </div>
                     </div>
                     <Separator/>
-                    {finalCallArtifacts.score ? (
-                        <Alert variant="default" className="bg-green-50 border-green-200">
-                            <AlertTitle className="text-green-800">Interaction Scored!</AlertTitle>
-                            <AlertDescription className="text-green-700">
-                                Overall Score: {finalCallArtifacts.score.overallScore.toFixed(1)}/5 ({finalCallArtifacts.score.callCategorisation}). View details in the Call Scoring Dashboard.
-                            </AlertDescription>
-                        </Alert>
-                    ) : (
-                        <div>
-                             <h4 className="text-md font-semibold">Score this Interaction</h4>
-                             <p className="text-sm text-muted-foreground mb-2">Run AI analysis on the final transcript.</p>
-                             <Button onClick={() => void handleScorePostCall()} disabled={isScoringPostCall || !finalCallArtifacts.transcript}>
-                                {isScoringPostCall ? <Loader2 className="mr-2 h-4 w-4 animate-spin"/> : <Star className="mr-2 h-4 w-4"/>}
-                                {isScoringPostCall ? "Scoring..." : "Run AI Scoring"}
-                            </Button>
-                        </div>
-                    )}
+                    {finalCallArtifacts.review && <VoiceCallFeedback
+                        review={finalCallArtifacts.review}
+                        score={finalCallArtifacts.score?.overallScore}
+                        onRetry={() => {
+                          if (currentActivityId.current) void handleScorePostCall(currentActivityId.current, prepareVoiceCallReview(finalCallArtifacts.transcript).assessment.normalizedTranscript, true);
+                        }}
+                    />}
                 </CardContent>
             </Card>
         )}
