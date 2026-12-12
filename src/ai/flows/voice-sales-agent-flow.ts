@@ -1,63 +1,44 @@
-/**
- * @fileOverview Orchestrates an AI Voice Sales Agent conversation.
- * Optimized for low-latency live calls:
- * - START_CONVERSATION uses a lean opening + pitch-outline call instead of blocking on a 600-word essay.
- * - PROCESS_USER_RESPONSE classifies intent and generates the concise spoken reply in a single LLM roundtrip.
- */
+/** Orchestrates product-grounded responses for the voice sales agent. */
 
+import { SchemaType, type ResponseSchema } from '@google/generative-ai';
 import { ai } from '@/ai/genkit';
-import {
-  VoiceSalesAgentFlowInputSchema,
-  VoiceSalesAgentFlowOutputSchema,
-  ConversationTurn,
-} from '@/types';
-import type { VoiceSalesAgentFlowInput, VoiceSalesAgentFlowOutput, GeneratePitchOutput } from '@/types';
-import { z } from 'zod';
 import { AI_MODELS } from '@/ai/config/models';
+import { buildVoiceSalesOpening } from '@/lib/voice-sales-opening';
+import { VoiceSalesAgentFlowInputSchema, VoiceSalesAgentFlowOutputSchema } from '@/types';
+import type { ConversationTurn, GeneratePitchOutput, VoiceSalesAgentFlowInput, VoiceSalesAgentFlowOutput } from '@/types';
+import { z } from 'zod';
 
-const FastCallStartSchema = z.object({
-  pitchTitle: z.string().describe('Short title for this sales call pitch.'),
-  warmIntroduction: z.string().describe('Warm, concise 1-2 sentence spoken phone greeting (under 35 words) introducing agentName and brandName and stating the purpose of the call.'),
-  personalizedHook: z.string().describe('One concise sentence tailored to the customer cohort.'),
-  productExplanation: z.string().describe('One to two concise sentences explaining the core product value from the KB.'),
-  keyBenefitsAndBundles: z.string().describe('Two to three key benefits from the KB in one short paragraph.'),
-  discountOrDealExplanation: z.string().describe('One concise sentence on plans/offers from the KB (do not invent unverified pricing).'),
-  objectionHandlingPreviews: z.string().describe('One concise sentence addressing a common customer concern from the KB.'),
-  finalCallToAction: z.string().describe('One clear closing call-to-action sentence.'),
-});
+const turnActions = [
+  'CONTINUE_PITCH',
+  'ANSWER_SALES_QUESTION',
+  'HANDLE_SALES_OBJECTION',
+  'ANSWER_SUPPORT_QUESTION',
+  'CLOSING_STATEMENT',
+  'ACKNOWLEDGE_AND_WAIT',
+] as const;
 
 const UnifiedVoiceTurnSchema = z.object({
-  action: z.enum([
-    'CONTINUE_PITCH',
-    'ANSWER_SALES_QUESTION',
-    'HANDLE_SALES_OBJECTION',
-    'ANSWER_SUPPORT_QUESTION',
-    'CLOSING_STATEMENT',
-    'ACKNOWLEDGE_AND_WAIT',
-  ]).describe('The category of action chosen for this turn.'),
-  spokenResponse: z.string().describe('Natural, spoken phone response under 55 words. Plain spoken text only, no markdown or stage directions.'),
+  action: z.enum(turnActions),
+  spokenResponse: z.string().trim().min(1).max(600),
 });
 
-const START_CALL_PROMPT = `You are an AI voice sales agent named "{{agentName}}" calling "{{userName}}" on behalf of "{{brandName}}" about "{{productDisplayName}}".
-Customer cohort: {{customerCohort}}
-Sales plan: {{salesPlan}}
-Offer: {{offer}}
-
-CRITICAL RULES:
-- Base all product facts, benefits, and pricing strictly on the Knowledge Base Context below. Never invent prices, discounts, or features not present in the KB.
-- Keep "warmIntroduction" natural, warm, and under 35 words so the live call opens immediately.
-- Keep every section concise (1-2 sentences) and ready for natural voice delivery without markdown or stage directions.
-
-Knowledge Base Context:
-\`\`\`
-{{{knowledgeBaseContext}}}
-\`\`\`
-
-Generate the concise call-opening and pitch outline JSON.`;
+const modelResponseSchema: ResponseSchema = {
+  type: SchemaType.OBJECT,
+  properties: {
+    action: { type: SchemaType.STRING, format: 'enum', enum: [...turnActions] },
+    spokenResponse: { type: SchemaType.STRING },
+  },
+  required: ['action', 'spokenResponse'],
+};
 
 const UNIFIED_TURN_PROMPT = `You are "{{agentName}}", a live AI voice sales agent for "{{brandName}}" ({{productDisplayName}}) on a phone call with "{{userName}}" (cohort: {{customerCohort}}).
 
-Your job: classify the customer's latest input AND write the immediate next spoken reply in ONE step.
+Use {{language}}. The customer has already heard the introduction.
+Selected plan: {{salesPlan}}
+Selected configuration: {{specialPlan}}
+Agent-provided offer context (use only if verified in the knowledge base): {{offer}}
+
+Return a JSON object with exactly the keys "action" and "spokenResponse". Classify the customer's latest input AND write the immediate next spoken reply in ONE step.
 
 Action guide:
 - ANSWER_SUPPORT_QUESTION: login, OTP, error, password, help, bug, technical issue.
@@ -68,7 +49,7 @@ Action guide:
 - ACKNOWLEDGE_AND_WAIT: very short/unclear filler where a brief friendly check-in fits best.
 
 Rules for spokenResponse:
-- Strictly grounded in the Knowledge Base Context below; never invent unverified facts or prices.
+- Strictly grounded in the Knowledge Base Context below; never invent unverified facts or prices. State when the information needed to answer is unavailable.
 - Under 55 words, natural conversational phone speech, no markdown, bullets, or stage directions.
 - End with a short question or clear next step (unless CLOSING_STATEMENT).
 
@@ -114,34 +95,26 @@ const summarizePitch = (pitch?: GeneratePitchOutput | null): string => {
     .join('\n');
 };
 
-const getErrorMessage = (error: unknown): string =>
-  error instanceof Error ? error.message : String(error);
-
-async function generateWithFastFallback<T>(
-  prompt: string,
-  schema: z.ZodType<T>,
-  temperature: number
-): Promise<T> {
-  try {
-    const { output } = await ai.generate<T>({
-      model: AI_MODELS.COST_EFFICIENT,
-      prompt,
-      output: { schema, format: 'json' },
-      config: { temperature },
-    });
-    if (!output) throw new Error('Primary model returned empty output');
-    return output;
-  } catch (primaryError) {
-    console.warn(`VoiceSales primary model (${AI_MODELS.COST_EFFICIENT}) failed, retrying with ${AI_MODELS.BASIC_TEXT}:`, getErrorMessage(primaryError));
-    const { output } = await ai.generate<T>({
-      model: AI_MODELS.BASIC_TEXT,
-      prompt,
-      output: { schema, format: 'json' },
-      config: { temperature },
-    });
-    if (!output) throw new Error('Fallback model returned empty output');
-    return output;
+async function generateVoiceTurn(prompt: string): Promise<z.infer<typeof UnifiedVoiceTurnSchema>> {
+  for (const model of new Set([AI_MODELS.COST_EFFICIENT, AI_MODELS.BASIC_TEXT])) {
+    try {
+      const { output } = await ai.generate({
+        model,
+        prompt,
+        output: { schema: UnifiedVoiceTurnSchema, format: 'json', responseSchema: modelResponseSchema },
+        config: { temperature: 0.25, timeoutMs: 8500 },
+      });
+      return output;
+    } catch (error) {
+      const status = error && typeof error === 'object' && 'status' in error ? error.status : undefined;
+      console.warn('Voice sales turn generation failed', {
+        model,
+        status: typeof status === 'number' ? status : undefined,
+        errorType: error instanceof Error ? error.name : 'UnknownError',
+      });
+    }
   }
+  throw new Error('Voice sales models did not return a usable response');
 }
 
 const runVoiceSalesAgentTurnFlow = ai.defineFlow(
@@ -163,47 +136,18 @@ const runVoiceSalesAgentTurnFlow = ai.defineFlow(
       const { action, knowledgeBaseContext, currentUserInputText, inactivityCounter } = flowInput;
 
       if (action === 'START_CONVERSATION') {
-        const prompt = START_CALL_PROMPT
-          .replace('{{agentName}}', flowInput.agentName || 'your advisor')
-          .replace('{{userName}}', flowInput.userName || 'there')
-          .replace('{{brandName}}', flowInput.brandName || flowInput.productDisplayName)
-          .replace('{{productDisplayName}}', flowInput.productDisplayName)
-          .replace('{{customerCohort}}', flowInput.customerCohort)
-          .replace('{{salesPlan}}', flowInput.salesPlan || 'Standard')
-          .replace('{{offer}}', flowInput.offer || 'Standard plan')
-          .replace('{{{knowledgeBaseContext}}}', compactKbContext(knowledgeBaseContext, 6000));
-
-        const fastStart = await generateWithFastFallback(prompt, FastCallStartSchema, 0.35);
-
-        const compactPitch: GeneratePitchOutput = {
-          pitchTitle: fastStart.pitchTitle,
-          warmIntroduction: fastStart.warmIntroduction,
-          personalizedHook: fastStart.personalizedHook,
-          productExplanation: fastStart.productExplanation,
-          keyBenefitsAndBundles: fastStart.keyBenefitsAndBundles,
-          discountOrDealExplanation: fastStart.discountOrDealExplanation,
-          objectionHandlingPreviews: fastStart.objectionHandlingPreviews,
-          finalCallToAction: fastStart.finalCallToAction,
-          fullPitchScript: [
-            fastStart.warmIntroduction,
-            fastStart.personalizedHook,
-            fastStart.productExplanation,
-            fastStart.keyBenefitsAndBundles,
-            fastStart.discountOrDealExplanation,
-            fastStart.finalCallToAction,
-          ].join(' '),
-          estimatedDuration: '2-3 minutes',
-          notesForAgent: 'Lean call-start outline generated for low-latency voice conversation.',
-        };
-
-        response.generatedPitch = compactPitch;
-        response.currentAiResponseText = fastStart.warmIntroduction;
+        response.generatedPitch = null;
+        response.currentAiResponseText = buildVoiceSalesOpening(flowInput);
         return response;
       }
 
       if (action === 'PROCESS_USER_RESPONSE') {
         if (!currentUserInputText || !currentUserInputText.trim()) {
-          const reminders = [
+          const reminders = flowInput.language === 'hi' ? [
+            'क्या आप मुझे सुन पा रहे हैं?',
+            'जब आप तैयार हों, हम बात जारी रख सकते हैं।',
+            'क्या कोई सवाल है जिसका जवाब मैं दे सकूँ?',
+          ] : [
             "Just checking if you're still there — I'm ready whenever you are.",
             "I'm here when you're ready to continue.",
             'Is there anything specific I can clarify for you?',
@@ -219,12 +163,16 @@ const runVoiceSalesAgentTurnFlow = ai.defineFlow(
           .replace('{{productDisplayName}}', flowInput.productDisplayName)
           .replace('{{userName}}', flowInput.userName || 'Customer')
           .replace('{{customerCohort}}', flowInput.customerCohort)
+          .replace('{{language}}', flowInput.language === 'hi' ? 'Hindi' : 'English')
+          .replace('{{salesPlan}}', flowInput.salesPlan || 'Unspecified')
+          .replace('{{specialPlan}}', flowInput.specialPlanConfigurations || 'None selected')
+          .replace('{{offer}}', flowInput.offer || 'None supplied')
           .replace('{{{pitchSummary}}}', summarizePitch(response.generatedPitch))
           .replace('{{{knowledgeBaseContext}}}', compactKbContext(knowledgeBaseContext, 8000))
           .replace('{{{conversationHistory}}}', serializeRecentHistory(response.conversationTurns, 6))
           .replace('{{{lastUserResponse}}}', currentUserInputText.trim());
 
-        const turnOutput = await generateWithFastFallback(prompt, UnifiedVoiceTurnSchema, 0.25);
+        const turnOutput = await generateVoiceTurn(prompt);
 
         response.currentAiResponseText = turnOutput.spokenResponse.trim();
         if (turnOutput.action === 'CLOSING_STATEMENT') {
@@ -240,16 +188,9 @@ const runVoiceSalesAgentTurnFlow = ai.defineFlow(
       }
 
       throw new Error(`Invalid action received by the flow: ${action}.`);
-    } catch (error: unknown) {
-      const serializedError =
-        error instanceof Error ? JSON.stringify(error, Object.getOwnPropertyNames(error), 2) : String(error);
-      console.error('Critical Unhandled Error in runVoiceSalesAgentTurn:', serializedError);
-      const errorMessage = getErrorMessage(error);
-      const truncatedMessage = errorMessage.substring(0, 200);
-
-      response.errorMessage = errorMessage;
-      response.currentAiResponseText = `I'm sorry, a critical system error occurred. Details: ${truncatedMessage}...`;
-      response.nextExpectedAction = 'END_CALL_NO_SCORE';
+    } catch {
+      response.errorMessage = 'The voice agent could not answer this turn. Please try again.';
+      response.nextExpectedAction = 'USER_RESPONSE';
 
       return response;
     }

@@ -1,4 +1,4 @@
-import { GoogleGenerativeAI, type GenerativeModel, type Part } from '@google/generative-ai';
+import { GoogleGenerativeAI, type GenerativeModel, type Part, type ResponseSchema } from '@google/generative-ai';
 import type { ZodType } from 'zod';
 
 type PromptPart = { text: string } | { media: { url: string; contentType?: string } };
@@ -9,9 +9,11 @@ type GenerateOptions<TOutput = unknown> = {
   output?: {
     format?: 'json' | 'text';
     schema?: ZodType<TOutput, any, any>;
+    responseSchema?: ResponseSchema;
   };
   config?: {
     temperature?: number;
+    timeoutMs?: number;
   };
 };
 
@@ -230,8 +232,9 @@ class GoogleAIClient {
       generationConfig: {
         temperature: options.config?.temperature ?? 0.4,
         responseMimeType: wantsJson ? 'application/json' : undefined,
+        responseSchema: options.output?.responseSchema,
       },
-    });
+    }, options.config?.timeoutMs ? { timeout: options.config.timeoutMs } : undefined);
 
     const text = response.response.text() ?? '';
     let parsed: unknown = text;

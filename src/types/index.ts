@@ -413,6 +413,7 @@ export const VoiceSalesAgentFlowInputSchema = z.object({
   currentPitchState: z.custom<GeneratePitchOutput>().nullable(),
   currentUserInputText: z.string().optional(),
   inactivityCounter: z.number().optional(),
+  language: z.enum(['en', 'hi']).optional(),
 });
 export type VoiceSalesAgentFlowInput = z.infer<typeof VoiceSalesAgentFlowInputSchema>;
 

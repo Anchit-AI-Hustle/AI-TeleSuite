@@ -27,13 +27,14 @@ import { assessTranscriptForScoring } from '@/lib/transcript/scoring-eligibility
 import { formatTranscriptSegments } from '@/lib/transcript-utils';
 import { buildProductKnowledgeBaseContext } from '@/lib/knowledge-base-context';
 import { downloadDataUriFile } from '@/lib/export';
+import { buildVoiceSalesOpening, getVoiceSalesLanguage } from '@/lib/voice-sales-opening';
 import { useAppVersion } from '@/context/app-version-context';
 
 import {
     Product, SalesPlan, CustomerCohort,
-    ConversationTurn, GeneratePitchOutput,
+    ConversationTurn,
     ScoreCallOutput,
-    VoiceSalesAgentFlowInput, VoiceSalesAgentActivityDetails, TranscriptionOutput
+    VoiceSalesAgentFlowInput, VoiceSalesAgentFlowOutput, VoiceSalesAgentActivityDetails, TranscriptionOutput
 } from '@/types';
 
 import { PhoneCall, AlertTriangle, Bot, User as UserIcon, Info, Mic, Radio, PhoneOff, Redo, Settings, Volume2, Loader2, SquareTerminal, Star, PlayCircle, FileAudio } from 'lucide-react';
@@ -73,55 +74,6 @@ const PostCallReview = dynamic<PostCallReviewProps>(
   }
 );
 
-const AFFIRMATIVE_KEYWORDS = new Set([
-  "ok", "okay", "k", "kk", "alright", "all right", "sure", "yah", "ya", "yeah",
-  "yep", "yup", "mm", "hmm", "mmhmm", "mhmm", "right", "correct", "go on",
-  "continue", "please continue", "tell me more", "sounds good", "makes sense",
-  "great", "cool", "awesome", "perfect", "proceed", "carry on"
-]);
-
-const QUESTION_SIGNAL_REGEX = /(\?|why|when|where|who|what|how|price|cost|discount|plan|offer|detail|explain|help|support)/i;
-
-const shouldAutoContinuePitch = (userInput: string): boolean => {
-  const normalized = userInput.trim().toLowerCase();
-  if (!normalized) return false;
-  if (QUESTION_SIGNAL_REGEX.test(normalized)) return false;
-  if (normalized.includes("not") || normalized.startsWith("no")) return false;
-  if (AFFIRMATIVE_KEYWORDS.has(normalized)) return true;
-  return false;
-};
-
-const getNextPitchSection = (
-  conversation: ConversationTurn[],
-  pitch?: GeneratePitchOutput | null
-): { text: string; isFinal: boolean } | null => {
-  if (!pitch) return null;
-  const saidTexts = new Set(
-    conversation
-      .filter(turn => turn.speaker === 'AI')
-      .map(turn => turn.text?.trim())
-      .filter(Boolean)
-  );
-
-  const sectionOrder: Array<{ key: keyof GeneratePitchOutput; isFinal?: boolean }> = [
-    { key: 'personalizedHook' },
-    { key: 'productExplanation' },
-    { key: 'keyBenefitsAndBundles' },
-    { key: 'discountOrDealExplanation' },
-    { key: 'objectionHandlingPreviews' },
-    { key: 'finalCallToAction', isFinal: true },
-  ];
-
-  for (const section of sectionOrder) {
-    const value = pitch[section.key];
-    if (typeof value === 'string' && value.trim().length > 0 && !saidTexts.has(value.trim())) {
-      return { text: value, isFinal: Boolean(section.isFinal) };
-    }
-  }
-  return null;
-};
-
-
 const mapSpeakerToRole = (speaker: ConversationTurn['speaker']): 'AGENT' | 'USER' =>
   speaker === 'AI' ? 'AGENT' : 'USER';
 
@@ -130,7 +82,7 @@ const MAX_SILENCE_DURATION_MS = 1200;
 const MIN_VOICE_DURATION_MS = 220;
 const VOICE_SALES_MODULE = 'AI Voice Sales Agent';
 
-type CallState = "IDLE" | "CONFIGURING" | "LISTENING" | "PROCESSING" | "AI_SPEAKING" | "ENDED" | "ERROR";
+type CallState = "IDLE" | "CONFIGURING" | "LISTENING" | "PROCESSING" | "AI_SPEAKING" | "ENDED";
 
 export default function VoiceSalesAgentPage() {
   const [callState, setCallState] = useState<CallState>("CONFIGURING");
@@ -153,7 +105,10 @@ export default function VoiceSalesAgentPage() {
 
   const [conversation, setConversation] = useState<ConversationTurn[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const [currentPitch, setCurrentPitch] = useState<GeneratePitchOutput | null>(null);
+  const conversationRef = useRef(conversation);
+  useEffect(() => { conversationRef.current = conversation; }, [conversation]);
+  const interactionRef = useRef<AbortController | null>(null);
+  const [audioPlayerVersion, setAudioPlayerVersion] = useState(0);
   const [finalCallArtifacts, setFinalCallArtifacts] = useState<PostCallArtifacts | null>(null);
   const [recordingScope, setRecordingScope] = useState<'full' | 'customer_mic_only'>('full');
   const recordingScopeRef = useRef<'full' | 'customer_mic_only'>('full');
@@ -284,16 +239,16 @@ export default function VoiceSalesAgentPage() {
   const micSourceRef = useRef<MediaStreamAudioSourceNode | null>(null);
   const agentSourceRef = useRef<MediaElementAudioSourceNode | null>(null);
 
-  const setupRecordingGraph = useCallback(async () => {
+  const setupRecordingGraph = useCallback(async (signal: AbortSignal) => {
+    signal.throwIfAborted();
     if (!supportsMediaRecorder || !audioPlayerRef.current) {
-      return;
+      throw new Error('Recording is unavailable in this browser');
     }
     if (!audioContextRef.current) {
       const extendedWindow = window as ExtendedWindow;
       const AudioContextCtor = window.AudioContext ?? extendedWindow.webkitAudioContext;
       if (!AudioContextCtor) {
-        console.warn('VoiceAgent: Web Audio API is not supported in this browser.');
-        return;
+        throw new Error('Web Audio is unavailable in this browser');
       }
       audioContextRef.current = new AudioContextCtor();
     }
@@ -304,11 +259,17 @@ export default function VoiceSalesAgentPage() {
         console.warn('VoiceAgent: failed to resume audio context', err);
       }
     }
+    signal.throwIfAborted();
     if (!recordingDestinationRef.current) {
       recordingDestinationRef.current = audioContextRef.current.createMediaStreamDestination();
     }
     if (!micStreamRef.current) {
-      micStreamRef.current = await navigator.mediaDevices.getUserMedia({ audio: true });
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      if (signal.aborted) {
+        stream.getTracks().forEach(track => track.stop());
+        signal.throwIfAborted();
+      }
+      micStreamRef.current = stream;
     }
     if (micStreamRef.current && !micSourceRef.current && recordingDestinationRef.current) {
       micSourceRef.current = audioContextRef.current.createMediaStreamSource(micStreamRef.current);
@@ -383,8 +344,12 @@ export default function VoiceSalesAgentPage() {
     micStreamRef.current = null;
     micSourceRef.current?.disconnect();
     micSourceRef.current = null;
-    agentSourceRef.current?.disconnect();
-    agentSourceRef.current = null;
+    if (agentSourceRef.current) {
+      agentSourceRef.current.disconnect();
+      agentSourceRef.current = null;
+      // Web Audio binds a media element to one source for the element's lifetime.
+      setAudioPlayerVersion(version => version + 1);
+    }
     recordingDestinationRef.current = null;
     mediaRecorderRef.current = null;
     recordedChunksRef.current = [];
@@ -460,6 +425,15 @@ export default function VoiceSalesAgentPage() {
     }
   }, []);
 
+  useEffect(() => () => {
+    const interaction = interactionRef.current;
+    if (!interaction || interaction.signal.aborted) return;
+    interaction.abort();
+    interactionRef.current = null;
+    cancelAudio();
+    void stopRecordingGraph().catch(() => {});
+  }, [cancelAudio, stopRecordingGraph]);
+
   const onTranscribe = useCallback((text: string) => {
     const trimmed = text.trim();
     if (callStateRef.current === 'AI_SPEAKING' && trimmed.length > 0) {
@@ -524,30 +498,20 @@ export default function VoiceSalesAgentPage() {
       const userInputText = text.trim();
       setCurrentTranscription("");
 
-      let conversationSnapshot: ConversationTurn[] = [];
-      setConversation(prev => {
-        const withoutLiveTurns = prev.filter(turn => !turn.isLive || turn.id !== liveUserTurnIdRef.current);
-        liveUserTurnIdRef.current = null;
-
-        if (!userInputText) {
-          conversationSnapshot = withoutLiveTurns;
-          return withoutLiveTurns;
-        }
-
-        const finalizedTurn: ConversationTurn = {
+      const liveTurnId = liveUserTurnIdRef.current;
+      liveUserTurnIdRef.current = null;
+      const conversationSnapshot = conversationRef.current.filter(turn => turn.id !== liveTurnId);
+      if (userInputText) {
+        conversationSnapshot.push({
           id: `user-${Date.now()}`,
           speaker: 'User',
           text: userInputText,
           timestamp: new Date().toISOString(),
-        };
-        const merged = [...withoutLiveTurns, finalizedTurn];
-        conversationSnapshot = merged;
-        return merged;
-      });
-
-      if (processAgentTurnRef.current) {
-        processAgentTurnRef.current(conversationSnapshot, userInputText);
+        });
       }
+      conversationRef.current = conversationSnapshot;
+      setConversation(conversationSnapshot);
+      void processAgentTurnRef.current?.(conversationSnapshot, userInputText);
     }, []);
 
   const { isRecording, startRecording, stopRecording } = useWhisper({
@@ -567,6 +531,8 @@ export default function VoiceSalesAgentPage() {
   });
 
   const synthesizeAndPlay = useCallback(async (text: string, turnId: string) => {
+    const signal = interactionRef.current?.signal;
+    if (!signal || signal.aborted) return;
     const trimmed = text?.trim();
     if (!trimmed) {
       if (callStateRef.current === 'AI_SPEAKING' || callStateRef.current === 'PROCESSING') {
@@ -575,17 +541,18 @@ export default function VoiceSalesAgentPage() {
       return;
     }
 
+    callStateRef.current = 'AI_SPEAKING';
     setCallState('AI_SPEAKING');
 
     try {
       if (supportsMediaRecorder && (!mediaRecorderRef.current || mediaRecorderRef.current.state === 'inactive')) {
-        await setupRecordingGraph();
+        await setupRecordingGraph(signal);
       }
 
       const textToSynthesize = trimmed.replace(/\bET\b/g, 'E T');
       const ttsStartTime = performance.now();
-      setCallState('AI_SPEAKING');
       const synthesisResult = await synthesizeOrSpeak({ text: textToSynthesize, voice: selectedVoiceId }, synthesizeSpeechOnClient);
+      if (signal.aborted) return;
       if (synthesisResult.mode === 'device') {
         recordingScopeRef.current = 'customer_mic_only';
         setRecordingScope('customer_mic_only');
@@ -623,28 +590,28 @@ export default function VoiceSalesAgentPage() {
         } catch (err) {
           console.warn('VoiceAgent: failed to resume audio context before playback', err);
         }
+        if (signal.aborted || !audioPlayerRef.current) return;
         audioPlayerRef.current.pause();
         audioPlayerRef.current.src = audioUri;
         audioPlayerRef.current.currentTime = 0;
         playAudioSafely(audioPlayerRef.current, (error) => {
+          if (signal.aborted) return;
           console.error("Audio playback error:", error);
-          toast({ variant: 'destructive', title: 'Playback Error', description: `Could not play audio: ${getErrorMessage(error)}` });
+          setError('Audio playback failed. Check your output device. You can read the reply or replay it in the conversation log.');
           if (callStateRef.current === 'AI_SPEAKING') setCallState("LISTENING");
         });
       } else {
         if (callStateRef.current === 'AI_SPEAKING') setCallState('LISTENING');
       }
     } catch (error: unknown) {
-      if (shouldIgnorePlaybackError(error)) {
-        return;
-      }
-      console.error("TTS synthesis error:", error);
-      toast({ variant: 'destructive', title: 'TTS Error', description: getErrorMessage(error) });
+      if (signal.aborted || shouldIgnorePlaybackError(error)) return;
+      console.error('Voice sales speech synthesis failed', error);
+      setError('The agent’s reply is in the conversation log. Audio is unavailable right now.');
       if (callStateRef.current === 'AI_SPEAKING' || callStateRef.current === 'PROCESSING') {
         setCallState('LISTENING');
       }
     }
-  }, [selectedVoiceId, toast, supportsMediaRecorder, setupRecordingGraph, playAudioSafely]);
+  }, [selectedVoiceId, supportsMediaRecorder, setupRecordingGraph, playAudioSafely]);
 
   const inactivityCounter = useRef(0);
 
@@ -652,40 +619,16 @@ export default function VoiceSalesAgentPage() {
     currentConversation: ConversationTurn[],
     userInputText: string,
   ) => {
-    const startTime = performance.now();
-    console.log(`VoiceAgent: Starting agent turn processing at ${new Date().toISOString()}`);
-    
-    if (!selectedProduct || !selectedCohort || !productInfo) return;
+    const signal = interactionRef.current?.signal;
+    if (!selectedProduct || !selectedCohort || !productInfo || !signal || signal.aborted) return;
+    callStateRef.current = 'PROCESSING';
+    setCallState('PROCESSING');
     setError(null);
-    
-    const nextPitchSection = null as {text:string;isFinal:boolean}|null;
-
-    if (nextPitchSection) {
-      inactivityCounter.current = 0;
-      const aiTurn: ConversationTurn = {
-        id: `ai-${Date.now()}`,
-        speaker: 'AI',
-        text: nextPitchSection.text,
-        timestamp: new Date().toISOString(),
-      };
-      setConversation(prev => [...prev, aiTurn]);
-      if (nextPitchSection.isFinal) {
-        setIsAutoEnding(true);
-        setTimeout(() => {
-          if (callStateRef.current !== 'ENDED' && handleEndInteractionRef.current) {
-            handleEndInteractionRef.current();
-          }
-        }, 500);
-      }
-      await synthesizeAndPlay(nextPitchSection.text, aiTurn.id);
-      return;
-    }
-
-    setCallState("PROCESSING");
 
     if (isOpenSourceVersion) {
       try {
         const replyText = await requestOpenSourceAgentResponse(currentConversation, userInputText, false);
+        if (signal.aborted) return;
         const aiTurn: ConversationTurn = {
           id: `ai-${Date.now()}`,
           speaker: 'AI',
@@ -696,8 +639,9 @@ export default function VoiceSalesAgentPage() {
         await synthesizeAndPlay(replyText, aiTurn.id);
       } catch (error) {
         console.error('Open source voice agent failed:', error);
-        setError(getErrorMessage(error));
-        setCallState('ERROR');
+        if (signal.aborted) return;
+        setError('The voice agent could not respond. Please repeat your question.');
+        setCallState('LISTENING');
       }
       return;
     }
@@ -711,7 +655,8 @@ export default function VoiceSalesAgentPage() {
         salesPlan: selectedSalesPlan, specialPlanConfigurations: selectedSpecialConfig, offer: offerDetails,
         customerCohort: selectedCohort, agentName, userName,
         knowledgeBaseContext: kbContext,
-        conversationHistory: currentConversation, currentPitchState: currentPitch,
+        conversationHistory: currentConversation, currentPitchState: null,
+        language: getVoiceSalesLanguage(selectedVoiceId),
         currentUserInputText: userInputText,
         inactivityCounter: inactivityCounter.current,
         brandUrl: productInfo.brandUrl,
@@ -721,12 +666,13 @@ export default function VoiceSalesAgentPage() {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(flowInput),
+        signal: AbortSignal.any([signal, AbortSignal.timeout(20000)]),
       });
       if (!response.ok) {
         throw new Error(`Voice sales agent API failed: ${response.statusText}`);
       }
-      const flowResult = await response.json();
-      if (flowResult.generatedPitch) setCurrentPitch(flowResult.generatedPitch);
+      const flowResult = await response.json() as VoiceSalesAgentFlowOutput;
+      if (signal.aborted) return;
 
       if (flowResult.errorMessage) {
           throw new Error(flowResult.errorMessage);
@@ -741,7 +687,9 @@ export default function VoiceSalesAgentPage() {
       const aiResponseText = flowResult.currentAiResponseText;
       if (aiResponseText) {
           const aiTurn: ConversationTurn = { id: `ai-${Date.now()}`, speaker: 'AI' as const, text: aiResponseText, timestamp: new Date().toISOString() };
-          setConversation(prev => [...prev, aiTurn]);
+          const nextConversation = [...conversationRef.current, aiTurn];
+          conversationRef.current = nextConversation;
+          setConversation(nextConversation);
           if (flowResult.nextExpectedAction === 'INTERACTION_ENDED') {
             setIsAutoEnding(true);
             isAutoEndingRef.current = true;
@@ -752,19 +700,23 @@ export default function VoiceSalesAgentPage() {
           setCallState('LISTENING');
       }
 
-    } catch (error: unknown) {
-      const baseMessage = getErrorMessage(error);
-      const errorMessage = 'I’m sorry, I couldn’t process that response. Could you please repeat your question?';
-      const errorTurn: ConversationTurn = { id: `error-${Date.now()}`, speaker: 'AI', text: errorMessage, timestamp: new Date().toISOString() };
-      setConversation(prev => [...prev, errorTurn]);
-      setError(baseMessage);
-      await synthesizeAndPlay(errorMessage, errorTurn.id);
+    } catch {
+      if (signal.aborted) return;
+      const message = 'The voice agent could not respond. Please repeat your question.';
+      const spokenRecovery = getVoiceSalesLanguage(selectedVoiceId) === 'hi'
+        ? 'मैं अभी जवाब नहीं दे पाया। क्या आप अपना सवाल दोहरा सकते हैं?'
+        : 'I couldn’t answer just now. Could you repeat your question?';
+      setError(message);
+      const turn: ConversationTurn = {
+        id: `ai-${Date.now()}`,
+        speaker: 'AI',
+        text: spokenRecovery,
+        timestamp: new Date().toISOString(),
+      };
+      setConversation(prev => [...prev, turn]);
+      await synthesizeAndPlay(spokenRecovery, turn.id);
     }
-    
-    const endTime = performance.now();
-    const duration = endTime - startTime;
-    console.log(`VoiceAgent: Agent turn completed in ${duration.toFixed(2)}ms (${currentConversation.length} turns in conversation)`);
-  }, [selectedProduct, productInfo, agentName, userName, selectedSalesPlan, selectedSpecialConfig, offerDetails, selectedCohort, currentPitch, productKbFiles, toast, synthesizeAndPlay, isOpenSourceVersion, requestOpenSourceAgentResponse, getCachedKnowledgeContext]);
+  }, [selectedProduct, productInfo, agentName, userName, selectedSalesPlan, selectedSpecialConfig, offerDetails, selectedCohort, selectedVoiceId, synthesizeAndPlay, isOpenSourceVersion, requestOpenSourceAgentResponse, getCachedKnowledgeContext]);
 
   processAgentTurnRef.current = processAgentTurn;
 
@@ -855,13 +807,23 @@ export default function VoiceSalesAgentPage() {
   }, [selectedProduct, selectedCohort, getProductByName, productKbFiles, agentName, updateActivity, toast, activities]);
 
   const handleEndInteraction = useCallback(async (status: 'Completed' | 'Completed (Page Unloaded)' = 'Completed') => {
-    handleEndInteractionRef.current = handleEndInteraction;
+    const interaction = interactionRef.current;
+    if (!interaction || interaction.signal.aborted) return;
+    interaction.abort();
 
     stopRecording();
     cancelAudio();
     setCallState("PROCESSING");
 
-    const finalConversation = conversation.filter(turn => !turn.isLive);
+    if (!currentActivityId.current) {
+      await stopRecordingGraph().catch(() => {});
+      interactionRef.current = null;
+      setError(null);
+      setCallState('CONFIGURING');
+      return;
+    }
+
+    const finalConversation = conversationRef.current.filter(turn => !turn.isLive);
     let audioDataUri: string | undefined;
     let transcriptAccuracy: string | undefined;
 
@@ -934,6 +896,7 @@ export default function VoiceSalesAgentPage() {
         }
     }
 
+    interactionRef.current = null;
     setCallState("ENDED");
 
     if (status === 'Completed') {
@@ -942,10 +905,13 @@ export default function VoiceSalesAgentPage() {
         handleScorePostCall({ transcript: transcriptText, audioDataUri, transcriptAccuracy, turns: finalConversation });
       }, 100);
     }
-  }, [conversation, stopRecording, cancelAudio, stopRecordingGraph, blobToDataUri, toast, activities, updateActivity, productKbFiles, handleScorePostCall]);
+  }, [stopRecording, cancelAudio, stopRecordingGraph, blobToDataUri, toast, activities, updateActivity, productKbFiles, handleScorePostCall]);
 
+
+  handleEndInteractionRef.current = handleEndInteraction;
 
   const handleStartConversation = useCallback(async () => {
+    if (interactionRef.current) return;
     if (!userName.trim() || !agentName.trim() || !selectedProduct || !selectedCohort || !productInfo) {
       toast({ variant: "destructive", title: "Missing Info", description: "Agent Name, Customer Name, Product, and Cohort are required." });
       return;
@@ -959,9 +925,9 @@ export default function VoiceSalesAgentPage() {
       return;
     }
 
-    if (productKbFiles.length === 0) {
-      toast({title: "No Knowledge Base Files", description: `There are no KB files for '${productInfo.displayName}'. The AI will rely on its general knowledge.`, duration: 6000});
-    }
+    const interaction = new AbortController();
+    interactionRef.current = interaction;
+    setError(null);
 
     setLastCallConfig({
       product: selectedProduct,
@@ -980,7 +946,9 @@ export default function VoiceSalesAgentPage() {
     isAutoEndingRef.current = false;
     setIsAutoEnding(false);
     setCurrentRecordingDataUri(null);
-    setConversation([]); setCurrentPitch(null); setFinalCallArtifacts(null);
+    currentActivityId.current = null;
+    conversationRef.current = [];
+    setConversation([]); setFinalCallArtifacts(null);
     setCallState("PROCESSING");
     warmUpDeviceSpeech();
 
@@ -989,71 +957,42 @@ export default function VoiceSalesAgentPage() {
       status: 'In Progress',
       origin: isOpenSourceVersion ? 'voice-agent' : undefined,
     };
-    const activityId = logActivity({ module: VOICE_SALES_MODULE, product: selectedProduct, details: activityDetails });
-    currentActivityId.current = activityId;
-
     try {
-        const recordingSetupPromise = supportsMediaRecorder
-          ? setupRecordingGraph()
-          : Promise.resolve();
-
-        if (isOpenSourceVersion) {
-          const [, introText] = await Promise.all([
-            recordingSetupPromise,
-            requestOpenSourceAgentResponse([], '', true),
-          ]);
-          const aiTurn: ConversationTurn = { id: `ai-${Date.now()}`, speaker: 'AI', text: introText, timestamp: new Date().toISOString() };
-          setConversation([aiTurn]);
-          await synthesizeAndPlay(introText, aiTurn.id);
-          return;
-        }
-
-        const kbContext = getCachedKnowledgeContext();
-
-        const flowInput: VoiceSalesAgentFlowInput = {
-            action: 'START_CONVERSATION',
-            product: selectedProduct, productDisplayName: productInfo.displayName, brandName: productInfo.brandName,
-            salesPlan: selectedSalesPlan, specialPlanConfigurations: selectedSpecialConfig, offer: offerDetails,
-            customerCohort: selectedCohort, agentName, userName,
-            knowledgeBaseContext: kbContext,
-            conversationHistory: [], currentPitchState: null,
-            brandUrl: productInfo.brandUrl,
-        };
-        const [, response] = await Promise.all([
-          recordingSetupPromise,
-          fetch('/api/voice-sales-agent', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(flowInput),
-          }),
-        ]);
-        if (!response.ok) {
-          throw new Error(`Voice sales agent API failed: ${response.statusText}`);
-        }
-        const pitchResult = await response.json();
-
-        if (pitchResult.errorMessage || !pitchResult.generatedPitch || !pitchResult.currentAiResponseText) {
-          throw new Error(pitchResult.errorMessage || "Failed to generate initial pitch.");
-        }
-
-        setCurrentPitch(pitchResult.generatedPitch);
-        const openingText = pitchResult.currentAiResponseText;
-        const aiTurn: ConversationTurn = { id: `ai-${Date.now()}`, speaker: 'AI' as const, text: openingText, timestamp: new Date().toISOString()};
-        setConversation([aiTurn]);
-
-        await synthesizeAndPlay(openingText, aiTurn.id);
-
-    } catch (error: unknown) {
-        const errorMessage = getErrorMessage(error) || "Failed to start conversation.";
-        setError(errorMessage);
-        setCallState("ERROR");
-        const errorTurn: ConversationTurn = { id: `error-${Date.now()}`, speaker: 'AI', text: errorMessage, timestamp: new Date().toISOString() };
-        setConversation(prev => [...prev, errorTurn]);
-        if (supportsMediaRecorder) {
-          await stopRecordingGraph();
-        }
+      await setupRecordingGraph(interaction.signal);
+      if (interaction.signal.aborted) return;
+      currentActivityId.current = logActivity({
+        module: VOICE_SALES_MODULE,
+        product: selectedProduct,
+        details: activityDetails,
+      });
+      const openingText = buildVoiceSalesOpening({
+        agentName, userName, brandName: productInfo.brandName,
+        productDisplayName: productInfo.displayName,
+        language: getVoiceSalesLanguage(selectedVoiceId),
+      });
+      const opening: ConversationTurn = {
+        id: `ai-${Date.now()}`,
+        speaker: 'AI',
+        text: openingText,
+        timestamp: new Date().toISOString(),
+      };
+      conversationRef.current = [opening];
+      setConversation([opening]);
+      await synthesizeAndPlay(openingText, opening.id);
+    } catch (error) {
+      if (interaction.signal.aborted) return;
+      interaction.abort();
+      const permissionDenied = error instanceof Error && (error.name === 'NotAllowedError' || error.name === 'SecurityError');
+      setError(permissionDenied
+        ? 'Microphone access was blocked. Allow it in your browser’s site settings, then try again.'
+        : 'The call could not start. Check that your microphone is connected and try again.');
+      await stopRecordingGraph().catch(() => {});
+      if (interactionRef.current === interaction) {
+        interactionRef.current = null;
+        setCallState('CONFIGURING');
+      }
     }
-  }, [userName, agentName, selectedProduct, productInfo, selectedCohort, selectedVoiceId, selectedSalesPlan, selectedSpecialConfig, offerDetails, logActivity, toast, productKbFiles, synthesizeAndPlay, supportsMediaRecorder, setupRecordingGraph, stopRecordingGraph, canRecordCalls, isOpenSourceVersion, requestOpenSourceAgentResponse, getCachedKnowledgeContext]);
+  }, [userName, agentName, selectedProduct, productInfo, selectedCohort, selectedVoiceId, selectedSalesPlan, selectedSpecialConfig, offerDetails, logActivity, toast, productKbFiles, synthesizeAndPlay, setupRecordingGraph, stopRecordingGraph, canRecordCalls, isOpenSourceVersion]);
 
   const handlePreviewVoice = useCallback(async () => {
       const player = new Audio();
@@ -1112,7 +1051,6 @@ export default function VoiceSalesAgentPage() {
     // Reset all state
     setCallState("CONFIGURING");
     setConversation([]); 
-    setCurrentPitch(null); 
     setFinalCallArtifacts(null);
     setError(null); 
     setCurrentTranscription("");
@@ -1207,7 +1145,7 @@ export default function VoiceSalesAgentPage() {
         audioEl.removeEventListener('timeupdate', onTimeUpdate);
       }
     };
-  }, [conversation, currentlyPlayingId, isAutoEnding, playAudioSafely]);
+  }, [audioPlayerVersion, conversation, currentlyPlayingId, isAutoEnding, playAudioSafely]);
 
   useEffect(() => {
     if (callState === 'LISTENING' && !isRecording) {
@@ -1236,7 +1174,6 @@ export default function VoiceSalesAgentPage() {
         case "AI_SPEAKING": return <Badge variant="outline" className="text-xs bg-amber-100 text-amber-800"><Bot className="mr-1.5 h-3.5 w-3.5"/>AI Speaking (Interruptible)</Badge>;
         case "PROCESSING": return <Badge variant="secondary" className="text-xs"><Loader2 className="mr-1.5 h-3.5 w-3.5 animate-spin"/>Processing...</Badge>;
         case "ENDED": return <Badge variant="secondary" className="text-xs bg-gray-200 text-gray-600"><PhoneOff className="mr-1.5 h-3.5 w-3.5"/>Interaction Ended</Badge>;
-        case "ERROR": return <Badge variant="destructive" className="text-xs"><AlertTriangle className="mr-1.5 h-3.5 w-3.5"/>Error</Badge>;
         default: return <Badge variant="outline" className="text-xs">Idle</Badge>;
     }
   }
@@ -1253,7 +1190,7 @@ export default function VoiceSalesAgentPage() {
 
   return (
     <>
-    <audio ref={audioPlayerRef} className="hidden" />
+    <audio key={audioPlayerVersion} ref={audioPlayerRef} className="hidden" />
     <div className="flex min-w-0 flex-col h-full">
       <PageHeader title="AI Voice Sales Agent" />
       <main className="flex-1 min-w-0 overflow-y-auto overflow-x-hidden p-3 md:p-6 space-y-6">
@@ -1342,6 +1279,13 @@ export default function VoiceSalesAgentPage() {
                     </AccordionContent>
                 </AccordionItem>
             </Accordion>
+            {callState === 'CONFIGURING' && error && (
+              <Alert variant="destructive" className="mt-4">
+                <AlertTriangle className="h-4 w-4" />
+                <AlertTitle>Couldn’t start the voice call</AlertTitle>
+                <AlertDescription>{error}</AlertDescription>
+              </Alert>
+            )}
             {callState === 'CONFIGURING' && (
                  <Button onClick={handleStartConversation} disabled={!selectedProduct || !selectedCohort || !userName.trim() || !agentName.trim() || !canRecordCalls} className="w-full mt-4">
                     <PhoneCall className="mr-2 h-4 w-4"/> Start Voice Call
@@ -1463,10 +1407,16 @@ export default function VoiceSalesAgentPage() {
                 </div>
               )}
 
-               {error && (<Alert variant="destructive" className="mb-3"><Accordion type="single" collapsible><AccordionItem value="item-1" className="border-b-0"><AccordionTrigger className="p-0 hover:no-underline text-sm font-semibold [&_svg]:ml-1"><div className="flex items-center"><AlertTriangle className="h-4 w-4 mr-2" /> An error occurred. Click to see details.</div></AccordionTrigger><AccordionContent className="pt-2 text-xs"><pre className="whitespace-pre-wrap break-all bg-destructive/10 p-2 rounded-md font-mono">{error}</pre></AccordionContent></AccordionItem></Accordion></Alert>)}
+              {error && (
+                <Alert variant="destructive" className="mb-3">
+                  <AlertTriangle className="h-4 w-4" />
+                  <AlertTitle>Voice call issue</AlertTitle>
+                  <AlertDescription>{error}</AlertDescription>
+                </Alert>
+              )}
             </CardContent>
             <CardFooter className="flex justify-between items-center">
-                 <Button onClick={() => handleEndInteraction()} variant="destructive" size="sm" disabled={callState === "ENDED"}>
+                 <Button onClick={() => handleEndInteraction()} variant="destructive" size="sm" disabled={callState === "ENDED" || interactionRef.current?.signal.aborted}>
                    <PhoneOff className="mr-2 h-4 w-4"/> End Interaction
                 </Button>
                  <div className="flex gap-2">
