@@ -28,10 +28,6 @@ export const PORTABLE_DEVICE_PROFILES: PortableVoiceProfile[] = [
   { id: 'locale:pa-IN', locale: 'pa-IN', name: 'Punjabi (India) · Cross-device' },
   { id: 'locale:en-US', locale: 'en-US', name: 'English (US) · Cross-device' },
   { id: 'locale:en-GB', locale: 'en-GB', name: 'English (UK) · Cross-device' },
-  { id: 'locale:es-ES', locale: 'es-ES', name: 'Spanish · Cross-device' },
-  { id: 'locale:fr-FR', locale: 'fr-FR', name: 'French · Cross-device' },
-  { id: 'locale:de-DE', locale: 'de-DE', name: 'German · Cross-device' },
-  { id: 'locale:ja-JP', locale: 'ja-JP', name: 'Japanese · Cross-device' },
 ];
 
 const FEMALE_VOICE_HINTS = /\b(female|woman|veena|sangeeta|isha|kavya|heera|neerja|aditi|raveena|kajal|lekha|priya|vani|shruti|swara|tara|samantha|karen|victoria|moira|tessa|fiona|serena|kate|zira|aria|jenny|sonia|libby)\b/i;

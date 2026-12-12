@@ -12,6 +12,16 @@ import {
 } from '@/lib/voice-profile';
 
 const VOICE_STORAGE_KEY = 'ai-telesuite:agent-voice-id';
+const RELEVANT_LANGS = new Set(['en', 'hi', 'ta', 'te', 'bn', 'mr', 'kn', 'gu', 'ml', 'pa', 'or', 'ur', 'as']);
+const NOVELTY_VOICE_RE = /\b(albert|bad news|bahh|bells|boing|bubbles|cellos|eddy|flo|fred|good news|grandma|grandpa|jester|junior|kathy|organ|ralph|reed|rocko|sandy|shelley|superstar|trinoids|whisper|wobble|zarvox)\b/i;
+
+function isRelevantDeviceVoice(voice: SpeechSynthesisVoice): boolean {
+  if (!voice.lang) return false;
+  const baseLang = voice.lang.replace(/_/g, '-').toLowerCase().split('-')[0];
+  if (!RELEVANT_LANGS.has(baseLang)) return false;
+  if (NOVELTY_VOICE_RE.test(voice.name)) return false;
+  return true;
+}
 
 function voiceSortRank(lang: string): number {
   const lower = lang.toLowerCase();
@@ -69,7 +79,7 @@ export function useAgentVoiceOptions() {
   }, []);
 
   const sortedVoices = [...voices]
-    .filter(voice => Boolean(voice.lang))
+    .filter(isRelevantDeviceVoice)
     .sort((a, b) => {
       const rankDiff = voiceSortRank(a.lang) - voiceSortRank(b.lang);
       if (rankDiff !== 0) return rankDiff;
@@ -77,7 +87,19 @@ export function useAgentVoiceOptions() {
       return a.lang.localeCompare(b.lang) || a.name.localeCompare(b.name);
     });
 
-  const deviceOptions = [...new Map(sortedVoices
+  // Cap per non-Indian locale (e.g., en-US, en-GB) to 2 top voices so the list stays concise
+  const localeCounts = new Map<string, number>();
+  const conciseDeviceVoices = sortedVoices.filter(voice => {
+    const normLocale = voice.lang.replace(/_/g, '-').toLowerCase();
+    const isIndian = normLocale.endsWith('-in');
+    const count = localeCounts.get(normLocale) ?? 0;
+    const cap = isIndian ? 4 : 2;
+    if (count >= cap) return false;
+    localeCounts.set(normLocale, count + 1);
+    return true;
+  });
+
+  const deviceOptions = [...new Map(conciseDeviceVoices
     .map(voice => [browserVoiceId(voice), {
       id: browserVoiceId(voice),
       name: `${voice.name} (${voice.lang}) · ${voice.localService ? 'Downloaded on device' : 'Browser service'}`,
@@ -85,7 +107,7 @@ export function useAgentVoiceOptions() {
 
   const hasDeviceLocaleGender = (locale: string, gender?: 'female' | 'male') => {
     const target = locale.toLowerCase();
-    return sortedVoices.some(v => {
+    return conciseDeviceVoices.some(v => {
       if (v.lang.replace(/_/g, '-').toLowerCase() !== target) return false;
       return gender ? inferVoiceGender(v.name) === gender : true;
     });
@@ -113,7 +135,9 @@ export function useAgentVoiceOptions() {
     if (!choice) return '';
     if (options.some(option => option.id === choice)) return choice;
     const matchedDeviceVoice = resolveBrowserVoice(sortedVoices, choice);
-    if (matchedDeviceVoice) return browserVoiceId(matchedDeviceVoice);
+    if (matchedDeviceVoice && options.some(o => o.id === browserVoiceId(matchedDeviceVoice))) {
+      return browserVoiceId(matchedDeviceVoice);
+    }
     const locale = getVoiceLocale(choice);
     const gender = inferVoiceGender(choice);
     const genderedLocaleId = gender ? `locale:${locale}:${gender}` : '';

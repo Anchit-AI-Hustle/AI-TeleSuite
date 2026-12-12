@@ -5,20 +5,16 @@ export interface VoiceSample {
   name: string;
 }
 
-// Curated list of Google Cloud voices across English, Indian, and global languages
-// for consistent playback across all devices when Cloud TTS is configured.
+// Curated list of Google Cloud voices focused on Indian English, Hindi,
+// Indian regional languages, and standard US/UK English.
 export const GOOGLE_PRESET_VOICES: VoiceSample[] = [
     // English (India)
-    { id: "en-IN-Wavenet-A", name: "English (India) - Female 1" },
-    { id: "en-IN-Wavenet-D", name: "English (India) - Female 2" },
-    { id: "en-IN-Wavenet-B", name: "English (India) - Male 1" },
-    { id: "en-IN-Wavenet-C", name: "English (India) - Male 2" },
+    { id: "en-IN-Wavenet-A", name: "English (India) - Female" },
+    { id: "en-IN-Wavenet-B", name: "English (India) - Male" },
 
     // Hindi (India)
-    { id: "hi-IN-Wavenet-A", name: "Hindi (India) - Female 1" },
-    { id: "hi-IN-Wavenet-D", name: "Hindi (India) - Female 2" },
-    { id: "hi-IN-Wavenet-B", name: "Hindi (India) - Male 1" },
-    { id: "hi-IN-Wavenet-C", name: "Hindi (India) - Male 2" },
+    { id: "hi-IN-Wavenet-A", name: "Hindi (India) - Female" },
+    { id: "hi-IN-Wavenet-B", name: "Hindi (India) - Male" },
 
     // Regional Indian Languages
     { id: "ta-IN-Wavenet-A", name: "Tamil (India) - Female" },
@@ -38,19 +34,11 @@ export const GOOGLE_PRESET_VOICES: VoiceSample[] = [
     { id: "pa-IN-Wavenet-A", name: "Punjabi (India) - Female" },
     { id: "pa-IN-Wavenet-B", name: "Punjabi (India) - Male" },
 
-    // Global Languages
-    { id: "en-US-Wavenet-D", name: "English (US) - Male" },
+    // Standard English (US / UK)
     { id: "en-US-Wavenet-F", name: "English (US) - Female" },
+    { id: "en-US-Wavenet-D", name: "English (US) - Male" },
     { id: "en-GB-Wavenet-A", name: "English (UK) - Female" },
     { id: "en-GB-Wavenet-B", name: "English (UK) - Male" },
-    { id: "es-ES-Wavenet-C", name: "Spanish - Female" },
-    { id: "es-ES-Wavenet-B", name: "Spanish - Male" },
-    { id: "fr-FR-Wavenet-A", name: "French - Female" },
-    { id: "fr-FR-Wavenet-B", name: "French - Male" },
-    { id: "de-DE-Wavenet-A", name: "German - Female" },
-    { id: "de-DE-Wavenet-B", name: "German - Male" },
-    { id: "ja-JP-Wavenet-A", name: "Japanese - Female" },
-    { id: "ja-JP-Wavenet-C", name: "Japanese - Male" },
 ];
 
 
