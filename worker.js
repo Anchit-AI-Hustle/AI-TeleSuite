@@ -7,6 +7,10 @@
 // request goes through exactly as it did before this file existed.
 import openNextHandler from './.open-next/worker.js';
 
+// Keep every named export the OpenNext worker ships (its Durable Object classes),
+// so wrapping the entry does not change anything else about the deployment.
+export * from './.open-next/worker.js';
+
 const LIMITED_PATHS = new Set([
   '/api/knowledge-base',
   '/api/products',
