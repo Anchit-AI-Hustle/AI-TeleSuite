@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useProductContext } from '@/hooks/useProductContext';
 import { normalizeCrmPhone } from '@/lib/crm-phone';
 import {
@@ -96,6 +96,17 @@ interface DispatchResult {
   handoffUrl?: string;
 }
 
+const inr = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' });
+
+interface Customer360Details {
+  leadId: string;
+  subscriptions: Array<{ id: string; plan_name: string; status: string; product: string }>;
+  events: Array<{ id: string; kind: string; created_at: string; detail: unknown }>;
+  opportunities: Array<{ id: string; title: string; stage: string; currency: string; deal_value: string }>;
+  tasks: Array<{ id: string; title: string; status: string }>;
+  error?: string;
+}
+
 export function RevenueCrmWorkspace() {
   const { availableProducts, selectedProduct } = useProductContext();
   const { toast } = useToast();
@@ -104,9 +115,9 @@ export function RevenueCrmWorkspace() {
   const [leads, setLeads] = useState<Lead[]>([]);
   const [accounts, setAccounts] = useState<Array<Record<string, unknown>>>([]);
   const [opportunities, setOpportunities] = useState<Array<Record<string, unknown>>>([]);
-  const [subscriptions, setSubscriptions] = useState<Array<Record<string, unknown>>>([]);
   const [tasks, setTasks] = useState<Array<Record<string, unknown>>>([]);
-  const [events, setEvents] = useState<Array<Record<string, unknown>>>([]);
+  const [customerDetails, setCustomerDetails] = useState<Customer360Details | null>(null);
+  const [profileRevision, setProfileRevision] = useState(0);
 
   const [anomalies, setAnomalies] = useState<DataQualityAnomaly[]>([]);
   const [emailRecipientsText, setEmailRecipientsText] = useState('');
@@ -117,11 +128,14 @@ export function RevenueCrmWorkspace() {
   const [search, setSearch] = useState('');
   const [filterStage, setFilterStage] = useState('');
   const [viewMode, setViewMode] = useState<'list' | 'kanban'>('list');
-  const [selectedLead360, setSelectedLead360] = useState<Lead | null>(null);
+  const [selectedLeadId, setSelectedLeadId] = useState('');
+  const [contactSearch, setContactSearch] = useState('');
+  const [restoredView, setRestoredView] = useState(false);
 
   // Lead editor state
   const [activeTab, setActiveTab] = useState('pipeline');
   const [editing, setEditing] = useState<Lead | null>(null);
+  const [editorReturnTab, setEditorReturnTab] = useState('pipeline');
   const [name, setName] = useState('');
   const [phone, setPhone] = useState('');
   const [source, setSource] = useState('Assisted buying');
@@ -176,30 +190,45 @@ export function RevenueCrmWorkspace() {
   const [leadsLoading, setLeadsLoading] = useState(true);
   const [sectionErrors, setSectionErrors] = useState<Record<string,string>>({});
   const [sectionLoading, setSectionLoading] = useState<Record<string,boolean>>({});
+  const sectionRequests = useRef<Partial<Record<'leads' | 'details' | 'alerts', AbortController>>>({});
   const loadSection = useCallback(async (section: 'leads' | 'details' | 'alerts') => {
+    sectionRequests.current[section]?.abort();
+    const controller = new AbortController();
+    sectionRequests.current[section] = controller;
     setSectionLoading(old => ({...old,[section]:true}));
     if (section === 'leads') setLeadsLoading(true);
     try {
       const path = section === 'leads' ? '/api/revenue-crm' : section === 'details' ? '/api/crm-360?includeMetrics=false' : '/api/crm-alerts';
-      const response = await fetch(path, {cache:'no-store',signal:AbortSignal.timeout(20000)});
+      const response = await fetch(path, {cache:'no-store',signal:AbortSignal.any([controller.signal, AbortSignal.timeout(20000)])});
       if (!response.ok) throw new Error(`Unable to load ${section} (HTTP ${response.status}). Use Refresh to retry.`);
-      const data = await response.json();
+      const data = await response.json() as {
+        leads?: Lead[];
+        accounts?: Array<Record<string, unknown>>;
+        opportunities?: Array<Record<string, unknown>>;
+        tasks?: Array<Record<string, unknown>>;
+        anomalies?: DataQualityAnomaly[];
+        config?: AlertConfig;
+      };
+      if (controller.signal.aborted) return;
       if (section === 'leads') {
         setLeads(data.leads || []);
 
       } else if (section === 'details') {
-        setAccounts(data.accounts || []);setOpportunities(data.opportunities || []);setSubscriptions(data.subscriptions || []);setTasks(data.tasks || []);setEvents(data.events || []);
+        setAccounts(data.accounts || []);setOpportunities(data.opportunities || []);setTasks(data.tasks || []);
       } else {
         setAnomalies(data.anomalies || []);
-        const cfg = data.config as AlertConfig | undefined;
+        const cfg = data.config;
         if(cfg){setEmailRecipientsText((cfg.email_recipients||[]).join(', '));setWhatsappRecipientsText((cfg.whatsapp_recipients||[]).join(', '));setStagnationHours(String(cfg.stagnation_hours||24));}
       }
       setSectionErrors(old=>({...old,[section]:''}));
     } catch(e) {
-      setSectionErrors(old=>({...old,[section]:e instanceof Error?e.message:'CRM unavailable'}));
+      if (!controller.signal.aborted) setSectionErrors(old=>({...old,[section]:e instanceof Error?e.message:'CRM unavailable'}));
     } finally {
-      setSectionLoading(old=>({...old,[section]:false}));
-      if(section==='leads')setLeadsLoading(false);
+      if (sectionRequests.current[section] === controller) {
+        delete sectionRequests.current[section];
+        setSectionLoading(old=>({...old,[section]:false}));
+        if(section==='leads')setLeadsLoading(false);
+      }
     }
   }, []);
   const loadDbLinks = useCallback(async () => {
@@ -216,13 +245,18 @@ export function RevenueCrmWorkspace() {
 
   const loadAll = useCallback(async () => {
     await loadSection('leads');
-    if(activeTab==='customer360'||activeTab==='tasks') await loadSection('details');
+    if(activeTab==='customer360') setProfileRevision(revision => revision + 1);
+    if(activeTab==='tasks') await loadSection('details');
     if(activeTab==='alerts') await loadSection('alerts');
     if(activeTab==='import') await loadDbLinks();
   }, [activeTab,loadSection,loadDbLinks]);
-  useEffect(()=>{void loadSection('leads')},[loadSection]);
+  useEffect(() => {
+    const requests = sectionRequests.current;
+    void loadSection('leads');
+    return () => Object.values(requests).forEach(controller => controller.abort());
+  }, [loadSection]);
   useEffect(()=>{
-    if(activeTab==='customer360'||activeTab==='tasks')void loadSection('details');
+    if(activeTab==='tasks')void loadSection('details');
     if(activeTab==='alerts')void loadSection('alerts');
     if(activeTab==='import')void loadDbLinks();
   },[activeTab,loadSection,loadDbLinks]);
@@ -269,8 +303,9 @@ export function RevenueCrmWorkspace() {
       setDetails(emptyDetails);
       setEditing(null);
       setEvidence('');
-      setActiveTab('pipeline');
-      await loadAll();
+      if (editing && editorReturnTab === 'customer360') setCustomerDetails(null);
+      await loadSection('leads');
+      setActiveTab(editing ? editorReturnTab : 'pipeline');
       toast({ title: 'Lead Saved to Database' });
     } catch (err) {
       toast({
@@ -307,6 +342,7 @@ export function RevenueCrmWorkspace() {
 
   const openEdit = (l: Lead) => {
     setEditing(l);
+    setEditorReturnTab(activeTab);
     setName(l.name);
     setPhone(l.phone);
     setSource(l.source);
@@ -334,12 +370,95 @@ export function RevenueCrmWorkspace() {
     return () => cancelAnimationFrame(frame);
   }, [activeTab, editing]);
 
-  const customer360Contacts = useMemo(() => leads.filter(l => l.product === product), [leads, product]);
+  const customer360Contacts = useMemo(
+    () => leads.filter(lead => lead.product === product && !lead.archived_at),
+    [leads, product],
+  );
+  const selectedLead360 = customer360Contacts.find(lead => lead.id === selectedLeadId) ?? customer360Contacts[0];
+  const profileLeadId = activeTab === 'customer360' && restoredView ? selectedLead360?.id : undefined;
+  const profile = customerDetails?.leadId === profileLeadId ? customerDetails : null;
+  const contactQuery = contactSearch.trim().toLowerCase();
+  const searchResults = customer360Contacts.filter(lead =>
+    [lead.name, lead.phone, lead.details?.email].some(value => value?.toLowerCase().includes(contactQuery)),
+  );
+  const matchingContacts = selectedLead360 && !searchResults.includes(selectedLead360)
+    ? [selectedLead360, ...searchResults]
+    : searchResults;
+
   useEffect(() => {
-    if (activeTab !== 'customer360' || leadsLoading || sectionErrors.leads) return;
-    setSelectedLead360(old => customer360Contacts.find(l => l.id === old?.id) ?? customer360Contacts[0] ?? null);
-  }, [activeTab, customer360Contacts, leadsLoading, sectionErrors.leads]);
-  const openCustomer360 = (lead: Lead) => { setSelectedLead360(lead); setActiveTab("customer360"); };
+    try {
+      if (sessionStorage.getItem('crm-customer360-open') === 'true') {
+        setActiveTab('customer360');
+        setSelectedLeadId(sessionStorage.getItem('crm-customer360-contact') ?? '');
+      }
+    } catch {
+      // CRM remains usable if browser storage is unavailable.
+    }
+    setRestoredView(true);
+  }, []);
+
+  useEffect(() => {
+    if (!restoredView) return;
+    try {
+      sessionStorage.setItem('crm-customer360-open', String(activeTab === 'customer360' || (activeTab === 'import' && !!editing && editorReturnTab === 'customer360')));
+      if (profileLeadId) sessionStorage.setItem('crm-customer360-contact', profileLeadId);
+    } catch {
+      // Selection still works for the current page.
+    }
+  }, [activeTab, editing, editorReturnTab, profileLeadId, restoredView]);
+
+  useEffect(() => {
+    if (!profileLeadId) return;
+    const controller = new AbortController();
+    setCustomerDetails(null);
+    const loadProfile = async () => {
+      try {
+        const response = await fetch(`/api/crm-360?includeMetrics=false&leadId=${encodeURIComponent(profileLeadId)}`, {
+          cache: 'no-store',
+          signal: AbortSignal.any([controller.signal, AbortSignal.timeout(20000)]),
+        });
+        if (!response.ok) throw new Error('Profile activity and subscriptions could not be loaded. Try refreshing the profile.');
+        const data = await response.json() as Omit<Customer360Details, 'leadId' | 'error'>;
+        if (!controller.signal.aborted) {
+          setCustomerDetails({
+            leadId: profileLeadId,
+            subscriptions: data.subscriptions,
+            events: data.events,
+            opportunities: data.opportunities,
+            tasks: data.tasks,
+          });
+        }
+      } catch (error) {
+        if (!controller.signal.aborted) {
+          setCustomerDetails({
+            leadId: profileLeadId,
+            subscriptions: [],
+            events: [],
+            opportunities: [],
+            tasks: [],
+            error: error instanceof Error && error.name !== 'TimeoutError' ? error.message : 'The profile took too long to load. Try refreshing the profile.',
+          });
+        }
+      }
+    };
+    void loadProfile();
+    return () => controller.abort();
+  }, [profileLeadId, profileRevision]);
+
+  useEffect(() => {
+    setAssignAgentInput('');
+    setOppTitle('');
+    setOppValue('0');
+    setOppCrossSell(false);
+  }, [selectedLead360?.id]);
+
+  useEffect(() => setContactSearch(''), [product]);
+
+  const openCustomer360 = (lead: Lead) => {
+    setSelectedLeadId(lead.id);
+    setContactSearch('');
+    setActiveTab('customer360');
+  };
 
   const handleBulkCsvImport = async () => {
     const lines = csvText
@@ -653,7 +772,7 @@ export function RevenueCrmWorkspace() {
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         kind: 'task',
-        leadId: selectedLead360?.id || null,
+        leadId: customer360Contacts.find(lead => lead.id === selectedLeadId)?.id ?? null,
         product,
         title: taskTitle,
         priority: taskPriority,
@@ -668,24 +787,37 @@ export function RevenueCrmWorkspace() {
 
   const handleCreateOpp = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!selectedLead360) return;
-    const res = await fetch('/api/crm-360', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        kind: 'opportunity',
-        leadId: selectedLead360.id,
-        product,
-        title: oppTitle,
-        dealValue: Number(oppValue) || 0,
-        isCrossSell: oppCrossSell,
-      }),
-    });
-    if (res.ok) {
+    if (!selectedLead360 || busy) return;
+    setBusy(true);
+    try {
+      const res = await fetch('/api/crm-360', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          kind: 'opportunity',
+          leadId: selectedLead360.id,
+          product,
+          title: oppTitle.trim(),
+          dealValue: Number(oppValue),
+          isCrossSell: oppCrossSell,
+        }),
+      });
+      if (!res.ok) {
+        const result = await res.json().catch(() => null) as { error?: string } | null;
+        throw new Error(result?.error || 'Could not add opportunity.');
+      }
       setOppTitle('');
       setOppValue('0');
-      await loadAll();
+      setProfileRevision(revision => revision + 1);
       toast({ title: 'Opportunity Added' });
+    } catch (error) {
+      toast({
+        variant: 'destructive',
+        title: 'Opportunity could not be added',
+        description: error instanceof Error ? error.message : 'Try again.',
+      });
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -716,9 +848,9 @@ export function RevenueCrmWorkspace() {
   );
 
   const crossSellSuggestions = useMemo(() => {
-    if (!selectedLead360) return [];
-    const activeSubs = subscriptions
-      .filter((s) => s.lead_id === selectedLead360.id && s.status === 'active')
+    if (!selectedLead360 || !profile || profile.error) return [];
+    const activeSubs = profile.subscriptions
+      .filter((s) => s.status === 'active')
       .map((s) => String(s.product));
     return getCrossSellRecommendations(
       selectedLead360.product,
@@ -732,7 +864,7 @@ export function RevenueCrmWorkspace() {
       },
       availableProducts
     );
-  }, [selectedLead360, subscriptions, availableProducts]);
+  }, [selectedLead360, profile, availableProducts]);
 
   return (
     <div className="flex flex-col h-full">
@@ -760,8 +892,8 @@ export function RevenueCrmWorkspace() {
         </div>
 
         {sectionErrors.leads && <p role="alert" className="text-sm text-destructive">{sectionErrors.leads}</p>}
-        {((activeTab==='customer360'||activeTab==='tasks')&&sectionErrors.details || activeTab==='alerts'&&sectionErrors.alerts) && <p role="alert" className="text-sm text-destructive">{activeTab==='alerts'?sectionErrors.alerts:sectionErrors.details}</p>}
-        {(leadsLoading || ((activeTab==='customer360'||activeTab==='tasks')&&sectionLoading.details) || (activeTab==='alerts'&&sectionLoading.alerts)) && <p role="status" className="text-sm text-muted-foreground">Loading CRM data…</p>}
+        {(activeTab==='tasks'&&sectionErrors.details || activeTab==='alerts'&&sectionErrors.alerts) && <p role="alert" className="text-sm text-destructive">{activeTab==='alerts'?sectionErrors.alerts:sectionErrors.details}</p>}
+        {(leadsLoading || (activeTab==='tasks'&&sectionLoading.details) || (activeTab==='alerts'&&sectionLoading.alerts)) && <p role="status" className="text-sm text-muted-foreground">Loading CRM data…</p>}
         <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-4">
           <TabsList className="flex-wrap">
             <TabsTrigger value="pipeline">Pipeline & Leads ({productLeads.length})</TabsTrigger>
@@ -944,22 +1076,36 @@ export function RevenueCrmWorkspace() {
               </CardHeader>
               <CardContent>
                 <div className="mb-5 flex flex-wrap items-end gap-3">
-                  <label className="flex min-w-[220px] flex-1 flex-col gap-1 text-sm font-medium">
+                  <label className="flex w-full flex-1 basis-52 flex-col gap-1 text-sm font-medium">
+                    Find a customer
+                    <Input
+                      placeholder="Name, phone or email"
+                      value={contactSearch}
+                      onChange={event => setContactSearch(event.target.value)}
+                      disabled={!customer360Contacts.length}
+                    />
+                  </label>
+                  <label className="flex w-full flex-1 basis-52 flex-col gap-1 text-sm font-medium">
                     Customer
-                    <select className="w-full rounded-md border bg-background p-2" value={customer360Contacts.some(l=>l.id===selectedLead360?.id)?selectedLead360?.id||'':''} onChange={e=>setSelectedLead360(customer360Contacts.find(l=>l.id===e.target.value)||null)} disabled={leadsLoading||!customer360Contacts.length}>
-                      <option value="" disabled>{leadsLoading?'Loading contacts…':'Select a customer'}</option>
-                      {customer360Contacts.map(l=><option key={l.id} value={l.id}>{l.name} · {l.phone}</option>)}
+                    <select className="w-full rounded-md border bg-background p-2" value={selectedLead360?.id ?? ''} onChange={event => setSelectedLeadId(event.target.value)} disabled={busy || !customer360Contacts.length}>
+                      <option value="" disabled>{leadsLoading ? 'Loading contacts…' : 'Select a customer'}</option>
+                      {matchingContacts.map(lead => <option key={lead.id} value={lead.id}>{lead.name} · {lead.phone}</option>)}
                     </select>
                   </label>
-                  <Button variant="outline" onClick={()=>void loadAll()}>Refresh profile</Button>
+                  <Button variant="outline" disabled={leadsLoading} onClick={() => void loadAll()}>Refresh profile</Button>
                 </div>
-                {selectedLead360 && selectedLead360.product === product ? (
+                {contactQuery && searchResults.length === 0 && (
+                  <p role="status" className="mb-3 text-sm text-muted-foreground">No customers match your search.</p>
+                )}
+                {profile?.error && <p role="alert" className="mb-3 text-sm text-destructive">{profile.error}</p>}
+                {selectedLead360 && restoredView ? (
                   <div className="grid gap-6 lg:grid-cols-2">
                     <div className="space-y-4">
                       <div className="rounded-lg border p-4 space-y-2">
-                        <div className="flex items-center justify-between">
+                        <div className="flex flex-wrap items-center gap-2">
                           <h3 className="text-lg font-bold">{selectedLead360.name}</h3>
                           <Badge>{selectedLead360.stage}</Badge>
+                          <Button size="sm" variant="outline" disabled={busy} onClick={() => openEdit(selectedLead360)}>Edit contact</Button>
                         </div>
                         <p className="text-sm text-muted-foreground">
                           {selectedLead360.phone} · {selectedLead360.details?.email || 'No email'} ·{' '}
@@ -967,7 +1113,7 @@ export function RevenueCrmWorkspace() {
                         </p>
                         <p className="text-xs">
                           <strong>Profession / Company:</strong>{' '}
-                          {selectedLead360.details?.designation || '—'}{' '}
+                          {[selectedLead360.details?.profession, selectedLead360.details?.designation].filter(Boolean).join(' · ') || '—'}{' '}
                           {selectedLead360.details?.company ? `@ ${selectedLead360.details.company}` : ''}
                         </p>
                         <p className="text-xs">
@@ -976,6 +1122,9 @@ export function RevenueCrmWorkspace() {
                         </p>
                         <p className="text-xs">
                           <strong>Assigned Agent:</strong> {selectedLead360.details?.assignedAgent || 'Unassigned'}
+                        </p>
+                        <p className="text-xs">
+                          <strong>Outreach consent:</strong> {selectedLead360.consent && selectedLead360.stage !== 'opted-out' ? 'Recorded' : 'Do not contact'}
                         </p>
                         <p className="text-xs">
                           <strong>Notes:</strong> {selectedLead360.notes || 'None'}
@@ -990,6 +1139,7 @@ export function RevenueCrmWorkspace() {
                           <Button
                             size="sm"
                             variant="outline"
+                            disabled={busy || !assignAgentInput.trim()}
                             onClick={() => void handleAssignLead(selectedLead360.id, assignAgentInput)}
                           >
                             Assign
@@ -997,11 +1147,33 @@ export function RevenueCrmWorkspace() {
                         </div>
                       </div>
 
+                      {profile && !profile.error && (
+                        <div className="rounded-lg border p-4 space-y-3 text-sm">
+                          <div>
+                            <h4 className="font-semibold">Subscriptions</h4>
+                            {profile.subscriptions.length ? (
+                              <ul className="mt-1 space-y-1">
+                                {profile.subscriptions.map(row => <li key={row.id}>{row.plan_name} · {row.status}</li>)}
+                              </ul>
+                            ) : <p className="text-muted-foreground">No subscriptions recorded.</p>}
+                          </div>
+                          <div>
+                            <h4 className="font-semibold">Follow-ups</h4>
+                            {profile.tasks.length ? (
+                              <ul className="mt-1 space-y-1">
+                                {profile.tasks.map(row => <li key={row.id}>{row.title} · {row.status}</li>)}
+                              </ul>
+                            ) : <p className="text-muted-foreground">No follow-ups recorded.</p>}
+                          </div>
+                        </div>
+                      )}
                       <div className="rounded-lg border p-4 space-y-2">
                         <h4 className="font-semibold text-sm flex items-center gap-1.5">
                           <Sparkles className="h-4 w-4 text-primary" /> Eligible Cross-Sell Use Cases
                         </h4>
-                        {crossSellSuggestions.length === 0 ? (
+                        {!profile || profile.error ? (
+                          <p className="text-xs text-muted-foreground">{profile?.error ? 'Recommendations are unavailable until subscriptions can be checked.' : 'Checking subscriptions…'}</p>
+                        ) : crossSellSuggestions.length === 0 ? (
                           <p className="text-xs text-muted-foreground">
                             No cross-sell rules defined for this product.
                           </p>
@@ -1026,8 +1198,19 @@ export function RevenueCrmWorkspace() {
 
                     <div className="space-y-4">
                       <div className="rounded-lg border p-4 space-y-2">
-                        <h4 className="font-semibold text-sm">Add Opportunity for {selectedLead360.name}</h4>
-                        <form onSubmit={handleCreateOpp} className="grid gap-2 sm:grid-cols-3">
+                        <h4 className="font-semibold text-sm">Opportunities</h4>
+                        {profile && !profile.error && (
+                          profile.opportunities.length ? (
+                            <ul className="space-y-1 text-sm">
+                              {profile.opportunities.map(row => (
+                                <li key={row.id}>
+                                  {row.title} · {row.stage} · {row.currency === 'INR' ? inr.format(Number(row.deal_value)) : `${row.currency} ${row.deal_value}`}
+                                </li>
+                              ))}
+                            </ul>
+                          ) : <p className="text-sm text-muted-foreground">No opportunities recorded.</p>
+                        )}
+                        <form onSubmit={event => void handleCreateOpp(event)} className="grid gap-2 sm:grid-cols-3">
                           <Input
                             required
                             placeholder="Opportunity title"
@@ -1036,11 +1219,14 @@ export function RevenueCrmWorkspace() {
                           />
                           <Input
                             type="number"
+                            min="0"
+                            step="0.01"
+                            aria-label="Deal value in Indian rupees"
                             placeholder="Deal Value (INR)"
                             value={oppValue}
                             onChange={(e) => setOppValue(e.target.value)}
                           />
-                          <Button type="submit" size="sm">
+                          <Button type="submit" size="sm" disabled={busy}>
                             <Plus className="mr-1 h-3.5 w-3.5" /> Add Deal
                           </Button>
                         </form>
@@ -1049,13 +1235,13 @@ export function RevenueCrmWorkspace() {
                       <div className="rounded-lg border p-4 space-y-2">
                         <h4 className="font-semibold text-sm">Interaction Timeline</h4>
                         <div className="max-h-60 overflow-y-auto space-y-2 text-xs">
-                          {events
-                            .filter((ev) => ev.lead_id === selectedLead360.id)
-                            .map((ev, i) => (
-                              <div key={i} className="rounded bg-muted/40 p-2">
-                                <span className="font-semibold">{String(ev.kind)}</span> ·{' '}
+                          {!profile && <p role="status">Loading activity…</p>}
+                          {profile && !profile.error && profile.events.length === 0 && <p>No activity recorded for this customer.</p>}
+                          {profile?.events.map(ev => (
+                              <div key={ev.id} className="rounded bg-muted/40 p-2">
+                                <span className="font-semibold">{ev.kind.replaceAll('_', ' ')}</span> ·{' '}
                                 <span className="text-muted-foreground">
-                                  {new Date(String(ev.created_at)).toLocaleString()}
+                                  {new Date(ev.created_at).toLocaleString()}
                                 </span>
                                 <pre className="mt-1 text-[11px] whitespace-pre-wrap">
                                   {JSON.stringify(ev.detail)}
@@ -1370,7 +1556,7 @@ export function RevenueCrmWorkspace() {
                           setDetails(emptyDetails);
                           setConsent(false);
                           setEvidence('');
-                          setActiveTab('pipeline');
+                          setActiveTab(editorReturnTab);
                         }}
                       >
                         Cancel

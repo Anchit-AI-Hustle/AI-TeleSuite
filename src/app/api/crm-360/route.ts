@@ -21,12 +21,19 @@ export async function GET(req: NextRequest) {
   if (!owner) return reply({ error: 'Sign in required' }, 401);
 
   const leadId = req.nextUrl.searchParams.get('leadId');
+  if (leadId !== null && !z.string().uuid().safeParse(leadId).success) {
+    return reply({ error: 'Invalid contact identifier' }, 400);
+  }
   const includeMetrics = req.nextUrl.searchParams.get('includeMetrics') !== 'false';
 
   try {
     const q = await getCrmDb();
+    if (leadId) {
+      const [contact] = await q`select id from ats_crm_leads where owner_id=${owner} and id=${leadId} and archived_at is null`;
+      if (!contact) return reply({ error: 'Contact not found' }, 404);
+    }
     const [accounts, opportunities, subscriptions, tasks, events, leads, jobs] = await Promise.all([
-      q`select * from ats_crm_accounts where owner_id=${owner} order by updated_at desc limit 200`,
+      leadId ? Promise.resolve([]) : q`select * from ats_crm_accounts where owner_id=${owner} order by updated_at desc limit 200`,
       leadId
         ? q`select * from ats_crm_opportunities where owner_id=${owner} and lead_id=${leadId} order by updated_at desc limit 100`
         : q`select * from ats_crm_opportunities where owner_id=${owner} order by updated_at desc limit 300`,
@@ -177,14 +184,24 @@ export async function POST(req: NextRequest) {
 
     if (d.kind === 'opportunity') {
       const rows = await q`
-        insert into ats_crm_opportunities (owner_id, lead_id, account_id, product, title, deal_value, currency, probability, stage, is_cross_sell, expected_close_date)
-        values (${owner}, ${d.leadId}, ${d.accountId ?? null}, ${d.product}, ${d.title}, ${d.dealValue}, ${d.currency}, ${d.probability}, ${d.stage}, ${d.isCrossSell}, ${d.expectedCloseDate || null})
-        returning *
+        with new_opportunity as (
+          insert into ats_crm_opportunities (owner_id, lead_id, account_id, product, title, deal_value, currency, probability, stage, is_cross_sell, expected_close_date)
+          select ${owner}, lead.id, ${d.accountId ?? null}, lead.product, ${d.title}, ${d.dealValue}, ${d.currency}, ${d.probability}, ${d.stage}, ${d.isCrossSell}, ${d.expectedCloseDate || null}
+          from ats_crm_leads lead
+          where lead.owner_id=${owner} and lead.id=${d.leadId} and lead.product=${d.product} and lead.archived_at is null
+            and (${d.accountId ?? null}::uuid is null or exists (
+              select 1 from ats_crm_accounts where owner_id=${owner} and id=${d.accountId ?? null}
+            ))
+          returning *
+        ), new_event as (
+          insert into ats_crm_events (owner_id, lead_id, kind, detail)
+          select owner_id, lead_id, 'opportunity_created',
+            jsonb_build_object('title', title, 'product', product, 'dealValue', deal_value, 'isCrossSell', is_cross_sell)
+          from new_opportunity
+        )
+        select * from new_opportunity
       `;
-      await q`
-        insert into ats_crm_events (owner_id, lead_id, kind, detail)
-        values (${owner}, ${d.leadId}, 'opportunity_created', ${JSON.stringify({ title: d.title, product: d.product, dealValue: d.dealValue, isCrossSell: d.isCrossSell })}::jsonb)
-      `;
+      if (!rows.length) return reply({ error: 'The active contact or linked account is no longer available.' }, 404);
       return reply({ opportunity: rows[0] }, 201);
     }
 
