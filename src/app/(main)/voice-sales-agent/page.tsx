@@ -28,7 +28,8 @@ import { prepareVoiceCallReview, scoreVoiceCall } from '@/lib/transcript/voice-c
 import { formatTranscriptSegments } from '@/lib/transcript-utils';
 import { buildProductKnowledgeBaseContext } from '@/lib/knowledge-base-context';
 import { downloadDataUriFile } from '@/lib/export';
-import { buildVoiceSalesOpening } from '@/lib/voice-sales-opening';
+import { buildVoiceSalesOpeningPair } from '@/lib/voice-sales-opening';
+import { romanizeToEnglishScript } from '@/lib/romanize';
 import { useAppVersion } from '@/context/app-version-context';
 
 import {
@@ -68,10 +69,7 @@ const PostCallReview = dynamic<PostCallReviewProps>(
   }
 );
 
-<<<<<<< HEAD
 
-=======
->>>>>>> 98641dab8d224091cdc8a90337796366622a406f
 const mapSpeakerToRole = (speaker: ConversationTurn['speaker']): 'AGENT' | 'USER' =>
   speaker === 'AI' ? 'AGENT' : 'USER';
 
@@ -410,11 +408,11 @@ export default function VoiceSalesAgentPage() {
   }, [cancelAudio, stopRecordingGraph]);
 
   const onTranscribe = useCallback((text: string) => {
-    const trimmed = text.trim();
+    const trimmed = romanizeToEnglishScript(text.trim());
     if (callStateRef.current === 'AI_SPEAKING' && trimmed.length > 0) {
       cancelAudio();
     }
-    setCurrentTranscription(text);
+    setCurrentTranscription(trimmed);
 
     setConversation(prev => {
       const withoutLiveTurns = prev.filter(turn => !turn.isLive);
@@ -467,7 +465,7 @@ export default function VoiceSalesAgentPage() {
         return;
       }
 
-      const userInputText = text.trim();
+      const userInputText = romanizeToEnglishScript(text.trim());
       setCurrentTranscription("");
 
       const liveTurnId = liveUserTurnIdRef.current;
@@ -597,10 +595,7 @@ export default function VoiceSalesAgentPage() {
     callStateRef.current = 'PROCESSING';
     setCallState('PROCESSING');
     setError(null);
-<<<<<<< HEAD
 
-=======
->>>>>>> 98641dab8d224091cdc8a90337796366622a406f
 
     if (isOpenSourceVersion) {
       try {
@@ -661,9 +656,10 @@ export default function VoiceSalesAgentPage() {
         inactivityCounter.current = 0;
       }
 
-      const aiResponseText = flowResult.currentAiResponseText;
+      const aiResponseText = flowResult.currentAiResponseText ? romanizeToEnglishScript(flowResult.currentAiResponseText) : undefined;
+      const aiSpokenText = flowResult.currentAiSpokenText || aiResponseText;
       if (aiResponseText) {
-          const aiTurn: ConversationTurn = { id: `ai-${Date.now()}`, speaker: 'AI' as const, text: aiResponseText, timestamp: new Date().toISOString() };
+          const aiTurn: ConversationTurn = { id: `ai-${Date.now()}`, speaker: 'AI' as const, text: aiResponseText, spokenText: aiSpokenText, timestamp: new Date().toISOString() };
           const nextConversation = [...conversationRef.current, aiTurn];
           conversationRef.current = nextConversation;
           setConversation(nextConversation);
@@ -672,7 +668,7 @@ export default function VoiceSalesAgentPage() {
             isAutoEndingRef.current = true;
             // End only after actual playback finishes.
           }
-          await synthesizeAndPlay(aiResponseText, aiTurn.id);
+          await synthesizeAndPlay(aiSpokenText || aiResponseText, aiTurn.id);
       } else {
           setCallState('LISTENING');
       }
@@ -683,11 +679,15 @@ export default function VoiceSalesAgentPage() {
       const spokenRecovery = getVoiceLanguage(selectedVoiceId) === 'hi'
         ? 'मैं अभी जवाब नहीं दे पाया। क्या आप अपना सवाल दोहरा सकते हैं?'
         : 'I couldn’t answer just now. Could you repeat your question?';
+      const transcriptRecovery = getVoiceLanguage(selectedVoiceId) === 'hi'
+        ? 'Main abhi jawaab nahi de paaya. Kya aap apna sawaal dohra sakte hain?'
+        : spokenRecovery;
       setError(message);
       const turn: ConversationTurn = {
         id: `ai-${Date.now()}`,
         speaker: 'AI',
-        text: spokenRecovery,
+        text: transcriptRecovery,
+        spokenText: spokenRecovery,
         timestamp: new Date().toISOString(),
       };
       setConversation(prev => [...prev, turn]);
@@ -773,7 +773,7 @@ export default function VoiceSalesAgentPage() {
         if (response.ok) {
           const transcription = (await response.json()) as TranscriptionOutput;
           // Use standard formatting utility
-          const diarizedTranscript = formatTranscriptSegments(transcription);
+          const diarizedTranscript = romanizeToEnglishScript(formatTranscriptSegments(transcription));
           if (diarizedTranscript && prepareVoiceCallReview(diarizedTranscript).review.status === 'pending') {
             transcriptText = diarizedTranscript;
           }
@@ -858,20 +858,22 @@ export default function VoiceSalesAgentPage() {
         product: selectedProduct,
         details: activityDetails,
       });
-      const openingText = buildVoiceSalesOpening({
+      const openingPair = buildVoiceSalesOpeningPair({
         agentName, userName, brandName: productInfo.brandName,
         productDisplayName: productInfo.displayName,
         language: getVoiceLanguage(selectedVoiceId),
       });
+      const openingText = romanizeToEnglishScript(openingPair.text);
       const opening: ConversationTurn = {
         id: `ai-${Date.now()}`,
         speaker: 'AI',
         text: openingText,
+        spokenText: openingPair.spokenText,
         timestamp: new Date().toISOString(),
       };
       conversationRef.current = [opening];
       setConversation([opening]);
-      await synthesizeAndPlay(openingText, opening.id);
+      await synthesizeAndPlay(openingPair.spokenText, opening.id);
     } catch (error) {
       if (interaction.signal.aborted) return;
       interaction.abort();
@@ -1170,7 +1172,7 @@ export default function VoiceSalesAgentPage() {
                 </AccordionItem>
             </Accordion>
             {!voicesLoading && !canUseVoice && (
-              <p role="status" className="mt-2 text-sm text-muted-foreground">Choose an available English or Hindi voice. If none are listed, enable a browser speech voice.</p>
+              <p role="status" className="mt-2 text-sm text-muted-foreground">Choose an available voice. If none are listed, enable a browser speech voice.</p>
             )}
             {callState === 'CONFIGURING' && error && (
               <Alert variant="destructive" className="mt-4">
@@ -1309,11 +1311,7 @@ export default function VoiceSalesAgentPage() {
               )}
             </CardContent>
             <CardFooter className="flex justify-between items-center">
-<<<<<<< HEAD
                  <Button onClick={() => void handleEndInteraction()} variant="destructive" size="sm" disabled={callState === "ENDED" || interactionRef.current?.signal.aborted}>
-=======
-                 <Button onClick={() => handleEndInteraction()} variant="destructive" size="sm" disabled={callState === "ENDED" || interactionRef.current?.signal.aborted}>
->>>>>>> 98641dab8d224091cdc8a90337796366622a406f
                    <PhoneOff className="mr-2 h-4 w-4"/> End Interaction
                 </Button>
                  <div className="flex gap-2">

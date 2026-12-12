@@ -7,6 +7,8 @@
 
 import { ai } from '@/ai/genkit';
 import { AI_MODELS } from '@/ai/config/models';
+import { romanizeToEnglishScript } from '@/lib/romanize';
+import { getVoiceLanguage, getVoiceLanguageName } from '@/lib/voice-profile';
 import { VoiceSupportAgentFlowInputSchema, VoiceSupportAgentFlowOutputSchema } from '@/types';
 import type { VoiceSupportAgentFlowInput, VoiceSupportAgentFlowOutput } from '@/types';
 
@@ -59,8 +61,11 @@ Knowledge Base Context for {{{product}}} (Your ONLY Source of Truth):
     *   **Professional Tone:** Maintain a helpful, empathetic, and professional tone throughout.
     *   **Forbidden Phrases:** Never use phrases like "should I use the knowledge base", "do you want me to check the KB", or "I cannot access the KB unless you allow". Access is automatic.
 
-Based *strictly* on the user's query, history, and the provided Knowledge Base Context, return one JSON object with an aiResponseText string and the requiresLiveDataFetch and isUnanswerableFromKB boolean fields.
-Write aiResponseText in {{{replyLanguage}}}, ready to speak aloud.
+Based *strictly* on the user's query, history, and the provided Knowledge Base Context, return one JSON object with:
+- "aiSpokenText": The reply written in {{{replyLanguage}}}'s natural native script so text-to-speech speaks it accurately (for English, normal English; for Hindi, Devanagari; for Tamil, Tamil script, etc.).
+- "aiResponseText": The EXACT same reply written strictly in English Roman script (Latin A-Z only, e.g. Hinglish / Romanized Hindi / Romanized Tamil) so it is easy to read in the transcript. Never use Devanagari or other non-Latin characters in aiResponseText.
+- "requiresLiveDataFetch": boolean
+- "isUnanswerableFromKB": boolean
 `;
 
 
@@ -72,8 +77,11 @@ const runVoiceSupportAgentQueryFlow = ai.defineFlow(
   },
   async (flowInput): Promise<VoiceSupportAgentFlowOutput> => {
     let aiResponseText = "";
+    let aiSpokenText = "";
     let escalationSuggested = false;
     const sourcesUsed: string[] = [];
+    const langCode = getVoiceLanguage(flowInput.language || 'en');
+    const languageName = getVoiceLanguageName(langCode);
     
     try {
       if (flowInput.knowledgeBaseContext.startsWith("No specific knowledge base content found")) {
@@ -97,7 +105,7 @@ const runVoiceSupportAgentQueryFlow = ai.defineFlow(
           .replace(/\{\{\{conversationHistory\}\}\}/g, JSON.stringify(recentHistory))
           .replace(/\{\{\{knowledgeBaseContext\}\}\}/g, compactKb)
           .replace(/\{\{\{brandUrl\}\}\}/g, flowInput.brandUrl || '')
-          .replace('{{{replyLanguage}}}', flowInput.language === 'hi' ? 'Hindi using Devanagari script' : 'English');
+          .replace(/\{\{\{replyLanguage\}\}\}/g, languageName);
         try {
           const { output } = await ai.generate({
             model: AI_MODELS.COST_EFFICIENT,
@@ -119,14 +127,18 @@ const runVoiceSupportAgentQueryFlow = ai.defineFlow(
         }
       })();
 
-      if (!promptResponse || !promptResponse.aiResponseText) {
+      if (!promptResponse || (!promptResponse.aiResponseText && !promptResponse.aiSpokenText)) {
         throw new Error("AI failed to generate a support response text. The response from the model was empty or invalid.");
       }
-      aiResponseText = promptResponse.aiResponseText;
+      aiSpokenText = (promptResponse.aiSpokenText || promptResponse.aiResponseText || '').trim();
+      aiResponseText = romanizeToEnglishScript((promptResponse.aiResponseText || aiSpokenText).trim());
 
       if (promptResponse.requiresLiveDataFetch || promptResponse.isUnanswerableFromKB) {
           if (!aiResponseText.toLowerCase().includes("human") && !aiResponseText.toLowerCase().includes("team member") && !aiResponseText.toLowerCase().includes("connect you")) {
-              aiResponseText += flowInput.language === 'hi'
+              aiResponseText += langCode === 'hi'
+                ? '\n\nKya aap hamari sahayata team se baat karna chahenge?'
+                : '\n\nWould you like me to connect you with a team member for further assistance?';
+              aiSpokenText += langCode === 'hi'
                 ? '\n\nक्या आप हमारी सहायता टीम से बात करना चाहेंगे?'
                 : '\n\nWould you like me to connect you with a team member for further assistance?';
           }
@@ -135,6 +147,7 @@ const runVoiceSupportAgentQueryFlow = ai.defineFlow(
 
       return {
         aiResponseText,
+        aiSpokenText,
         escalationSuggested,
         sourcesUsed: sourcesUsed.length > 0 ? Array.from(new Set(sourcesUsed)) : undefined,
       };
@@ -154,6 +167,7 @@ const runVoiceSupportAgentQueryFlow = ai.defineFlow(
       
       return {
         aiResponseText: userFacingErrorMessage,
+        aiSpokenText: userFacingErrorMessage,
         escalationSuggested: true,
         errorMessage: flowErrorMessage,
       };

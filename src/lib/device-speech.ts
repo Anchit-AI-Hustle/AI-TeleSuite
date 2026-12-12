@@ -1,6 +1,6 @@
 'use client';
 
-import { findBrowserVoice } from './voice-profile.ts';
+import { getVoiceLocale, resolveBrowserVoice } from './voice-profile.ts';
 
 export type SynthesisOrSpeakResult =
   | { mode: 'audio'; audioDataUri: string }
@@ -44,7 +44,7 @@ export function splitSpeechChunks(text: string, maxLen = 180): string[] {
   if (!cleaned) return [];
   if (cleaned.length <= maxLen) return [cleaned];
 
-  const sentences = cleaned.match(/[^.!?\n]+(?:[.!?\n]+|$)/g) || [cleaned];
+  const sentences = cleaned.match(/[^.!?\u0964\u0965\u3002\uff01\uff1f\n]+(?:[.!?\u0964\u0965\u3002\uff01\uff1f\n]+|$)/g) || [cleaned];
   const chunks: string[] = [];
   let current = '';
 
@@ -310,16 +310,15 @@ export async function speakOnDevice(text: string, profile: string): Promise<void
     throw new DOMException('Speech cancelled', 'AbortError');
   }
 
-  const voice = findBrowserVoice(voices, profile);
-  if (!voice) throw new Error('The selected browser voice is no longer available. Choose an available voice.');
-  const lang = voice.lang;
+  const voice = resolveBrowserVoice(voices, profile);
+  const lang = voice?.lang || getVoiceLocale(profile);
   const chunks = splitSpeechChunks(text);
 
   for (const chunk of chunks) {
     if (generation !== speechGeneration) {
       throw new DOMException('Speech cancelled', 'AbortError');
     }
-    await speakChunk(synth, chunk, lang, voice, generation);
+    await speakChunk(synth, chunk, lang, voice ?? null, generation);
   }
 }
 
@@ -327,7 +326,7 @@ export async function synthesizeOrSpeak(
   request: { text: string; voice: string },
   synthesize: (r: { text: string; voice: string }) => Promise<{ audioDataUri: string }>
 ): Promise<SynthesisOrSpeakResult> {
-  if (request.voice.startsWith('browser:')) {
+  if (request.voice.startsWith('browser:') || request.voice.startsWith('locale:')) {
     await speakOnDevice(request.text, request.voice);
     return { mode: 'device' };
   }

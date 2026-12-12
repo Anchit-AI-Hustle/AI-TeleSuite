@@ -391,6 +391,7 @@ export interface ConversationTurn {
   id: string;
   speaker: 'AI' | 'User';
   text: string;
+  spokenText?: string;
   timestamp: string;
   audioDataUri?: string;
   isLive?: boolean;
@@ -413,13 +414,14 @@ export const VoiceSalesAgentFlowInputSchema = z.object({
   currentPitchState: z.custom<GeneratePitchOutput>().nullable(),
   currentUserInputText: z.string().optional(),
   inactivityCounter: z.number().optional(),
-  language: z.enum(['en', 'hi']).optional(),
+  language: z.string().min(2).max(20).optional(),
 });
 export type VoiceSalesAgentFlowInput = z.infer<typeof VoiceSalesAgentFlowInputSchema>;
 
 export const VoiceSalesAgentFlowOutputSchema = z.object({
     conversationTurns: z.array(z.custom<ConversationTurn>()),
     currentAiResponseText: z.string().optional(),
+    currentAiSpokenText: z.string().optional(),
     generatedPitch: z.custom<GeneratePitchOutput>().nullable(),
     nextExpectedAction: z.enum(['USER_RESPONSE', 'END_CALL_NO_SCORE', 'INTERACTION_ENDED']),
     errorMessage: z.string().optional(),
@@ -428,7 +430,7 @@ export type VoiceSalesAgentFlowOutput = z.infer<typeof VoiceSalesAgentFlowOutput
 
 export const VoiceSupportAgentFlowInputSchema = z.object({
   product: z.string(),
-  language: z.enum(['en', 'hi']).optional(),
+  language: z.string().min(2).max(20).optional(),
   agentName: z.string().optional().describe("Name of the AI agent (for dialogue)."),
   userName: z.string().optional().describe("Name of the user/customer (for dialogue)."),
   userQuery: z.string().min(1, "User query text must be provided."),
@@ -440,6 +442,7 @@ export type VoiceSupportAgentFlowInput = z.infer<typeof VoiceSupportAgentFlowInp
 
 export const VoiceSupportAgentFlowOutputSchema = z.object({
     aiResponseText: z.string().optional(),
+    aiSpokenText: z.string().optional(),
     escalationSuggested: z.boolean().default(false),
     sourcesUsed: z.array(z.string()).optional(),
     errorMessage: z.string().optional(),

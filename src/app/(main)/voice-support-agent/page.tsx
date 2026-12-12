@@ -21,6 +21,7 @@ import { useWhisper } from '@/hooks/useWhisper';
 import { useProductContext } from '@/hooks/useProductContext';
 import { useAgentVoiceOptions } from '@/hooks/use-agent-voice-options';
 import { getVoiceLanguage, getVoiceLocale, getVoicePreviewText } from '@/lib/voice-profile';
+import { romanizeToEnglishScript } from '@/lib/romanize';
 import { synthesizeSpeechOnClient, cancelCurrentSynthesis } from '@/lib/tts-client';
 import { synthesizeOrSpeak, cancelDeviceSpeech, warmUpDeviceSpeech } from '@/lib/device-speech';
 import { prepareVoiceCallReview, scoreVoiceCall } from '@/lib/transcript/voice-call-review';
@@ -350,10 +351,11 @@ export default function VoiceSupportAgentPage() {
   const onTranscriptionCompleteRef = useRef<((text: string) => void) | null>(null);
 
   const handleUserSpeechInput = (text: string) => {
-    if (callStateRef.current === 'AI_SPEAKING' && text.trim().length > 0) {
+    const romanized = romanizeToEnglishScript(text);
+    if (callStateRef.current === 'AI_SPEAKING' && romanized.trim().length > 0) {
       cancelAudio();
     }
-    setCurrentTranscription(text);
+    setCurrentTranscription(romanized);
   };
 
   const playAudioSafely = useCallback((audioEl: HTMLAudioElement, onError: (err: unknown) => void) => {
@@ -513,12 +515,14 @@ export default function VoiceSupportAgentPage() {
 
       if (result.errorMessage) throw new Error(result.errorMessage);
 
-      const aiTurn: ConversationTurn = { id: `ai-${Date.now()}`, speaker: 'AI', text: result.aiResponseText || "(No response generated)", timestamp: new Date().toISOString()};
+      const transcriptText = result.aiResponseText ? romanizeToEnglishScript(result.aiResponseText) : "(No response generated)";
+      const spokenText = result.aiSpokenText || result.aiResponseText;
+      const aiTurn: ConversationTurn = { id: `ai-${Date.now()}`, speaker: 'AI', text: transcriptText, spokenText, timestamp: new Date().toISOString()};
       const updatedConversation = [...currentConversation, aiTurn];
       setConversationLog(updatedConversation);
 
-      if (result.aiResponseText) {
-          await synthesizeAndPlay(result.aiResponseText, aiTurn.id);
+      if (spokenText) {
+          await synthesizeAndPlay(spokenText, aiTurn.id);
       } else {
           setCallState("LISTENING");
       }
@@ -551,7 +555,7 @@ export default function VoiceSupportAgentPage() {
 
   onTranscriptionCompleteRef.current = (text: string) => {
       if (callStateRef.current !== 'LISTENING' && callStateRef.current !== 'AI_SPEAKING') return;
-      const userInputText = text.trim();
+      const userInputText = romanizeToEnglishScript(text.trim());
       setCurrentTranscription("");
       if (!userInputText) return;
       const userTurn: ConversationTurn = { id: `user-${Date.now()}`, speaker: 'User', text: userInputText, timestamp: new Date().toISOString() };
@@ -732,10 +736,14 @@ export default function VoiceSupportAgentPage() {
     }
 
     const productName = availableProducts.find(p => p.name === selectedProduct)?.displayName || selectedProduct;
-    const welcomeText = getVoiceLanguage(selectedVoiceId) === 'hi'
+    const langCode = getVoiceLanguage(selectedVoiceId);
+    const welcomeSpoken = langCode === 'hi'
       ? `नमस्ते${userName ? ` ${userName}` : ''}, मैं ${agentName}, एक एआई सहायक हूँ। मैं ${productName} के बारे में आपकी क्या मदद कर सकता हूँ?`
       : `Hello${userName ? ` ${userName}` : ''}, I'm ${agentName}, an AI assistant. How can I help you with ${productName}?`;
-    const welcomeTurn: ConversationTurn = { id: `ai-${Date.now()}`, speaker: 'AI', text: welcomeText, timestamp: new Date().toISOString()};
+    const welcomeText = langCode === 'hi'
+      ? `Namaste${userName ? ` ${userName}` : ''}, main ${agentName}, ek AI sahayak hoon. Main ${productName} ke baare mein aapki kya madad kar sakta hoon?`
+      : welcomeSpoken;
+    const welcomeTurn: ConversationTurn = { id: `ai-${Date.now()}`, speaker: 'AI', text: welcomeText, spokenText: welcomeSpoken, timestamp: new Date().toISOString()};
     setConversationLog([welcomeTurn]);
     setCallState("PROCESSING");
     setStarting(false);
@@ -756,7 +764,7 @@ export default function VoiceSupportAgentPage() {
     try {
         callStateRef.current = 'AI_SPEAKING';
         setCallState('AI_SPEAKING');
-        const synthesisResult = await synthesizeOrSpeak({ text: welcomeText, voice: selectedVoiceId }, synthesizeSpeechOnClient);
+        const synthesisResult = await synthesizeOrSpeak({ text: welcomeSpoken, voice: selectedVoiceId }, synthesizeSpeechOnClient);
         if (activityId !== currentActivityId.current || endingRef.current) return;
         if (synthesisResult.mode === 'device') {
           recordingScopeRef.current = 'customer_mic_only';
@@ -884,7 +892,7 @@ export default function VoiceSupportAgentPage() {
                 </AccordionItem>
             </Accordion>
              {!voicesLoading && !canUseVoice && (
-              <p role="status" className="mt-2 text-sm text-muted-foreground">Choose an available English or Hindi voice. If none are listed, enable a browser speech voice.</p>
+              <p role="status" className="mt-2 text-sm text-muted-foreground">Choose an available voice. If none are listed, enable a browser speech voice.</p>
             )}
             {callState === 'CONFIGURING' && (
                 <Button onClick={() => void handleStartInteraction()} disabled={starting || callState !== 'CONFIGURING' || !canUseVoice || isVoicePreviewPlaying || !selectedProduct || !agentName.trim()} className="w-full mt-4">
@@ -994,7 +1002,8 @@ export default function VoiceSupportAgentPage() {
                     <div className="text-xs text-muted-foreground mb-2">Optional: Type a response instead of speaking.</div>
                     <UserInputArea
                         onSubmit={(text) => {
-                          const userTurn: ConversationTurn = { id: `user-${Date.now()}`, speaker: 'User', text: text, timestamp: new Date().toISOString() };
+                          const romanized = romanizeToEnglishScript(text);
+                          const userTurn: ConversationTurn = { id: `user-${Date.now()}`, speaker: 'User', text: romanized, timestamp: new Date().toISOString() };
                           const updatedConversation = [...conversationLog, userTurn];
                           setConversationLog(updatedConversation);
                           setCurrentTranscription("");

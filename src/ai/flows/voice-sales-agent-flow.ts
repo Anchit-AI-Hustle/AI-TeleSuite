@@ -3,7 +3,9 @@
 import { SchemaType, type ResponseSchema } from '@google/generative-ai';
 import { ai } from '@/ai/genkit';
 import { AI_MODELS } from '@/ai/config/models';
-import { buildVoiceSalesOpening } from '@/lib/voice-sales-opening';
+import { romanizeToEnglishScript } from '@/lib/romanize';
+import { getVoiceLanguage, getVoiceLanguageName } from '@/lib/voice-profile';
+import { buildVoiceSalesOpeningPair } from '@/lib/voice-sales-opening';
 import { VoiceSalesAgentFlowInputSchema, VoiceSalesAgentFlowOutputSchema } from '@/types';
 import type { ConversationTurn, GeneratePitchOutput, VoiceSalesAgentFlowInput, VoiceSalesAgentFlowOutput } from '@/types';
 import { z } from 'zod';
@@ -17,45 +19,43 @@ const turnActions = [
   'ACKNOWLEDGE_AND_WAIT',
 ] as const;
 
-<<<<<<< HEAD
 const UnifiedVoiceTurnSchema = z.preprocess(
   (raw) => {
     if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return raw;
     const obj = raw as Record<string, unknown>;
+    const spoken = obj.spokenResponse ?? obj.spoken_response ?? obj.response ?? obj.reply ?? obj.text;
+    const romanized = obj.romanizedResponse ?? obj.romanized_response ?? obj.transcriptText ?? spoken;
     return {
       action: obj.action ?? obj.intent ?? 'CONTINUE_PITCH',
-      spokenResponse: obj.spokenResponse ?? obj.spoken_response ?? obj.response ?? obj.reply ?? obj.text,
+      spokenResponse: spoken,
+      romanizedResponse: romanized,
     };
   },
   z.object({
     action: z.enum(turnActions),
     spokenResponse: z.string().trim().min(1).max(600),
+    romanizedResponse: z.string().trim().min(1).max(600),
   })
 );
-=======
-const UnifiedVoiceTurnSchema = z.object({
-  action: z.enum(turnActions),
-  spokenResponse: z.string().trim().min(1).max(600),
-});
->>>>>>> 98641dab8d224091cdc8a90337796366622a406f
 
 const modelResponseSchema: ResponseSchema = {
   type: SchemaType.OBJECT,
   properties: {
     action: { type: SchemaType.STRING, format: 'enum', enum: [...turnActions] },
     spokenResponse: { type: SchemaType.STRING },
+    romanizedResponse: { type: SchemaType.STRING },
   },
-  required: ['action', 'spokenResponse'],
+  required: ['action', 'spokenResponse', 'romanizedResponse'],
 };
 
 const UNIFIED_TURN_PROMPT = `You are "{{agentName}}", a live AI voice sales agent for "{{brandName}}" ({{productDisplayName}}) on a phone call with "{{userName}}" (cohort: {{customerCohort}}).
 
-Use {{language}}. The customer has already heard the introduction.
+Speak in {{language}}. The customer has already heard the introduction.
 Selected plan: {{salesPlan}}
 Selected configuration: {{specialPlan}}
 Agent-provided offer context (use only if verified in the knowledge base): {{offer}}
 
-Return a JSON object with exactly the keys "action" and "spokenResponse". Classify the customer's latest input AND write the immediate next spoken reply in ONE step.
+Return a JSON object with exactly the keys "action", "spokenResponse", and "romanizedResponse". Classify the customer's latest input AND write the immediate next reply in ONE step.
 
 Action guide:
 - ANSWER_SUPPORT_QUESTION: login, OTP, error, password, help, bug, technical issue.
@@ -65,10 +65,12 @@ Action guide:
 - CLOSING_STATEMENT: clearly ending the call ("not interested", "goodbye", "have to go", "stop calling").
 - ACKNOWLEDGE_AND_WAIT: very short/unclear filler where a brief friendly check-in fits best.
 
-Rules for spokenResponse:
+Rules for spokenResponse and romanizedResponse:
 - Strictly grounded in the Knowledge Base Context below; never invent unverified facts or prices. State when the information needed to answer is unavailable.
 - Under 55 words, natural conversational phone speech, no markdown, bullets, or stage directions.
 - End with a short question or clear next step (unless CLOSING_STATEMENT).
+- "spokenResponse": Write in {{language}}'s natural native script so text-to-speech pronounces it accurately (for English, write normal English; for Hindi, write Devanagari; for Tamil, write Tamil script, etc.).
+- "romanizedResponse": Write the exact same reply strictly in English Roman script (Latin alphabet A-Z only, e.g., Hinglish / Romanized Hindi / Romanized Tamil) so it is easy to read in the transcript. Never use Devanagari or other non-Latin characters in romanizedResponse.
 
 Pitch Outline:
 {{{pitchSummary}}}
@@ -83,10 +85,11 @@ Recent Conversation:
 
 Customer just said: "{{{lastUserResponse}}}"
 
-Return a single JSON object with EXACTLY these 2 keys:
+Return a single JSON object with EXACTLY these 3 keys:
 {
   "action": "CONTINUE_PITCH | ANSWER_SALES_QUESTION | HANDLE_SALES_OBJECTION | ANSWER_SUPPORT_QUESTION | CLOSING_STATEMENT | ACKNOWLEDGE_AND_WAIT",
-  "spokenResponse": "Natural spoken phone response under 55 words"
+  "spokenResponse": "Natural spoken reply in {{language}} native script (under 55 words)",
+  "romanizedResponse": "Same reply written strictly in English Roman script (A-Z)"
 }`;
 
 const compactKbContext = (kb: string, maxChars: number): string => {
@@ -153,29 +156,36 @@ const runVoiceSalesAgentTurnFlow = ai.defineFlow(
       nextExpectedAction: 'USER_RESPONSE',
       errorMessage: undefined,
       currentAiResponseText: undefined,
+      currentAiSpokenText: undefined,
     };
 
     try {
       const { action, knowledgeBaseContext, currentUserInputText, inactivityCounter } = flowInput;
+      const langCode = getVoiceLanguage(flowInput.language || 'en');
+      const languageName = getVoiceLanguageName(langCode);
 
       if (action === 'START_CONVERSATION') {
         response.generatedPitch = null;
-        response.currentAiResponseText = buildVoiceSalesOpening(flowInput);
+        const opening = buildVoiceSalesOpeningPair({ ...flowInput, language: langCode });
+        response.currentAiResponseText = romanizeToEnglishScript(opening.text);
+        response.currentAiSpokenText = opening.spokenText;
         return response;
       }
 
       if (action === 'PROCESS_USER_RESPONSE') {
         if (!currentUserInputText || !currentUserInputText.trim()) {
-          const reminders = flowInput.language === 'hi' ? [
-            'क्या आप मुझे सुन पा रहे हैं?',
-            'जब आप तैयार हों, हम बात जारी रख सकते हैं।',
-            'क्या कोई सवाल है जिसका जवाब मैं दे सकूँ?',
+          const reminders = langCode === 'hi' ? [
+            { text: 'Kya aap mujhe sun pa rahe hain?', spoken: 'क्या आप मुझे सुन पा रहे हैं?' },
+            { text: 'Jab aap taiyaar hon, hum baat jaari rakh sakte hain.', spoken: 'जब आप तैयार हों, हम बात जारी रख सकते हैं।' },
+            { text: 'Kya koi sawaal hai jiska jawaab main de sakoon?', spoken: 'क्या कोई सवाल है जिसका जवाब मैं दे सकूँ?' },
           ] : [
-            "Just checking if you're still there — I'm ready whenever you are.",
-            "I'm here when you're ready to continue.",
-            'Is there anything specific I can clarify for you?',
+            { text: "Just checking if you're still there — I'm ready whenever you are.", spoken: "Just checking if you're still there — I'm ready whenever you are." },
+            { text: "I'm here when you're ready to continue.", spoken: "I'm here when you're ready to continue." },
+            { text: 'Is there anything specific I can clarify for you?', spoken: 'Is there anything specific I can clarify for you?' },
           ];
-          response.currentAiResponseText = reminders[(inactivityCounter ?? 0) % reminders.length];
+          const picked = reminders[(inactivityCounter ?? 0) % reminders.length];
+          response.currentAiResponseText = picked.text;
+          response.currentAiSpokenText = picked.spoken;
           response.nextExpectedAction = 'USER_RESPONSE';
           return response;
         }
@@ -186,7 +196,7 @@ const runVoiceSalesAgentTurnFlow = ai.defineFlow(
           .replace('{{productDisplayName}}', flowInput.productDisplayName)
           .replace('{{userName}}', flowInput.userName || 'Customer')
           .replace('{{customerCohort}}', flowInput.customerCohort)
-          .replace('{{language}}', flowInput.language === 'hi' ? 'Hindi' : 'English')
+          .replace(/\{\{language\}\}/g, languageName)
           .replace('{{salesPlan}}', flowInput.salesPlan || 'Unspecified')
           .replace('{{specialPlan}}', flowInput.specialPlanConfigurations || 'None selected')
           .replace('{{offer}}', flowInput.offer || 'None supplied')
@@ -197,7 +207,8 @@ const runVoiceSalesAgentTurnFlow = ai.defineFlow(
 
         const turnOutput = await generateVoiceTurn(prompt);
 
-        response.currentAiResponseText = turnOutput.spokenResponse.trim();
+        response.currentAiSpokenText = turnOutput.spokenResponse.trim();
+        response.currentAiResponseText = romanizeToEnglishScript(turnOutput.romanizedResponse.trim());
         if (turnOutput.action === 'CLOSING_STATEMENT') {
           response.nextExpectedAction = 'INTERACTION_ENDED';
         }
@@ -205,16 +216,14 @@ const runVoiceSalesAgentTurnFlow = ai.defineFlow(
       }
 
       if (action === 'END_CALL') {
-        response.currentAiResponseText = `Thank you for your time, ${flowInput.userName || "sir/ma'am"}. Have a great day.`;
+        const closing = `Thank you for your time, ${flowInput.userName || "sir/ma'am"}. Have a great day.`;
+        response.currentAiResponseText = closing;
+        response.currentAiSpokenText = closing;
         response.nextExpectedAction = 'INTERACTION_ENDED';
         return response;
       }
 
-<<<<<<< HEAD
       throw new Error(`Invalid action received by the flow: ${String(action)}.`);
-=======
-      throw new Error(`Invalid action received by the flow: ${action}.`);
->>>>>>> 98641dab8d224091cdc8a90337796366622a406f
     } catch {
       response.errorMessage = 'The voice agent could not answer this turn. Please try again.';
       response.nextExpectedAction = 'USER_RESPONSE';
