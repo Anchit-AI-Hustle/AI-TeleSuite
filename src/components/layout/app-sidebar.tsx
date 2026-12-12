@@ -65,6 +65,7 @@ const navStructure: SidebarNavEntry[] = [
   { type: 'separator' },
   { type: 'group', label: "CRM & Revenue Operations", icon: UsersIcon, items: [
     { href: "/revenue-operations", label: "Contacts & Sales Pipeline", icon: UsersIcon },
+    { href: "/revenue-operations?tab=customer360", label: "Customer 360", icon: UserCircle },
   ]},
   { type: 'group', label: "AI Sales Copilot", icon: Briefcase, items: [
     { href: "/pitch-generator", label: "Pitch Generator", icon: Lightbulb },

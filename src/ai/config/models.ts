@@ -1,17 +1,17 @@
 /**
  * Centralized list of managed AI model identifiers used across TeleSuite flows.
- * Defaults to Google Gemini 3.5 Flash (fast, multimodal + structured JSON)
- * with Gemini 3.5 Flash-Lite as a distinct fallback, overridable via env vars.
+ * Defaults to Google Gemini 2.0 Flash (fast, multimodal + structured JSON)
+ * with Gemini 2.0 Flash-Lite as a distinct fallback, overridable via env vars.
  */
 
 const PRIMARY_MULTIMODAL_MODEL =
-  process.env.GOOGLE_AI_MULTIMODAL_MODEL || 'gemini-3.6-flash';
+  process.env.GOOGLE_AI_MULTIMODAL_MODEL || 'gemini-2.0-flash';
 const SECONDARY_MULTIMODAL_MODEL =
-  process.env.GOOGLE_AI_MULTIMODAL_FALLBACK_MODEL || 'gemini-3.5-flash-lite';
+  process.env.GOOGLE_AI_MULTIMODAL_FALLBACK_MODEL || 'gemini-2.0-flash-lite';
 const COST_EFFICIENT_MODEL =
-  process.env.GOOGLE_AI_TEXT_MODEL || 'gemini-3.6-flash';
+  process.env.GOOGLE_AI_TEXT_MODEL || 'gemini-2.0-flash';
 const BASIC_TEXT_MODEL =
-  process.env.GOOGLE_AI_TEXT_FALLBACK_MODEL || 'gemini-3.5-flash-lite';
+  process.env.GOOGLE_AI_TEXT_FALLBACK_MODEL || 'gemini-2.0-flash-lite';
 
 export const AI_MODELS = {
   /**

@@ -2,6 +2,7 @@
 
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useProductContext } from '@/hooks/useProductContext';
+import { useSearchParams } from 'next/navigation';
 import { normalizeCrmPhone } from '@/lib/crm-phone';
 import {
   scoreLeadPriority,
@@ -105,7 +106,6 @@ interface Customer360Details {
   opportunities: Array<{ id: string; title: string; stage: string; currency: string; deal_value: string }>;
   tasks: Array<{ id: string; title: string; status: string }>;
   error?: string;
-<<<<<<< HEAD
 }
 
 interface CrmApiResponse {
@@ -117,8 +117,6 @@ interface CrmApiResponse {
   events?: Array<Record<string, unknown>>;
   anomalies?: DataQualityAnomaly[];
   config?: AlertConfig;
-=======
->>>>>>> 98641dab8d224091cdc8a90337796366622a406f
 }
 
 async function readJson<T = Record<string, unknown>>(response: Response): Promise<T> {
@@ -133,6 +131,7 @@ function str(value: unknown, fallback = ''): string {
 
 export function RevenueCrmWorkspace() {
   const { availableProducts, selectedProduct } = useProductContext();
+  const searchParams = useSearchParams();
   const { toast } = useToast();
   const product = selectedProduct || availableProducts[0]?.name || 'ET';
 
@@ -224,18 +223,7 @@ export function RevenueCrmWorkspace() {
       const path = section === 'leads' ? '/api/revenue-crm' : section === 'details' ? '/api/crm-360?includeMetrics=false' : '/api/crm-alerts';
       const response = await fetch(path, {cache:'no-store',signal:AbortSignal.any([controller.signal, AbortSignal.timeout(20000)])});
       if (!response.ok) throw new Error(`Unable to load ${section} (HTTP ${response.status}). Use Refresh to retry.`);
-<<<<<<< HEAD
       const data = await readJson<CrmApiResponse>(response);
-=======
-      const data = await response.json() as {
-        leads?: Lead[];
-        accounts?: Array<Record<string, unknown>>;
-        opportunities?: Array<Record<string, unknown>>;
-        tasks?: Array<Record<string, unknown>>;
-        anomalies?: DataQualityAnomaly[];
-        config?: AlertConfig;
-      };
->>>>>>> 98641dab8d224091cdc8a90337796366622a406f
       if (controller.signal.aborted) return;
       if (section === 'leads') {
         setLeads(data.leads || []);
@@ -396,10 +384,12 @@ export function RevenueCrmWorkspace() {
     return () => cancelAnimationFrame(frame);
   }, [activeTab, editing]);
 
-  const customer360Contacts = useMemo(
-    () => leads.filter(lead => lead.product === product && !lead.archived_at),
-    [leads, product],
-  );
+  const customer360Contacts = useMemo(() => {
+    const productMatches = leads.filter(lead => lead.product === product && !lead.archived_at);
+    // Fall back to all non-archived contacts when none match the selected product,
+    // so the tab is never blank simply because a product filter has no results yet.
+    return productMatches.length > 0 ? productMatches : leads.filter(lead => !lead.archived_at);
+  }, [leads, product]);
   const selectedLead360 = customer360Contacts.find(lead => lead.id === selectedLeadId) ?? customer360Contacts[0];
   const profileLeadId = activeTab === 'customer360' && restoredView ? selectedLead360?.id : undefined;
   const profile = customerDetails?.leadId === profileLeadId ? customerDetails : null;
@@ -413,7 +403,10 @@ export function RevenueCrmWorkspace() {
 
   useEffect(() => {
     try {
-      if (sessionStorage.getItem('crm-customer360-open') === 'true') {
+      const urlTab = searchParams?.get('tab');
+      if (urlTab === 'customer360') {
+        setActiveTab('customer360');
+      } else if (sessionStorage.getItem('crm-customer360-open') === 'true') {
         setActiveTab('customer360');
         setSelectedLeadId(sessionStorage.getItem('crm-customer360-contact') ?? '');
       }
@@ -421,7 +414,7 @@ export function RevenueCrmWorkspace() {
       // CRM remains usable if browser storage is unavailable.
     }
     setRestoredView(true);
-  }, []);
+  }, [searchParams]);
 
   useEffect(() => {
     if (!restoredView) return;
@@ -885,10 +878,7 @@ export function RevenueCrmWorkspace() {
     [leads, product, filterStage, search]
   );
 
-<<<<<<< HEAD
 
-=======
->>>>>>> 98641dab8d224091cdc8a90337796366622a406f
   const crossSellSuggestions = useMemo(() => {
     if (!selectedLead360 || !profile || profile.error) return [];
     const activeSubs = profile.subscriptions
@@ -1274,10 +1264,7 @@ export function RevenueCrmWorkspace() {
                         </form>
                       </div>
 
-<<<<<<< HEAD
 
-=======
->>>>>>> 98641dab8d224091cdc8a90337796366622a406f
                       <div className="rounded-lg border p-4 space-y-2">
                         <h4 className="font-semibold text-sm">Interaction Timeline</h4>
                         <div className="max-h-60 overflow-y-auto space-y-2 text-xs">

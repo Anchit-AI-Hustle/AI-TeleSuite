@@ -154,14 +154,12 @@ export async function withCostTracking<T>(
 }
 
 function estimateCostFromTokens(inputTokens: number, outputTokens: number, model: string): number {
-  // Rough cost estimates (in relative units)
-  const costs = {
+  const costs: Record<string, { input: number; output: number }> = {
     'gemini-1.5-flash': { input: 0.075, output: 0.3 },
     'gemini-1.5-pro': { input: 3.5, output: 10.5 },
-    'gemini-2.0-flash': { input: 0.075, output: 0.3 }
+    'gemini-2.0-flash': { input: 0.1, output: 0.4 },
+    'gemini-2.0-flash-lite': { input: 0.075, output: 0.3 },
   };
-
-  const modelCosts = costs[model as keyof typeof costs] || costs['gemini-1.5-flash'];
-  
+  const modelCosts = costs[model] || costs['gemini-2.0-flash']!;
   return (inputTokens * modelCosts.input + outputTokens * modelCosts.output) / 1000000;
 }
