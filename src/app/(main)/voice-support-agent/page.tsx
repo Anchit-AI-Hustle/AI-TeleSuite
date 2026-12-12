@@ -464,7 +464,7 @@ export default function VoiceSupportAgentPage() {
             const textToSynthesize = text.replace(/\bET\b/g, 'E T');
             callStateRef.current = 'AI_SPEAKING';
             setCallState('AI_SPEAKING');
-            const synthesisResult = await synthesizeOrSpeak({ text: textToSynthesize, voice: selectedVoiceId }, synthesizeSpeechOnClient);
+            const synthesisResult = await synthesizeOrSpeak({ text: textToSynthesize, voice: selectedVoiceId, preferRecordableAudio: true }, synthesizeSpeechOnClient);
             if (!isCurrentCall()) return;
             if (synthesisResult.mode === 'device') {
                 recordingScopeRef.current = 'customer_mic_only';
@@ -474,6 +474,9 @@ export default function VoiceSupportAgentPage() {
             }
             setConversationLog(prev => prev.map(turn => turn.id === turnId ? { ...turn, audioDataUri: synthesisResult.audioDataUri } : turn));
             if (audioPlayerRef.current) {
+                if (audioContextRef.current && audioContextRef.current.state === 'suspended') {
+                  await audioContextRef.current.resume().catch(() => {});
+                }
                 audioPlayerRef.current.pause();
                 audioPlayerRef.current.src = synthesisResult.audioDataUri;
                 audioPlayerRef.current.currentTime = 0;
@@ -764,7 +767,7 @@ export default function VoiceSupportAgentPage() {
     try {
         callStateRef.current = 'AI_SPEAKING';
         setCallState('AI_SPEAKING');
-        const synthesisResult = await synthesizeOrSpeak({ text: welcomeSpoken, voice: selectedVoiceId }, synthesizeSpeechOnClient);
+        const synthesisResult = await synthesizeOrSpeak({ text: welcomeSpoken, voice: selectedVoiceId, preferRecordableAudio: true }, synthesizeSpeechOnClient);
         if (activityId !== currentActivityId.current || endingRef.current) return;
         if (synthesisResult.mode === 'device') {
           recordingScopeRef.current = 'customer_mic_only';
@@ -774,6 +777,9 @@ export default function VoiceSupportAgentPage() {
         }
         setConversationLog(prev => prev.map(turn => turn.id === welcomeTurn.id ? { ...turn, audioDataUri: synthesisResult.audioDataUri } : turn));
         if (audioPlayerRef.current) {
+            if (audioContextRef.current && audioContextRef.current.state === 'suspended') {
+              await audioContextRef.current.resume().catch(() => {});
+            }
             audioPlayerRef.current.pause();
             audioPlayerRef.current.src = synthesisResult.audioDataUri;
             audioPlayerRef.current.currentTime = 0;

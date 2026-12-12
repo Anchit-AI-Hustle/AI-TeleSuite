@@ -323,22 +323,31 @@ export async function speakOnDevice(text: string, profile: string): Promise<void
 }
 
 export async function synthesizeOrSpeak(
-  request: { text: string; voice: string },
-  synthesize: (r: { text: string; voice: string }) => Promise<{ audioDataUri: string }>
+  request: { text: string; voice: string; preferRecordableAudio?: boolean },
+  synthesize: (r: { text: string; voice: string; languageCode?: string }) => Promise<{ audioDataUri: string }>
 ): Promise<SynthesisOrSpeakResult> {
-  if (request.voice.startsWith('browser:') || request.voice.startsWith('locale:')) {
+  const isDeviceProfile = request.voice.startsWith('browser:') || request.voice.startsWith('locale:');
+  if (isDeviceProfile && !request.preferRecordableAudio) {
     await speakOnDevice(request.text, request.voice);
     return { mode: 'device' };
   }
 
   const generationAtRequest = speechGeneration;
   try {
-    const result = await synthesize(request);
+    const result = await synthesize({
+      text: request.text,
+      voice: request.voice,
+      languageCode: getVoiceLocale(request.voice),
+    });
     if (generationAtRequest !== speechGeneration) throw new DOMException('Speech cancelled', 'AbortError');
     return { mode: 'audio', audioDataUri: result.audioDataUri };
   } catch (error) {
     if (generationAtRequest !== speechGeneration || (error instanceof Error && /abort|cancel/i.test(error.message))) {
       throw new DOMException('Speech cancelled', 'AbortError');
+    }
+    if (isDeviceProfile) {
+      await speakOnDevice(request.text, request.voice);
+      return { mode: 'device' };
     }
     throw new Error('The selected cloud voice is unavailable. Choose a browser voice or try again.');
   }

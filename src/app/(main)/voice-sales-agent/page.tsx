@@ -522,7 +522,7 @@ export default function VoiceSalesAgentPage() {
 
       const textToSynthesize = trimmed.replace(/\bET\b/g, 'E T');
       const ttsStartTime = performance.now();
-      const synthesisResult = await synthesizeOrSpeak({ text: textToSynthesize, voice: selectedVoiceId }, synthesizeSpeechOnClient);
+      const synthesisResult = await synthesizeOrSpeak({ text: textToSynthesize, voice: selectedVoiceId, preferRecordableAudio: true }, synthesizeSpeechOnClient);
       if (signal.aborted) return;
       if (synthesisResult.mode === 'device') {
         recordingScopeRef.current = 'customer_mic_only';
