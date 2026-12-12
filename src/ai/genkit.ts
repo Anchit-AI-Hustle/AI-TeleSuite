@@ -1,10 +1,5 @@
-<<<<<<< Updated upstream
 import { GoogleGenerativeAI, type GenerativeModel, type Part, type ResponseSchema } from '@google/generative-ai';
-import type { ZodType } from 'zod';
-=======
-import { GoogleGenerativeAI, type GenerativeModel, type Part } from '@google/generative-ai';
 import type { ZodType, ZodTypeDef } from 'zod';
->>>>>>> Stashed changes
 
 type PromptPart = { text: string } | { media: { url: string; contentType?: string } };
 
@@ -13,12 +8,8 @@ type GenerateOptions<TOutput = unknown> = {
   prompt: string | PromptPart[];
   output?: {
     format?: 'json' | 'text';
-<<<<<<< Updated upstream
-    schema?: ZodType<TOutput, any, any>;
-    responseSchema?: ResponseSchema;
-=======
     schema?: ZodType<TOutput, ZodTypeDef, unknown>;
->>>>>>> Stashed changes
+    responseSchema?: ResponseSchema;
   };
   config?: {
     temperature?: number;

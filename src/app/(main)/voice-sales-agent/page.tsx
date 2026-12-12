@@ -32,14 +32,9 @@ import { useAppVersion } from '@/context/app-version-context';
 
 import {
     Product, SalesPlan, CustomerCohort,
-<<<<<<< Updated upstream
     ConversationTurn,
     ScoreCallOutput,
     VoiceSalesAgentFlowInput, VoiceSalesAgentFlowOutput, VoiceSalesAgentActivityDetails, TranscriptionOutput
-=======
-    ConversationTurn, GeneratePitchOutput,
-    VoiceSalesAgentFlowInput, VoiceSalesAgentActivityDetails, TranscriptionOutput
->>>>>>> Stashed changes
 } from '@/types';
 
 import { PhoneCall, AlertTriangle, Bot, Mic, Radio, PhoneOff, Redo, Settings, Loader2, SquareTerminal, PlayCircle, FileAudio } from 'lucide-react';
@@ -72,12 +67,7 @@ const PostCallReview = dynamic<PostCallReviewProps>(
   }
 );
 
-<<<<<<< Updated upstream
-=======
 
-
-
->>>>>>> Stashed changes
 const mapSpeakerToRole = (speaker: ConversationTurn['speaker']): 'AGENT' | 'USER' =>
   speaker === 'AI' ? 'AGENT' : 'USER';
 
@@ -486,18 +476,7 @@ export default function VoiceSalesAgentPage() {
           speaker: 'User',
           text: userInputText,
           timestamp: new Date().toISOString(),
-<<<<<<< Updated upstream
         });
-=======
-        };
-        const merged = [...withoutLiveTurns, finalizedTurn];
-        conversationSnapshot = merged;
-        return merged;
-      });
-
-      if (processAgentTurnRef.current) {
-        void processAgentTurnRef.current(conversationSnapshot, userInputText);
->>>>>>> Stashed changes
       }
       conversationRef.current = conversationSnapshot;
       setConversation(conversationSnapshot);
@@ -614,34 +593,7 @@ export default function VoiceSalesAgentPage() {
     callStateRef.current = 'PROCESSING';
     setCallState('PROCESSING');
     setError(null);
-<<<<<<< Updated upstream
-=======
-    
-    const nextPitchSection = null as {text:string;isFinal:boolean}|null;
 
-    if (nextPitchSection) {
-      inactivityCounter.current = 0;
-      const aiTurn: ConversationTurn = {
-        id: `ai-${Date.now()}`,
-        speaker: 'AI',
-        text: nextPitchSection.text,
-        timestamp: new Date().toISOString(),
-      };
-      setConversation(prev => [...prev, aiTurn]);
-      if (nextPitchSection.isFinal) {
-        setIsAutoEnding(true);
-        setTimeout(() => {
-          if (callStateRef.current !== 'ENDED' && handleEndInteractionRef.current) {
-            void handleEndInteractionRef.current();
-          }
-        }, 500);
-      }
-      await synthesizeAndPlay(nextPitchSection.text, aiTurn.id);
-      return;
-    }
-
-    setCallState("PROCESSING");
->>>>>>> Stashed changes
 
     if (isOpenSourceVersion) {
       try {
@@ -689,18 +641,8 @@ export default function VoiceSalesAgentPage() {
       if (!response.ok) {
         throw new Error(`Voice sales agent API failed: ${response.statusText}`);
       }
-<<<<<<< Updated upstream
       const flowResult = await response.json() as VoiceSalesAgentFlowOutput;
       if (signal.aborted) return;
-=======
-      const flowResult = (await response.json()) as {
-        generatedPitch?: GeneratePitchOutput;
-        errorMessage?: string;
-        currentAiResponseText?: string;
-        nextExpectedAction?: string;
-      };
-      if (flowResult.generatedPitch) setCurrentPitch(flowResult.generatedPitch);
->>>>>>> Stashed changes
 
       if (flowResult.errorMessage) {
           throw new Error(flowResult.errorMessage);
@@ -990,7 +932,6 @@ export default function VoiceSalesAgentPage() {
       origin: isOpenSourceVersion ? 'voice-agent' : undefined,
     };
     try {
-<<<<<<< Updated upstream
       await setupRecordingGraph(interaction.signal);
       if (interaction.signal.aborted) return;
       currentActivityId.current = logActivity({
@@ -1024,73 +965,6 @@ export default function VoiceSalesAgentPage() {
         interactionRef.current = null;
         setCallState('CONFIGURING');
       }
-=======
-        const recordingSetupPromise = supportsMediaRecorder
-          ? setupRecordingGraph().catch((err) => {
-              console.warn('VoiceAgent: recording graph setup failed, continuing call without audio capture', err);
-            })
-          : Promise.resolve();
-
-        if (isOpenSourceVersion) {
-          const [, introText] = await Promise.all([
-            recordingSetupPromise,
-            requestOpenSourceAgentResponse([], '', true),
-          ]);
-          const aiTurn: ConversationTurn = { id: `ai-${Date.now()}`, speaker: 'AI', text: introText, timestamp: new Date().toISOString() };
-          setConversation([aiTurn]);
-          await synthesizeAndPlay(introText, aiTurn.id);
-          return;
-        }
-
-        const kbContext = getCachedKnowledgeContext();
-
-        const flowInput: VoiceSalesAgentFlowInput = {
-            action: 'START_CONVERSATION',
-            product: selectedProduct, productDisplayName: productInfo.displayName, brandName: productInfo.brandName,
-            salesPlan: selectedSalesPlan, specialPlanConfigurations: selectedSpecialConfig, offer: offerDetails,
-            customerCohort: selectedCohort, agentName, userName,
-            knowledgeBaseContext: kbContext,
-            conversationHistory: [], currentPitchState: null,
-            brandUrl: productInfo.brandUrl,
-        };
-        const [, response] = await Promise.all([
-          recordingSetupPromise,
-          fetch('/api/voice-sales-agent', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify(flowInput),
-          }),
-        ]);
-        if (!response.ok) {
-          throw new Error(`Voice sales agent API failed: ${response.statusText}`);
-        }
-        const pitchResult = (await response.json()) as {
-          errorMessage?: string;
-          generatedPitch?: GeneratePitchOutput;
-          currentAiResponseText?: string;
-        };
-
-        if (pitchResult.errorMessage || !pitchResult.generatedPitch || !pitchResult.currentAiResponseText) {
-          throw new Error(pitchResult.errorMessage || "Failed to generate initial pitch.");
-        }
-
-        setCurrentPitch(pitchResult.generatedPitch);
-        const openingText = pitchResult.currentAiResponseText;
-        const aiTurn: ConversationTurn = { id: `ai-${Date.now()}`, speaker: 'AI' as const, text: openingText, timestamp: new Date().toISOString()};
-        setConversation([aiTurn]);
-
-        await synthesizeAndPlay(openingText, aiTurn.id);
-
-    } catch (error: unknown) {
-        const errorMessage = getErrorMessage(error) || "Failed to start conversation.";
-        setError(errorMessage);
-        setCallState("ERROR");
-        const errorTurn: ConversationTurn = { id: `error-${Date.now()}`, speaker: 'AI', text: errorMessage, timestamp: new Date().toISOString() };
-        setConversation(prev => [...prev, errorTurn]);
-        if (supportsMediaRecorder) {
-          await stopRecordingGraph();
-        }
->>>>>>> Stashed changes
     }
   }, [userName, agentName, selectedProduct, productInfo, selectedCohort, selectedVoiceId, selectedSalesPlan, selectedSpecialConfig, offerDetails, logActivity, toast, productKbFiles, synthesizeAndPlay, setupRecordingGraph, stopRecordingGraph, canRecordCalls, isOpenSourceVersion]);
 
@@ -1513,11 +1387,7 @@ export default function VoiceSalesAgentPage() {
               )}
             </CardContent>
             <CardFooter className="flex justify-between items-center">
-<<<<<<< Updated upstream
-                 <Button onClick={() => handleEndInteraction()} variant="destructive" size="sm" disabled={callState === "ENDED" || interactionRef.current?.signal.aborted}>
-=======
-                 <Button onClick={() => void handleEndInteraction()} variant="destructive" size="sm" disabled={callState === "ENDED"}>
->>>>>>> Stashed changes
+                 <Button onClick={() => void handleEndInteraction()} variant="destructive" size="sm" disabled={callState === "ENDED" || interactionRef.current?.signal.aborted}>
                    <PhoneOff className="mr-2 h-4 w-4"/> End Interaction
                 </Button>
                  <div className="flex gap-2">

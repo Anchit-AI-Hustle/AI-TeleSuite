@@ -8,7 +8,6 @@ import { VoiceSalesAgentFlowInputSchema, VoiceSalesAgentFlowOutputSchema } from 
 import type { ConversationTurn, GeneratePitchOutput, VoiceSalesAgentFlowInput, VoiceSalesAgentFlowOutput } from '@/types';
 import { z } from 'zod';
 
-<<<<<<< Updated upstream
 const turnActions = [
   'CONTINUE_PITCH',
   'ANSWER_SALES_QUESTION',
@@ -17,53 +16,6 @@ const turnActions = [
   'CLOSING_STATEMENT',
   'ACKNOWLEDGE_AND_WAIT',
 ] as const;
-
-const UnifiedVoiceTurnSchema = z.object({
-  action: z.enum(turnActions),
-  spokenResponse: z.string().trim().min(1).max(600),
-});
-
-const modelResponseSchema: ResponseSchema = {
-  type: SchemaType.OBJECT,
-  properties: {
-    action: { type: SchemaType.STRING, format: 'enum', enum: [...turnActions] },
-    spokenResponse: { type: SchemaType.STRING },
-  },
-  required: ['action', 'spokenResponse'],
-};
-=======
-const asNonEmptyString = (fallback: string) =>
-  z.preprocess((val) => {
-    if (typeof val === 'string' && val.trim().length > 0) return val.trim();
-    return fallback;
-  }, z.string());
-
-const FastCallStartSchema = z.preprocess(
-  (raw) => {
-    if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return raw;
-    const obj = raw as Record<string, unknown>;
-    return {
-      pitchTitle: obj.pitchTitle ?? obj.pitch_title ?? obj.title,
-      warmIntroduction: obj.warmIntroduction ?? obj.warm_introduction ?? obj.introduction ?? obj.greeting ?? obj.opening,
-      personalizedHook: obj.personalizedHook ?? obj.personalized_hook ?? obj.hook,
-      productExplanation: obj.productExplanation ?? obj.product_explanation ?? obj.valueProposition ?? obj.value_proposition,
-      keyBenefitsAndBundles: obj.keyBenefitsAndBundles ?? obj.key_benefits_and_bundles ?? obj.benefits ?? obj.keyBenefits,
-      discountOrDealExplanation: obj.discountOrDealExplanation ?? obj.discount_or_deal_explanation ?? obj.offer ?? obj.pricing,
-      objectionHandlingPreviews: obj.objectionHandlingPreviews ?? obj.objection_handling_previews ?? obj.objectionHandling ?? obj.objections,
-      finalCallToAction: obj.finalCallToAction ?? obj.final_call_to_action ?? obj.callToAction ?? obj.cta,
-    };
-  },
-  z.object({
-    pitchTitle: asNonEmptyString('Voice Sales Call Pitch').describe('Short title for this sales call pitch.'),
-    warmIntroduction: z.string().min(1).describe('Warm, concise 1-2 sentence spoken phone greeting (under 35 words) introducing agentName and brandName and stating the purpose of the call.'),
-    personalizedHook: asNonEmptyString('').describe('One concise sentence tailored to the customer cohort.'),
-    productExplanation: asNonEmptyString('').describe('One to two concise sentences explaining the core product value from the KB.'),
-    keyBenefitsAndBundles: asNonEmptyString('').describe('Two to three key benefits from the KB in one short paragraph.'),
-    discountOrDealExplanation: asNonEmptyString('').describe('One concise sentence on plans/offers from the KB (do not invent unverified pricing).'),
-    objectionHandlingPreviews: asNonEmptyString('').describe('One concise sentence addressing a common customer concern from the KB.'),
-    finalCallToAction: asNonEmptyString('').describe('One clear closing call-to-action sentence.'),
-  })
-);
 
 const UnifiedVoiceTurnSchema = z.preprocess(
   (raw) => {
@@ -75,45 +27,19 @@ const UnifiedVoiceTurnSchema = z.preprocess(
     };
   },
   z.object({
-    action: z.enum([
-      'CONTINUE_PITCH',
-      'ANSWER_SALES_QUESTION',
-      'HANDLE_SALES_OBJECTION',
-      'ANSWER_SUPPORT_QUESTION',
-      'CLOSING_STATEMENT',
-      'ACKNOWLEDGE_AND_WAIT',
-    ]).catch('CONTINUE_PITCH').describe('The category of action chosen for this turn.'),
-    spokenResponse: z.string().min(1).describe('Natural, spoken phone response under 55 words. Plain spoken text only, no markdown or stage directions.'),
+    action: z.enum(turnActions),
+    spokenResponse: z.string().trim().min(1).max(600),
   })
 );
 
-const START_CALL_PROMPT = `You are an AI voice sales agent named "{{agentName}}" calling "{{userName}}" on behalf of "{{brandName}}" about "{{productDisplayName}}".
-Customer cohort: {{customerCohort}}
-Sales plan: {{salesPlan}}
-Offer: {{offer}}
-
-CRITICAL RULES:
-- Base all product facts, benefits, and pricing strictly on the Knowledge Base Context below. Never invent prices, discounts, or features not present in the KB.
-- Keep "warmIntroduction" natural, warm, and under 35 words so the live call opens immediately.
-- Keep every section concise (1-2 sentences) and ready for natural voice delivery without markdown or stage directions.
-
-Knowledge Base Context:
-\`\`\`
-{{{knowledgeBaseContext}}}
-\`\`\`
-
-Return a single JSON object with EXACTLY these 8 string keys:
-{
-  "pitchTitle": "Short title for this pitch",
-  "warmIntroduction": "1-2 sentence spoken greeting under 35 words",
-  "personalizedHook": "1 concise sentence tailored to the customer cohort",
-  "productExplanation": "1-2 concise sentences on core product value from the KB",
-  "keyBenefitsAndBundles": "2-3 key benefits from the KB in one short paragraph",
-  "discountOrDealExplanation": "1 concise sentence on plans/offers from the KB",
-  "objectionHandlingPreviews": "1 concise sentence addressing a common concern",
-  "finalCallToAction": "1 clear closing call-to-action sentence"
-}`;
->>>>>>> Stashed changes
+const modelResponseSchema: ResponseSchema = {
+  type: SchemaType.OBJECT,
+  properties: {
+    action: { type: SchemaType.STRING, format: 'enum', enum: [...turnActions] },
+    spokenResponse: { type: SchemaType.STRING },
+  },
+  required: ['action', 'spokenResponse'],
+};
 
 const UNIFIED_TURN_PROMPT = `You are "{{agentName}}", a live AI voice sales agent for "{{brandName}}" ({{productDisplayName}}) on a phone call with "{{userName}}" (cohort: {{customerCohort}}).
 
@@ -185,7 +111,6 @@ const summarizePitch = (pitch?: GeneratePitchOutput | null): string => {
     .join('\n');
 };
 
-<<<<<<< Updated upstream
 async function generateVoiceTurn(prompt: string): Promise<z.infer<typeof UnifiedVoiceTurnSchema>> {
   for (const model of new Set([AI_MODELS.COST_EFFICIENT, AI_MODELS.BASIC_TEXT])) {
     try {
@@ -204,35 +129,6 @@ async function generateVoiceTurn(prompt: string): Promise<z.infer<typeof Unified
         errorType: error instanceof Error ? error.name : 'UnknownError',
       });
     }
-=======
-const getErrorMessage = (error: unknown): string =>
-  error instanceof Error ? error.message : String(error);
-
-async function generateWithFastFallback<T>(
-  prompt: string,
-  schema: z.ZodType<T, z.ZodTypeDef, unknown>,
-  temperature: number
-): Promise<T> {
-  try {
-    const { output } = await ai.generate<T>({
-      model: AI_MODELS.COST_EFFICIENT,
-      prompt,
-      output: { schema, format: 'json' },
-      config: { temperature },
-    });
-    if (!output) throw new Error('Primary model returned empty output');
-    return output;
-  } catch (primaryError) {
-    console.warn(`VoiceSales primary model (${AI_MODELS.COST_EFFICIENT}) failed, retrying with ${AI_MODELS.BASIC_TEXT}:`, getErrorMessage(primaryError));
-    const { output } = await ai.generate<T>({
-      model: AI_MODELS.BASIC_TEXT,
-      prompt,
-      output: { schema, format: 'json' },
-      config: { temperature },
-    });
-    if (!output) throw new Error('Fallback model returned empty output');
-    return output;
->>>>>>> Stashed changes
   }
   throw new Error('Voice sales models did not return a usable response');
 }
@@ -307,24 +203,10 @@ const runVoiceSalesAgentTurnFlow = ai.defineFlow(
         return response;
       }
 
-<<<<<<< Updated upstream
-      throw new Error(`Invalid action received by the flow: ${action}.`);
+      throw new Error(`Invalid action received by the flow: ${String(action)}.`);
     } catch {
       response.errorMessage = 'The voice agent could not answer this turn. Please try again.';
       response.nextExpectedAction = 'USER_RESPONSE';
-=======
-      throw new Error(`Invalid action received by the flow: ${String(action)}.`);
-    } catch (error: unknown) {
-      const serializedError =
-        error instanceof Error ? JSON.stringify(error, Object.getOwnPropertyNames(error), 2) : String(error);
-      console.error('Critical Unhandled Error in runVoiceSalesAgentTurn:', serializedError);
-      const errorMessage = getErrorMessage(error);
-      const truncatedMessage = errorMessage.substring(0, 200);
-
-      response.errorMessage = errorMessage;
-      response.currentAiResponseText = `I'm sorry, a critical system error occurred. Details: ${truncatedMessage}...`;
-      response.nextExpectedAction = 'END_CALL_NO_SCORE';
->>>>>>> Stashed changes
 
       return response;
     }

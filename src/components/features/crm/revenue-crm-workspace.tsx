@@ -96,7 +96,6 @@ interface DispatchResult {
   handoffUrl?: string;
 }
 
-<<<<<<< Updated upstream
 const inr = new Intl.NumberFormat('en-IN', { style: 'currency', currency: 'INR' });
 
 interface Customer360Details {
@@ -106,7 +105,8 @@ interface Customer360Details {
   opportunities: Array<{ id: string; title: string; stage: string; currency: string; deal_value: string }>;
   tasks: Array<{ id: string; title: string; status: string }>;
   error?: string;
-=======
+}
+
 interface CrmApiResponse {
   leads?: Lead[];
   accounts?: Array<Record<string, unknown>>;
@@ -126,7 +126,6 @@ function str(value: unknown, fallback = ''): string {
   if (typeof value === 'string') return value;
   if (typeof value === 'number' || typeof value === 'boolean') return String(value);
   return fallback;
->>>>>>> Stashed changes
 }
 
 export function RevenueCrmWorkspace() {
@@ -222,19 +221,10 @@ export function RevenueCrmWorkspace() {
       const path = section === 'leads' ? '/api/revenue-crm' : section === 'details' ? '/api/crm-360?includeMetrics=false' : '/api/crm-alerts';
       const response = await fetch(path, {cache:'no-store',signal:AbortSignal.any([controller.signal, AbortSignal.timeout(20000)])});
       if (!response.ok) throw new Error(`Unable to load ${section} (HTTP ${response.status}). Use Refresh to retry.`);
-<<<<<<< Updated upstream
-      const data = await response.json() as {
-        leads?: Lead[];
-        accounts?: Array<Record<string, unknown>>;
-        opportunities?: Array<Record<string, unknown>>;
-        tasks?: Array<Record<string, unknown>>;
-        anomalies?: DataQualityAnomaly[];
-        config?: AlertConfig;
-      };
+      const data = await readJson<CrmApiResponse>(response);
       if (controller.signal.aborted) return;
       if (section === 'leads') {
         setLeads(data.leads || []);
-
       } else if (section === 'details') {
         setAccounts(data.accounts || []);setOpportunities(data.opportunities || []);setTasks(data.tasks || []);
       } else {
@@ -251,33 +241,6 @@ export function RevenueCrmWorkspace() {
         setSectionLoading(old=>({...old,[section]:false}));
         if(section==='leads')setLeadsLoading(false);
       }
-=======
-      const data = await readJson<CrmApiResponse>(response);
-      if (section === 'leads') {
-        setLeads(data.leads || []);
-        setSelectedLead360((old) => (old ? (data.leads || []).find((l: Lead) => l.id === old.id) || null : null));
-      } else if (section === 'details') {
-        setAccounts(data.accounts || []);
-        setOpportunities(data.opportunities || []);
-        setSubscriptions(data.subscriptions || []);
-        setTasks(data.tasks || []);
-        setEvents(data.events || []);
-      } else {
-        setAnomalies(data.anomalies || []);
-        const cfg = data.config;
-        if (cfg) {
-          setEmailRecipientsText((cfg.email_recipients || []).join(', '));
-          setWhatsappRecipientsText((cfg.whatsapp_recipients || []).join(', '));
-          setStagnationHours(String(cfg.stagnation_hours || 24));
-        }
-      }
-      setSectionErrors((old) => ({ ...old, [section]: '' }));
-    } catch (e) {
-      setSectionErrors((old) => ({ ...old, [section]: e instanceof Error ? e.message : 'CRM unavailable' }));
-    } finally {
-      setSectionLoading((old) => ({ ...old, [section]: false }));
-      if (section === 'leads') setLeadsLoading(false);
->>>>>>> Stashed changes
     }
   }, []);
   const loadDbLinks = useCallback(async () => {
@@ -908,40 +871,12 @@ export function RevenueCrmWorkspace() {
     [leads, product, filterStage, search]
   );
 
-  // Active leads for the current product (ignoring pipeline search/stage filters)
-  // so Customer 360 always auto-selects an available contact when one exists.
-  const activeProductLeads = useMemo(
-    () => leads.filter((l) => !l.archived_at && l.product === product),
-    [leads, product]
-  );
-
-  useEffect(() => {
-    if (activeProductLeads.length === 0) {
-      if (selectedLead360 !== null) setSelectedLead360(null);
-      return;
-    }
-    const stillValid = selectedLead360
-      ? activeProductLeads.find((l) => l.id === selectedLead360.id)
-      : undefined;
-    if (stillValid) {
-      if (stillValid !== selectedLead360) setSelectedLead360(stillValid);
-    } else {
-      setSelectedLead360(activeProductLeads[0]);
-    }
-  }, [activeProductLeads, selectedLead360]);
 
   const crossSellSuggestions = useMemo(() => {
-<<<<<<< Updated upstream
     if (!selectedLead360 || !profile || profile.error) return [];
     const activeSubs = profile.subscriptions
       .filter((s) => s.status === 'active')
       .map((s) => String(s.product));
-=======
-    if (!selectedLead360) return [];
-    const activeSubs = subscriptions
-      .filter((s) => s.lead_id === selectedLead360.id && s.status === 'active')
-      .map((s) => str(s.product));
->>>>>>> Stashed changes
     return getCrossSellRecommendations(
       selectedLead360.product,
       {
@@ -1155,7 +1090,6 @@ export function RevenueCrmWorkspace() {
 
           <TabsContent value="customer360">
             <Card>
-<<<<<<< Updated upstream
               <CardHeader>
                 <CardTitle className="flex items-center gap-2">
                   <UserCheck className="h-5 w-5 text-primary" />
@@ -1164,41 +1098,6 @@ export function RevenueCrmWorkspace() {
                 <CardDescription>
                   Choose a contact for the active product to inspect history, subscriptions and cross-sell opportunities.
                 </CardDescription>
-=======
-              <CardHeader className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
-                <div>
-                  <CardTitle className="flex items-center gap-2">
-                    <UserCheck className="h-5 w-5 text-primary" />
-                    Customer 360° Profile & Cross-Sell Intelligence
-                  </CardTitle>
-                  <CardDescription>
-                    Inspect full contact profile, linked subscriptions, tasks, interaction timeline, and eligible cross-sell offers.
-                  </CardDescription>
-                </div>
-                {activeProductLeads.length > 0 && (
-                  <div className="flex items-center gap-2">
-                    <Label htmlFor="customer360-select" className="text-xs whitespace-nowrap">
-                      Contact:
-                    </Label>
-                    <select
-                      id="customer360-select"
-                      aria-label="Select contact for Customer 360"
-                      className="h-9 rounded-md border bg-background px-3 text-sm max-w-[240px]"
-                      value={selectedLead360?.id || ''}
-                      onChange={(e) => {
-                        const found = activeProductLeads.find((l) => l.id === e.target.value);
-                        if (found) setSelectedLead360(found);
-                      }}
-                    >
-                      {activeProductLeads.map((l) => (
-                        <option key={l.id} value={l.id}>
-                          {l.name} ({l.phone})
-                        </option>
-                      ))}
-                    </select>
-                  </div>
-                )}
->>>>>>> Stashed changes
               </CardHeader>
               <CardContent>
                 <div className="mb-5 flex flex-wrap items-end gap-3">
@@ -1324,7 +1223,6 @@ export function RevenueCrmWorkspace() {
 
                     <div className="space-y-4">
                       <div className="rounded-lg border p-4 space-y-2">
-<<<<<<< Updated upstream
                         <h4 className="font-semibold text-sm">Opportunities</h4>
                         {profile && !profile.error && (
                           profile.opportunities.length ? (
@@ -1338,10 +1236,6 @@ export function RevenueCrmWorkspace() {
                           ) : <p className="text-sm text-muted-foreground">No opportunities recorded.</p>
                         )}
                         <form onSubmit={event => void handleCreateOpp(event)} className="grid gap-2 sm:grid-cols-3">
-=======
-                        <h4 className="font-semibold text-sm">Add Opportunity for {selectedLead360.name}</h4>
-                        <form onSubmit={(e) => void handleCreateOpp(e)} className="grid gap-2 sm:grid-cols-4 items-center">
->>>>>>> Stashed changes
                           <Input
                             required
                             placeholder="Opportunity title"
@@ -1357,60 +1251,16 @@ export function RevenueCrmWorkspace() {
                             value={oppValue}
                             onChange={(e) => setOppValue(e.target.value)}
                           />
-<<<<<<< Updated upstream
                           <Button type="submit" size="sm" disabled={busy}>
-=======
-                          <label className="flex items-center gap-1.5 text-xs">
-                            <input
-                              type="checkbox"
-                              checked={oppCrossSell}
-                              onChange={(e) => setOppCrossSell(e.target.checked)}
-                            />
-                            Cross-sell
-                          </label>
-                          <Button type="submit" size="sm">
->>>>>>> Stashed changes
                             <Plus className="mr-1 h-3.5 w-3.5" /> Add Deal
                           </Button>
                         </form>
                       </div>
 
-                      <div className="rounded-lg border p-4 space-y-2">
-                        <h4 className="font-semibold text-sm">Linked Subscriptions &amp; Tasks</h4>
-                        <div className="space-y-1.5 text-xs">
-                          {subscriptions
-                            .filter((s) => s.lead_id === selectedLead360.id)
-                            .map((s) => (
-                              <div key={str(s.id)} className="flex items-center justify-between rounded bg-muted/40 px-2.5 py-1.5">
-                                <span className="font-medium">
-                                  {str(s.product)} · {str(s.plan_name, 'Standard')}
-                                </span>
-                                <Badge variant={s.status === 'active' ? 'default' : 'secondary'}>
-                                  {str(s.status, 'unknown')}
-                                </Badge>
-                              </div>
-                            ))}
-                          {tasks
-                            .filter((t) => t.lead_id === selectedLead360.id)
-                            .map((t) => (
-                              <div key={str(t.id)} className="flex items-center justify-between rounded border px-2.5 py-1.5">
-                                <span>{str(t.title)}</span>
-                                <Badge variant={t.status === 'completed' ? 'default' : 'outline'}>
-                                  {str(t.status, 'open')}
-                                </Badge>
-                              </div>
-                            ))}
-                          {subscriptions.filter((s) => s.lead_id === selectedLead360.id).length === 0 &&
-                            tasks.filter((t) => t.lead_id === selectedLead360.id).length === 0 && (
-                              <p className="text-muted-foreground">No linked subscriptions or tasks for this contact yet.</p>
-                            )}
-                        </div>
-                      </div>
 
                       <div className="rounded-lg border p-4 space-y-2">
                         <h4 className="font-semibold text-sm">Interaction Timeline</h4>
                         <div className="max-h-60 overflow-y-auto space-y-2 text-xs">
-<<<<<<< Updated upstream
                           {!profile && <p role="status">Loading activity…</p>}
                           {profile && !profile.error && profile.events.length === 0 && <p>No activity recorded for this customer.</p>}
                           {profile?.events.map(ev => (
@@ -1418,15 +1268,6 @@ export function RevenueCrmWorkspace() {
                                 <span className="font-semibold">{ev.kind.replaceAll('_', ' ')}</span> ·{' '}
                                 <span className="text-muted-foreground">
                                   {new Date(ev.created_at).toLocaleString()}
-=======
-                          {events
-                            .filter((ev) => ev.lead_id === selectedLead360.id)
-                            .map((ev, i) => (
-                              <div key={i} className="rounded bg-muted/40 p-2">
-                                <span className="font-semibold">{str(ev.kind)}</span> ·{' '}
-                                <span className="text-muted-foreground">
-                                  {new Date(str(ev.created_at)).toLocaleString()}
->>>>>>> Stashed changes
                                 </span>
                                 <pre className="mt-1 text-[11px] whitespace-pre-wrap">
                                   {JSON.stringify(ev.detail)}
