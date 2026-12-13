@@ -437,6 +437,8 @@ export default function VoiceSalesAgentPage() {
   const processAgentTurnRef = useRef<((conversation: ConversationTurn[], userInputText: string) => Promise<void>) | null>(null);
 
   const playAudioSafely = useCallback((audioEl: HTMLAudioElement, onError: (err: unknown) => void) => {
+    audioEl.preservesPitch = true;
+    audioEl.playbackRate = 0.92;
     void audioEl.play().catch((err: unknown) => {
       if (shouldIgnorePlaybackError(err)) {
         return;

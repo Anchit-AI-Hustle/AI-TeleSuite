@@ -192,7 +192,7 @@ function speakChunk(
 
     const utterance = new SpeechSynthesisUtterance(chunk);
     utterance.lang = voice?.lang || lang;
-    utterance.rate = 0.98;
+    utterance.rate = 0.92;
     utterance.pitch = 1.0;
     utterance.volume = 1.0;
     if (voice) {

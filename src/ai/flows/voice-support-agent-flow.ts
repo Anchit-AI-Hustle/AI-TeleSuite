@@ -8,6 +8,7 @@
 import { ai } from '@/ai/genkit';
 import { AI_MODELS } from '@/ai/config/models';
 import { romanizeToEnglishScript } from '@/lib/romanize';
+import { selectRagContextFromString } from '@/lib/knowledge-base/rag';
 import { getVoiceLanguage, getVoiceLanguageName } from '@/lib/voice-profile';
 import { VoiceSupportAgentFlowInputSchema, VoiceSupportAgentFlowOutputSchema } from '@/types';
 import type { VoiceSupportAgentFlowInput, VoiceSupportAgentFlowOutput } from '@/types';
@@ -93,10 +94,7 @@ const runVoiceSupportAgentQueryFlow = ai.defineFlow(
         const recentHistory = Array.isArray(flowInput.conversationHistory)
           ? flowInput.conversationHistory.slice(-8)
           : [];
-        const compactKb =
-          flowInput.knowledgeBaseContext.length > 10000
-            ? flowInput.knowledgeBaseContext.slice(0, 10000) + '\n... [truncated for voice latency]'
-            : flowInput.knowledgeBaseContext;
+        const compactKb = selectRagContextFromString(flowInput.knowledgeBaseContext, flowInput.userQuery, 10000);
         const prompt = generateSupportResponsePromptText
           .replace(/\{\{\{product\}\}\}/g, flowInput.product)
           .replace(/\{\{\{agentName\}\}\}/g, flowInput.agentName || 'AI Support Agent')
