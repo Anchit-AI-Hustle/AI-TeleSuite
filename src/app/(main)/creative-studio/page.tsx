@@ -29,6 +29,20 @@ interface CreativeCopy {
   preheader: string;
   emailBody: string;
   missingFacts: string[];
+  primaryText?: string;
+  longFormCopy?: string;
+  caption?: string;
+  hashtags?: string[];
+  script?: string;
+  sections?: Array<{heading:string;body:string}>;
+  variants?: Array<{label:string;copy:string}>;
+  imagePrompt?: string;
+  seoTitle?: string;
+  metaDescription?: string;
+  keywords?: string[];
+  altText?: string;
+  productionNotes?: string[];
+  channelReview?: {version:string;warnings:string[]};
   crossSellProduct?: string;
   crossSellName?: string;
   destinationUrl?: string;
@@ -54,12 +68,15 @@ export default function CreativeStudioPage() {
 
   const activeProduct = getProductByName(selectedProduct || availableProducts[0]?.name || 'ET');
 
-  const [templateType, setTemplateType] = useState<
-    'whatsapp_card' | 'email_hero' | 'product_comparison' | 'renewal_reminder'
-  >('whatsapp_card');
-  const [channel, setChannel] = useState<'whatsapp' | 'email' | 'sms'>('whatsapp');
-  const [goal, setGoal] = useState('Summarize the requested information and agreed next step');
-  const [purpose,setPurpose]=useState('recap');
+  const [templateType, setTemplateType] = useState('whatsapp_card');
+  const [channel, setChannel] = useState('whatsapp');
+  const [goal, setGoal] = useState('Create useful, accurate product communication for the selected audience');
+  const [purpose,setPurpose]=useState('awareness');
+  const [funnelStage,setFunnelStage]=useState('awareness');
+  const [audience,setAudience]=useState('All eligible audiences');
+  const [campaignName,setCampaignName]=useState('');
+  const [brief,setBrief]=useState('');
+  const [platform,setPlatform]=useState('');
   const [conversation,setConversation]=useState('');
   const [language,setLanguage]=useState('English');
   const [approvedUrl,setApprovedUrl]=useState('');
@@ -75,7 +92,7 @@ export default function CreativeStudioPage() {
   const [assets, setAssets] = useState<CreativeAsset[]>([]);
   const [selectedAsset, setSelectedAsset] = useState<CreativeAsset | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
-  useEffect(()=>{setLeadId('');setConversation('');setApprovedUrl('');setCrossSellProduct('none');setSelectedAsset(null)},[selectedProduct]);
+  useEffect(()=>{setLeadId('');setConversation('');setApprovedUrl('');setCrossSellProduct('none');setSelectedAsset(null);setCampaignName('');setBrief('');setAudience('All eligible audiences')},[selectedProduct]);
 
   const loadAssets = async () => {
     try {
@@ -102,7 +119,10 @@ export default function CreativeStudioPage() {
       const benefits = activeProduct.approvedBenefits?.length
         ? `Approved Benefits:\n- ${activeProduct.approvedBenefits.join('\n- ')}\n\n`
         : '';
-      setApprovedFacts(`${benefits}${ctx}`);
+      const description = activeProduct.description ? `Product description (verify claims against approved source):\n${activeProduct.description}\n\n` : '';
+      const cohorts = activeProduct.customerCohorts?.length ? `Configured customer cohorts:\n- ${activeProduct.customerCohorts.join('\n- ')}\n\n` : '';
+      setApprovedFacts(`${description}${benefits}${cohorts}${ctx}`);
+      if (!audience || audience === 'All eligible audiences') setAudience(activeProduct.customerCohorts?.[0] || 'All eligible audiences');
     }
   }, [activeProduct, kbFiles]);
 
