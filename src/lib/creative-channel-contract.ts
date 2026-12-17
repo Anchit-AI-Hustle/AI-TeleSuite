@@ -48,7 +48,8 @@ export function reviewChannelAsset(input:{channel:CreativeChannel;body:string;su
   if(html&&/<img\b(?![^>]*\balt\s*=)[^>]*>/i.test(html))blocking.push('An email image is missing alternative text.');
   if(html&&!/name=["']viewport["']/i.test(html))warnings.push('Add a viewport declaration and test mobile rendering.');
   if(html&&!/@media/i.test(html))warnings.push('No responsive media-query fallback was detected; test the fluid layout across target email clients.');
-  if(html&&!/(unsubscribe|manage preferences|email preferences)/i.test(html))warnings.push('The configured sender must inject a working preference/unsubscribe link before dispatch.');
+  if(html&&/data-requires-sender-unsubscribe=["']true["']/i.test(html))warnings.push('The configured sender must inject a working preference/unsubscribe link before dispatch.');
+  else if(html&&!/href=["'][^"']*(unsubscribe|preferences|manage-preferences)[^"']*["']/i.test(html))warnings.push('No provider-managed preference/unsubscribe link was detected; configure one before dispatch.');
   if(html&&!/role=["']presentation["']/i.test(html))warnings.push('Mark layout tables as presentation-only for assistive technology.');
   if(html&&html.length>100000)warnings.push('HTML exceeds 100 KB; reduce markup and inline asset size.');
   if(body.trim().split(/\s+/).filter(Boolean).length<80||body.trim().split(/\s+/).filter(Boolean).length>130)warnings.push('Email plain-text copy is outside the 80–130 word editorial target.');
