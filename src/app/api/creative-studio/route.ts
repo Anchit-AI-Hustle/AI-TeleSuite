@@ -321,7 +321,7 @@ Return only schema-conforming JSON. Keep every field specific to the selected as
       output: { format: 'json', schema: copySchema },
     });
     copy = copySchema.parse(result.output);
-    const longFormTypes = ['blog_article','seo_content','landing_page','press_release','brand_story','case_study','newsletter','lead_magnet','faq_article','knowledge_article','brochure','campaign_pack'];
+    const longFormTypes = ['blog_article','seo_content','landing_page','press_release','brand_story','case_study','newsletter','lead_magnet','faq_article','knowledge_article','brochure','campaign_pack','email_sequence','drip_campaign','welcome_series','sales_enablement_kit','agent_coaching','release_notes'];
     const scriptTypes = ['video_script','reel_script','youtube_script','sales_call_script','objection_playbook'];
     const visualTypes = ['social_post','social_carousel','paid_ad','brochure','flyer','poster','product_comparison','whatsapp_card','email_hero'];
     if (longFormTypes.includes(v.templateType) && !(copy.longFormCopy?.trim() || (copy.sections?.length || 0) >= 2)) {
