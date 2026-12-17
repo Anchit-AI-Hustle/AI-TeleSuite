@@ -166,7 +166,7 @@ export default function CreativeStudioPage() {
       setApprovedFacts(`${description}${benefits}${cohorts}${ctx}`);
       if (!audience || audience === 'All eligible audiences') setAudience(activeProduct.customerCohorts?.[0] || 'All eligible audiences');
     }
-  }, [activeProduct, kbFiles]);
+  }, [activeProduct, kbFiles, audience]);
 
   // Render branded PNG card on canvas whenever selectedAsset or activeProduct changes
   useEffect(() => {
@@ -435,7 +435,7 @@ export default function CreativeStudioPage() {
                 </div>
 
                 <div className="space-y-1.5">
-                  <Label>Approved Brand & Product Facts</Label>
+                  <Label>Auto-loaded Product Knowledge & Approved Facts</Label>
                   <Textarea
                     rows={6}
                     value={approvedFacts}
