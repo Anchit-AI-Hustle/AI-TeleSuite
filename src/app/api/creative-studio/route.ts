@@ -380,6 +380,12 @@ Return only schema-conforming JSON. Keep every field specific to the selected as
     if (['product_image_set','moodboard','infographic','brand_identity_kit'].includes(v.templateType) && ((copy.sections?.length || 0) < 4 || copy.sections?.some(section=>!section.heading.trim() || !section.body.trim()))) {
       return reply({error:'This asset family requires at least four distinct, separately structured directions or sections. Retry generation.'},422);
     }
+    if (['product_image_set','moodboard'].includes(v.templateType) && copy.sections?.some(section=>!section.imagePrompt?.trim())) {
+      return reply({error:'Every image-set or moodboard direction needs its own image-generation prompt. Retry generation.'},422);
+    }
+    if (v.templateType === 'presentation_deck' && copy.sections?.some(section=>!section.visualDirection?.trim() || !section.speakerNotes?.trim())) {
+      return reply({error:'Each presentation slide needs a visual direction and speaker notes. Retry generation.'},422);
+    }
     if (v.templateType === 'logo_concept' && ((copy.variants?.length || 0) < 3 || copy.variants?.some(variant=>!variant.label.trim() || !variant.copy.trim() || !variant.imagePrompt?.trim()))) {
       return reply({error:'A logo concept pack needs at least three distinct identity directions. Retry generation.'},422);
     }
