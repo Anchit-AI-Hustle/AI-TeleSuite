@@ -258,6 +258,16 @@ export const RATE_LIMITS = {
     maxRequests: parseInt(process.env.MAX_EXPENSIVE_CALLS_PER_HOUR || '5', 10),
     windowMs: 60 * 60 * 1000,
   },
+  // Call scoring is a core post-call operation. Keep its quota separate from
+  // other expensive AI features so five unrelated jobs cannot disable MIS.
+  CALL_SCORING: {
+    maxRequests: parseInt(process.env.MAX_CALL_SCORING_PER_HOUR || '30', 10),
+    windowMs: 60 * 60 * 1000,
+  },
+  CALL_SCORING_DAILY: {
+    maxRequests: parseInt(process.env.MAX_CALL_SCORING_PER_DAY || '150', 10),
+    windowMs: 24 * 60 * 60 * 1000,
+  },
   MODERATE: {
     maxRequests: parseInt(process.env.MAX_MODERATE_CALLS_PER_HOUR || '20', 10),
     windowMs: 60 * 60 * 1000,
