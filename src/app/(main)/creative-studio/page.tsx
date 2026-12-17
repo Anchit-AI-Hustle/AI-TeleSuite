@@ -256,7 +256,8 @@ export default function CreativeStudioPage() {
           templateType,
           channel,
           goal,
-          purpose, conversation, language, approvedUrl, leadId:leadId||undefined,
+          purpose, funnelStage, audience, campaignName, brief, platform,
+          conversation, language, approvedUrl, leadId:leadId||undefined,
           approvedFacts,
           crossSellProduct: targetProduct?.name,
           crossSellFacts: targetFacts,
@@ -320,13 +321,13 @@ export default function CreativeStudioPage() {
 
   return (
     <div className="flex flex-col h-full">
-      <PageHeader title="Lifecycle Creative & Asset Studio" />
+      <PageHeader title="Full-Funnel Content & Creative Studio" />
       <main className="flex-1 overflow-y-auto p-4 md:p-6 space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
             <h1 className="text-2xl font-bold flex items-center gap-2">
               <Palette className="h-6 w-6 text-primary" />
-              Brand-Scoped Creative Studio
+              Full-Funnel Content & Creative Studio
             </h1>
             <p className="text-sm text-muted-foreground">
               Active Brand: <strong>{activeProduct?.displayName}</strong>{' '}
@@ -424,7 +425,7 @@ export default function CreativeStudioPage() {
 
                 {targetProduct && <div className="rounded-lg border bg-muted/20 p-3 space-y-2"><h3 className="font-semibold text-sm">Cross-sell context · {targetProduct.displayName}</h3><p className="text-xs text-muted-foreground">Separate product knowledge included in generation. No bundled price or eligibility is assumed.</p><Textarea readOnly rows={4} value={targetFacts || 'No target product knowledge available. Add verified facts before generating.'}/></div>}
                 <div className="space-y-1.5">
-                  <Label>Campaign / Message Goal</Label>
+                  <Label>Specific campaign / content goal</Label>
                   <Input
                     required
                     value={goal}
@@ -439,7 +440,7 @@ export default function CreativeStudioPage() {
                     rows={6}
                     value={approvedFacts}
                     onChange={(e) => setApprovedFacts(e.target.value)}
-                    placeholder="Approved benefits, pricing rules, and disclaimers..."
+                    placeholder="Automatically populated from the selected product catalogue and Knowledge Base. Review and add approved campaign facts, pricing rules, offers and disclaimers..."
                   />
                 </div>
 
@@ -462,8 +463,8 @@ export default function CreativeStudioPage() {
             <CardHeader>
               <div className="flex items-center justify-between">
                 <div>
-                  <CardTitle>Visual & Mailer Preview</CardTitle>
-                  <CardDescription>Export PNG card or responsive HTML email.</CardDescription>
+                  <CardTitle>Content, Copy & Asset Preview</CardTitle>
+                  <CardDescription>Review structured copy, long-form content, scripts, visual briefs and exportable branded assets.</CardDescription>
                 </div>
                 {selectedAsset && (
                   <Badge variant={selectedAsset.status === 'approved' ? 'default' : 'secondary'}>
@@ -508,14 +509,21 @@ export default function CreativeStudioPage() {
                     </div>
                   )}
 
-                  <div className="rounded-lg border p-4 space-y-3"><h3 className="font-semibold">Customer-facing message · {selectedAsset.channel}</h3><p className="whitespace-pre-wrap text-sm leading-relaxed">{selectedAsset.copy_json.emailBody}</p><Button type="button" variant="outline" size="sm" disabled={selectedAsset.status!=='approved'} onClick={()=>void navigator.clipboard.writeText(selectedAsset.copy_json.emailBody).then(()=>toast({title:'Message copied'})).catch(()=>toast({variant:'destructive',title:'Clipboard unavailable'}))}>Copy approved message</Button></div>
+                  <div className="rounded-lg border p-4 space-y-3"><h3 className="font-semibold">Primary copy · {selectedAsset.channel}</h3><p className="whitespace-pre-wrap text-sm leading-relaxed">{selectedAsset.copy_json.primaryText || selectedAsset.copy_json.caption || selectedAsset.copy_json.emailBody}</p>{selectedAsset.copy_json.caption && <div><h4 className="text-sm font-medium">Caption</h4><p className="whitespace-pre-wrap text-sm">{selectedAsset.copy_json.caption}</p></div>}{selectedAsset.copy_json.hashtags?.length ? <p className="text-sm text-primary">{selectedAsset.copy_json.hashtags.map(tag=>tag.startsWith('#')?tag:'#'+tag).join(' ')}</p> : null}<Button type="button" variant="outline" size="sm" onClick={()=>void navigator.clipboard.writeText(selectedAsset.copy_json.primaryText || selectedAsset.copy_json.caption || selectedAsset.copy_json.emailBody).then(()=>toast({title:'Copy copied'})).catch(()=>toast({variant:'destructive',title:'Clipboard unavailable'}))}>Copy primary copy</Button></div>
+                  {selectedAsset.copy_json.longFormCopy && <div className="rounded-lg border p-4 space-y-2"><h3 className="font-semibold">Long-form content</h3><p className="whitespace-pre-wrap text-sm leading-relaxed">{selectedAsset.copy_json.longFormCopy}</p><Button type="button" variant="outline" size="sm" onClick={()=>void navigator.clipboard.writeText(selectedAsset.copy_json.longFormCopy||'').then(()=>toast({title:'Article / content copied'}))}>Copy long-form content</Button></div>}
+                  {selectedAsset.copy_json.sections?.length ? <div className="rounded-lg border p-4 space-y-3"><h3 className="font-semibold">Structured sections / carousel cards</h3>{selectedAsset.copy_json.sections.map((section,i)=><div key={i} className="border-b pb-2 last:border-0"><h4 className="font-medium">{section.heading}</h4><p className="whitespace-pre-wrap text-sm text-muted-foreground">{section.body}</p></div>)}</div> : null}
+                  {selectedAsset.copy_json.script && <div className="rounded-lg border p-4 space-y-2"><h3 className="font-semibold">Production script</h3><p className="whitespace-pre-wrap text-sm leading-relaxed">{selectedAsset.copy_json.script}</p><Button type="button" variant="outline" size="sm" onClick={()=>void navigator.clipboard.writeText(selectedAsset.copy_json.script||'').then(()=>toast({title:'Script copied'}))}>Copy script</Button></div>}
+                  {selectedAsset.copy_json.variants?.length ? <div className="rounded-lg border p-4 space-y-3"><h3 className="font-semibold">Creative / copy variants</h3>{selectedAsset.copy_json.variants.map((variant,i)=><div key={i} className="border-b pb-2 last:border-0"><h4 className="font-medium">{variant.label}</h4><p className="whitespace-pre-wrap text-sm">{variant.copy}</p></div>)}</div> : null}
+                  {selectedAsset.copy_json.imagePrompt && <div className="rounded-lg border p-4 space-y-2"><h3 className="font-semibold">Visual-generation brief</h3><p className="whitespace-pre-wrap text-sm">{selectedAsset.copy_json.imagePrompt}</p><p className="text-xs text-muted-foreground">This is a visual prompt for image generation. The PNG export above is a branded, text-led layout; it is not represented as an AI-generated photograph or illustration.</p><Button type="button" variant="outline" size="sm" onClick={()=>void navigator.clipboard.writeText(selectedAsset.copy_json.imagePrompt||'').then(()=>toast({title:'Visual prompt copied'}))}>Copy visual prompt</Button></div>}
+                  {(selectedAsset.copy_json.seoTitle || selectedAsset.copy_json.metaDescription || selectedAsset.copy_json.keywords?.length) ? <div className="rounded-lg border p-4 space-y-2"><h3 className="font-semibold">SEO metadata</h3>{selectedAsset.copy_json.seoTitle&&<p className="text-sm"><strong>Title:</strong> {selectedAsset.copy_json.seoTitle}</p>}{selectedAsset.copy_json.metaDescription&&<p className="text-sm"><strong>Description:</strong> {selectedAsset.copy_json.metaDescription}</p>}{selectedAsset.copy_json.keywords?.length&&<p className="text-sm"><strong>Keywords:</strong> {selectedAsset.copy_json.keywords.join(', ')}</p>}</div> : null}
+                  {selectedAsset.copy_json.productionNotes?.length ? <div className="rounded-lg border p-4 space-y-2"><h3 className="font-semibold">Production notes</h3><ul className="list-disc pl-5 text-sm">{selectedAsset.copy_json.productionNotes.map((note,i)=><li key={i}>{note}</li>)}</ul></div> : null}
                   <div className="flex flex-wrap gap-2">
                     <Button type="button" variant="outline" size="sm" onClick={handleDownloadPng}>
                       <Download className="mr-1.5 h-4 w-4" /> Export PNG
                     </Button>
-                    <Button type="button" variant="outline" size="sm" onClick={handleDownloadHtml}>
-                      <Code className="mr-1.5 h-4 w-4" /> Export HTML Mailer
-                    </Button>
+                    {selectedAsset.html_content && <Button type="button" variant="outline" size="sm" onClick={handleDownloadHtml}>
+                      <Code className="mr-1.5 h-4 w-4" /> Export HTML
+                    </Button>}
                     <Button
                       type="button"
                       size="sm"
