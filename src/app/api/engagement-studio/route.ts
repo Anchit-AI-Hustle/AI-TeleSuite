@@ -6,6 +6,7 @@ import { ai } from '@/ai/genkit';
 import { AI_MODELS } from '@/ai/config/models';
 import { rateLimiter, RATE_LIMITS } from '@/lib/rate-limiter';
 import { CHANNEL_BRIEFS, reviewChannelAsset } from '@/lib/creative-channel-contract';
+import { resolveCreativeDestination, selectVerifiedCrossSellBenefits } from '@/lib/creative-asset-validation';
 import {
   computeChannelContract,
   evaluateOutreachEligibility,
@@ -41,7 +42,14 @@ const input = z.object({
       try { const u = new URL(v); return u.protocol === 'https:' && !u.username && !u.password; }
       catch { return false; }
     }),
-  ]),
+  ]).default(''),
+  primaryUrl: z.string().max(500).default(''),
+  crossSellProduct: z.string().trim().max(100).default(''),
+  crossSellName: z.string().trim().max(120).default(''),
+  crossSellFacts: z.string().max(30000).default(''),
+  crossSellUrl: z.string().max(500).default(''),
+  primaryBenefits: z.array(z.string().trim().min(1).max(200)).max(30).default([]),
+  crossSellBenefits: z.array(z.string().trim().min(1).max(200)).max(30).default([]),
 });
 
 const json = (data: unknown, status = 200) =>
@@ -61,7 +69,7 @@ export async function GET(req: NextRequest) {
   try {
     const q = await db();
     return json({
-      drafts: await q`select d.id,d.lead_id,d.product,d.channel,d.purpose,d.language,d.content,d.approved_url,d.status,d.created_at,l.name,l.consent from ats_engagement_drafts d join ats_crm_leads l on l.id=d.lead_id and l.owner_id=d.owner_id where d.owner_id=${id} order by d.created_at desc limit 200`,
+      drafts: await q`select d.id,d.lead_id,d.product,d.channel,d.purpose,d.language,d.content,d.approved_url,d.cross_sell_product,d.cross_sell_name,d.status,d.created_at,l.name,l.consent from ats_engagement_drafts d join ats_crm_leads l on l.id=d.lead_id and l.owner_id=d.owner_id where d.owner_id=${id} order by d.created_at desc limit 200`,
     });
   } catch {
     return json({ error: 'CRM or draft database unavailable. Open Revenue CRM first.' }, 503);
@@ -91,12 +99,53 @@ export async function POST(req: NextRequest) {
       profile: { consent: Boolean(l.consent), stage: String(l.stage ?? '') },
       enforceCallingWindow: false,
     });
-    if (!eligibility.allowed) {
-      return json({ error: eligibility.reasons.join(' ') }, 403);
+    if (!eligibility.allowed) return json({ error: eligibility.reasons.join(' ') }, 403);
+
+    const isCrossSell = v.purpose === 'cross-sell';
+    const targetProduct = v.crossSellProduct.trim();
+    if (isCrossSell && !targetProduct) return json({ error: 'Select a secondary product for this cross-sell message.' }, 400);
+    if (!isCrossSell && targetProduct) return json({ error: 'Select the cross-sell purpose before adding a secondary product.' }, 400);
+    if (isCrossSell && (!v.crossSellName || targetProduct === String(l.product) || !v.crossSellFacts.trim())) {
+      return json({ error: 'Cross-sell requires a different product and its own verified product facts.' }, 400);
     }
+
+    let primaryBenefit = '';
+    let secondaryBenefit = '';
+    let approvedDestination = '';
+    if (isCrossSell) {
+      const benefits = selectVerifiedCrossSellBenefits({
+        primaryFacts: v.approvedFacts,
+        secondaryFacts: v.crossSellFacts,
+        primaryBenefits: v.primaryBenefits,
+        secondaryBenefits: v.crossSellBenefits,
+      });
+      if (!benefits) {
+        return json({ error: 'Add at least one independently approved benefit to each product before generating a cross-sell message.' }, 422);
+      }
+      primaryBenefit = benefits.primary;
+      secondaryBenefit = benefits.secondary;
+      const destination = resolveCreativeDestination({
+        crossSell: true,
+        approvedUrl: v.approvedUrl,
+        primaryUrl: v.primaryUrl,
+        crossSellUrl: v.crossSellUrl,
+      });
+      if (!destination.ok) return json({ error: destination.error || 'Invalid cross-sell destination' }, 400);
+      approvedDestination = destination.url;
+    } else {
+      const destination = resolveCreativeDestination({
+        crossSell: false,
+        approvedUrl: v.approvedUrl,
+        primaryUrl: v.primaryUrl,
+      });
+      if (!destination.ok) return json({ error: destination.error || 'Invalid destination' }, 400);
+      approvedDestination = destination.url;
+    }
+
     if (!(await rateLimiter.checkDistributed({ identifier: 'engagement:' + id, ...RATE_LIMITS.MODERATE })).allowed) {
       return json({ error: 'Generation limit reached; try later' }, 429);
     }
+
     let result;
     try {
       result = await ai.generate<z.infer<typeof draft>>({
@@ -110,7 +159,14 @@ export async function POST(req: NextRequest) {
             language: v.language,
             conversation: v.conversation,
             approvedFacts: v.approvedFacts,
-            approvedUrl: v.approvedUrl,
+            approvedUrl: approvedDestination,
+            crossSellProduct: isCrossSell ? v.crossSellName : '',
+            crossSellFacts: isCrossSell ? v.crossSellFacts : '',
+            primaryBenefit,
+            secondaryBenefit,
+            instruction: isCrossSell
+              ? 'This is a genuine two-product cross-sell. Name both products, explain the primary benefit and the secondary benefit separately, make the secondary product an optional complementary choice, and use only the approved secondary-product URL. Do not imply a bundle, discount, eligibility or entitlement.'
+              : 'Single-product follow-up only. Do not introduce another product.',
           }),
         output: { format: 'json', schema: draft },
       });
@@ -120,25 +176,68 @@ export async function POST(req: NextRequest) {
         503
       );
     }
+
     const content = draft.parse(result.output);
-    const urls = content.body.match(/https?:\/\/[^\s<>]+/g) || [];
-    if (urls.some((u) => u !== v.approvedUrl)) {
+    if (isCrossSell) {
+      const normalize = (value: string) => value.normalize('NFKC').toLocaleLowerCase().replace(/\\s+/g, ' ').trim();
+      const primaryLine = String(l.product) + ': ' + primaryBenefit;
+      const secondaryLine = v.crossSellName + ': ' + secondaryBenefit;
+      for (const fact of [primaryLine, secondaryLine]) {
+        if (!normalize(content.body).includes(normalize(fact))) {
+          content.body = content.body.trim() + '\\n\\n' + fact;
+        }
+      }
+      if (!normalize(content.body).includes(normalize(v.crossSellName))) {
+        content.body = content.body.trim() + '\\n\\n' + v.crossSellName;
+      }
+      content.nextAction = 'Offer ' + v.crossSellName + ' as an optional complementary product using its verified destination.';
+    }
+
+    const urls = (content.body.match(/https?:\\/\\/[^\\s<>]+/g) || []).map((u) => u.replace(/[),.;!?]+$/, ''));
+    if (urls.some((u) => u !== approvedDestination)) {
       return json(
-        { error: 'Generated draft contained an unapproved link. Regenerate with approved facts.' },
+        { error: 'Generated draft contained a destination that does not match the approved product URL.' },
         422
       );
     }
-    const review=reviewChannelAsset({channel:v.channel,body:content.body,subject:content.subject,destination:v.approvedUrl});
-    if(review.blocking.length)return json({error:review.blocking.join(' ')},422);
+    const review = reviewChannelAsset({
+      channel: v.channel,
+      body: content.body,
+      subject: content.subject,
+      destination: approvedDestination,
+      allowedUrls: approvedDestination ? [approvedDestination] : [],
+    });
+    if (review.blocking.length) return json({ error: review.blocking.join(' ') }, 422);
     const channelMeta = computeChannelContract({
       channel: v.channel,
       subject: content.subject,
       body: content.body,
     });
-    const rows = await q`insert into ats_engagement_drafts(owner_id,lead_id,product,channel,purpose,language,content,approved_url) select ${id},id,product,${v.channel},${v.purpose},${v.language},${JSON.stringify(content)}::jsonb,${v.approvedUrl} from ats_crm_leads where owner_id=${id} and id=${v.leadId} and archived_at is null and consent and stage<>'opted-out' returning id`;
+    const rows = await q`
+      insert into ats_engagement_drafts(
+        owner_id,lead_id,product,channel,purpose,language,content,approved_url,
+        cross_sell_product,cross_sell_name,cross_sell_url,primary_url,primary_benefit,secondary_benefit
+      )
+      select ${id},id,product,${v.channel},${v.purpose},${v.language},
+        ${JSON.stringify(content)}::jsonb,${approvedDestination},
+        ${targetProduct},${isCrossSell ? v.crossSellName : ''},
+        ${isCrossSell ? v.crossSellUrl : ''},${v.primaryUrl},${primaryBenefit},${secondaryBenefit}
+      from ats_crm_leads
+      where owner_id=${id} and id=${v.leadId} and archived_at is null and consent and stage<>'opted-out'
+      returning id
+    `;
     if (!rows.length) return json({ error: 'Contact consent changed; draft not saved' }, 409);
-    return json({ id: rows[0].id, content, channelMeta, review }, 201);
-  } catch {
+    return json({
+      id: rows[0].id,
+      content,
+      approvedUrl: approvedDestination,
+      crossSellProduct: isCrossSell ? targetProduct : '',
+      crossSellName: isCrossSell ? v.crossSellName : '',
+      channelMeta,
+      review,
+    }, 201);
+  } catch (err) {
+    console.error('POST /api/engagement-studio failed:', err instanceof Error ? err.message : err);
     return json({ error: 'Could not save engagement draft' }, 503);
   }
 }
@@ -168,21 +267,51 @@ export async function PATCH(req: NextRequest) {
   if (v.status === 'approved' && v.content.missingFacts.length) {
     return json({ error: 'Resolve missing facts before approving' }, 400);
   }
-  const review = reviewChannelAsset({
-    channel: v.channel,
-    body: v.content.body,
-    subject: v.content.subject,
-    destination: v.approvedUrl,
-    allowedUrls: v.approvedUrl ? [v.approvedUrl] : [],
-  });
-  if (review.blocking.length) return json({ error: review.blocking.join(' ') }, 422);
   try {
     const q = await db();
+    const contextRows = await q`
+      select cross_sell_product,cross_sell_name,cross_sell_url,primary_url,primary_benefit,secondary_benefit
+      from ats_engagement_drafts
+      where owner_id=${id} and id=${v.id} and channel=${v.channel}
+      limit 1
+    `;
+    if (!contextRows.length) return json({ error: 'Draft not found' }, 404);
+    const context = contextRows[0];
+    const isCrossSell = Boolean(context.cross_sell_product);
+    const destination = resolveCreativeDestination({
+      crossSell: isCrossSell,
+      approvedUrl: v.approvedUrl,
+      primaryUrl: String(context.primary_url || ''),
+      crossSellUrl: String(context.cross_sell_url || ''),
+    });
+    if (!destination.ok) return json({ error: destination.error || 'Invalid destination' }, 422);
+
+    if (isCrossSell) {
+      const normalize = (value: string) => value.normalize('NFKC').toLocaleLowerCase().replace(/\\s+/g, ' ').trim();
+      const required = [
+        String(context.cross_sell_name || ''),
+        String(context.primary_benefit || ''),
+        String(context.secondary_benefit || ''),
+      ].filter(Boolean);
+      if (required.length !== 3 || required.some((fact) => !normalize(v.content.body).includes(normalize(fact)))) {
+        return json({ error: 'This cross-sell draft must retain both product names and each product’s approved benefit before approval.' }, 422);
+      }
+    }
+
+    const review = reviewChannelAsset({
+      channel: v.channel,
+      body: v.content.body,
+      subject: v.content.subject,
+      destination: destination.url,
+      allowedUrls: destination.url ? [destination.url] : [],
+    });
+    if (review.blocking.length) return json({ error: review.blocking.join(' ') }, 422);
+
     const rows = await q`
       with updated as (
         update ats_engagement_drafts d
         set content=${JSON.stringify(v.content)}::jsonb,
-            approved_url=${v.approvedUrl},
+            approved_url=${destination.url},
             status=${v.status},
             updated_at=now()
         from ats_crm_leads l
