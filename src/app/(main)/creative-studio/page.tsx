@@ -127,7 +127,7 @@ export default function CreativeStudioPage() {
   const [language,setLanguage]=useState('English');
   const [approvedUrl,setApprovedUrl]=useState('');
   const [leadId,setLeadId]=useState('');
-  const [leads,setLeads]=useState<Array<{id:string;name:string;product:string;notes?:string;consent:boolean}>>([]);
+  const [leads,setLeads]=useState<Array<{id:string;name:string;product:string;notes?:string;consent:boolean;details?:{cohort?:string;profession?:string;designation?:string;industry?:string;customerType?:string}}>>([]);
   useEffect(()=>{let active=true;fetch('/api/revenue-crm',{cache:'no-store'}).then(async r=>{if(r.ok){const b=await r.json();if(active)setLeads(Array.isArray(b.leads)?b.leads:[])}}).catch(()=>{});return()=>{active=false}},[]);
   const [crossSellProduct, setCrossSellProduct] = useState<string>('none');
   const [approvedFacts, setApprovedFacts] = useState('');
@@ -167,7 +167,12 @@ export default function CreativeStudioPage() {
         : '';
       const description = activeProduct.description ? `Product description (verify claims against approved source):\n${activeProduct.description}\n\n` : '';
       const cohorts = activeProduct.customerCohorts?.length ? `Configured customer cohorts:\n- ${activeProduct.customerCohorts.join('\n- ')}\n\n` : '';
-      setApprovedFacts(`${description}${benefits}${cohorts}${ctx}`);
+      const plans = activeProduct.salesPlans?.length ? `Configured plans:\n- ${activeProduct.salesPlans.join('\n- ')}\n\n` : '';
+      const specialPlans = activeProduct.specialPlanConfigurations?.length ? `Special plan configurations:\n- ${activeProduct.specialPlanConfigurations.join('\n- ')}\n\n` : '';
+      const offers = activeProduct.eligibleOffers?.length ? `Configured offer rules (eligibility must be checked; do not assume customer qualification):\n${JSON.stringify(activeProduct.eligibleOffers,null,2)}\n\n` : '';
+      const crossSellTargets = activeProduct.crossSellTargets?.length ? `Configured cross-sell targets:\n${JSON.stringify(activeProduct.crossSellTargets,null,2)}\n\n` : '';
+      const brand = `Brand identity: ${activeProduct.brandName || activeProduct.displayName}; URL: ${activeProduct.brandUrl || 'not configured'}; tone: ${activeProduct.brandIdentity?.tone || 'not configured'}\n\n`;
+      setApprovedFacts(`${brand}${description}${benefits}${plans}${specialPlans}${offers}${crossSellTargets}${cohorts}${ctx}`);
       if (!audience || audience === 'All eligible audiences') setAudience(activeProduct.customerCohorts?.[0] || 'All eligible audiences');
     }
   }, [activeProduct, kbFiles, audience]);
@@ -368,7 +373,7 @@ export default function CreativeStudioPage() {
                 <div className="rounded-lg border bg-muted/20 p-4 space-y-3">
                   <h3 className="font-semibold">Campaign, audience & context</h3>
                   <Label>CRM customer (optional personalisation)</Label>
-                  <Select value={leadId||'none'} onValueChange={v=>{setLeadId(v==='none'?'':v);const lead=leads.find(l=>l.id===v);setConversation(lead?.notes||'');}}>
+                  <Select value={leadId||'none'} onValueChange={v=>{setLeadId(v==='none'?'':v);const lead=leads.find(l=>l.id===v);setConversation(lead?.notes||'');if(lead?.details){const profile=[lead.details.cohort,lead.details.customerType,lead.details.profession,lead.details.designation,lead.details.industry].filter(Boolean).join(' · ');if(profile)setAudience(profile);}}}>
                     <SelectTrigger><SelectValue placeholder="Select customer"/></SelectTrigger>
                     <SelectContent><SelectItem value="none">No individual customer · reusable asset</SelectItem>{leads.filter(l=>l.product===activeProduct?.name).map(l=><SelectItem key={l.id} value={l.id}>{l.name}{l.consent?'':' · consent not granted'}</SelectItem>)}</SelectContent>
                   </Select>
