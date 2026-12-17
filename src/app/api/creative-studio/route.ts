@@ -342,8 +342,14 @@ Return only schema-conforming JSON. Keep every field specific to the selected as
     if (['email_sequence','drip_campaign','welcome_series'].includes(v.templateType) && (copy.sections?.length || 0) < 2) {
       return reply({error:'A sequence must contain at least two distinct messages with their own purpose and content. Retry generation.'},422);
     }
-    if (v.templateType === 'campaign_pack' && ((copy.sections?.length || 0) < 4 || (copy.variants?.length || 0) < 3)) {
-      return reply({error:'An integrated campaign pack must contain multiple channel assets and at least three usable copy variants. Retry generation.'},422);
+    if (['email_sequence','welcome_series'].includes(v.templateType) && (v.channel !== 'email' || copy.sections?.some(section=>!section.subject?.trim() || !section.body.trim()))) {
+      return reply({error:'Each email in this sequence needs its own subject and complete message body. Select Email and retry.'},422);
+    }
+    if (v.templateType === 'drip_campaign' && copy.sections?.some(section=>!section.channel?.trim() || !section.timing?.trim() || !section.body.trim())) {
+      return reply({error:'Each nurture touchpoint needs its channel, timing and message body. Retry generation.'},422);
+    }
+    if (v.templateType === 'campaign_pack' && ((copy.sections?.length || 0) < 4 || (copy.variants?.length || 0) < 3 || copy.sections?.some(section=>!section.assetType?.trim() || !section.channel?.trim() || !section.body.trim()))) {
+      return reply({error:'An integrated campaign pack needs at least four channel-specific assets, each with asset type, channel and copy, plus three usable variants. Retry generation.'},422);
     }
     if (v.templateType === 'paid_ad' && (copy.variants?.length || 0) < 3) {
       return reply({error:'A paid advertising asset must include at least three distinct creative/copy variants. Retry generation.'},422);
