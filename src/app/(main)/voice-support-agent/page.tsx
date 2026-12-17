@@ -130,7 +130,7 @@ export default function VoiceSupportAgentPage() {
   const [currentWordIndex, setCurrentWordIndex] = useState(-1);
 
   const { toast } = useToast();
-  const { activities, logActivity, updateActivity } = useActivityLogger();
+  const { logActivity, updateActivity } = useActivityLogger();
   const { files: knowledgeBaseFiles } = useKnowledgeBase();
   const { availableProducts, getProductByName } = useProductContext();
   const conversationEndRef = useRef<null | HTMLDivElement>(null);
@@ -792,27 +792,24 @@ export default function VoiceSupportAgentPage() {
     }
   }
 
-  const handleReset = () => {
-    if (currentActivityId.current && callStateRef.current !== 'CONFIGURING' && callStateRef.current !== 'ENDED') {
-      const existingActivity = activities.find(a => a.id === currentActivityId.current);
-      if(existingActivity) {
-          updateActivity(currentActivityId.current, {
-              ...(typeof existingActivity.details === 'object' && existingActivity.details !== null ? existingActivity.details : {}),
-              status: 'Completed (Reset)',
-              fullTranscriptText: conversationLog.map(t => `${mapSpeakerToRole(t.speaker)}: ${t.text}`).join('\n'),
-              fullConversation: conversationLog
-          });
-      }
-      toast({ title: 'Interaction Logged', description: 'The previous session was logged before resetting.' });
+  const handleReset = async () => {
+    // Use the same finalization and persistence path as End Interaction.
+    if (callStateRef.current !== 'CONFIGURING' && callStateRef.current !== 'ENDED') {
+      await handleEndInteraction('Completed');
     }
+    cancelAudio();
+    stopRecording();
+    if (supportsMediaRecorder) await stopRecordingGraph().catch(() => {});
     setCallState("CONFIGURING");
     currentActivityId.current = null;
     setConversationLog([]);
     setError(null);
     setFinalCallArtifacts(null);
     setCurrentTranscription("");
+    setCurrentRecordingDataUri(null);
+    setRecordingScope('full');
+    recordingScopeRef.current = 'full';
     endingRef.current = false;
-    cancelAudio();
   };
 
   const getCallStatusBadge = () => {
