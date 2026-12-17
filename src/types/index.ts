@@ -615,6 +615,9 @@ export interface VoiceSupportAgentActivityDetails {
   fullTranscriptText?: string;
   fullConversation?: ConversationTurn[];
   fullCallAudioDataUri?: string;
+  recordingId?: string;
+  recordingMimeType?: string;
+  recordingByteSize?: number;
   recordingScope?: 'full' | 'customer_mic_only';
   finalScore?: Partial<ScoreCallOutput>;
   review?: import('../lib/transcript/voice-call-review').VoiceCallReview;

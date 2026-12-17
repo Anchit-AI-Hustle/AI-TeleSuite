@@ -33,6 +33,7 @@ interface CreativeCopy {
   crossSellName?: string;
   destinationUrl?: string;
   generationContext?: {primaryColor?:string;accentColor?:string};
+  channelReview?: {version?:string;channel?:string;blocking?:string[];warnings?:string[];sms?:unknown};
 }
 
 interface CreativeAsset {
@@ -443,7 +444,7 @@ export default function CreativeStudioPage() {
                     <div className="rounded-md border border-sky-300 bg-sky-50 p-3 text-xs text-sky-900 space-y-1">
                       <p className="font-semibold">Channel-specific production checks</p>
                       <ul className="list-disc pl-4 space-y-0.5">
-                        {selectedAsset.copy_json.channelReview.warnings.map((warning: string, i: number) => (
+                        {selectedAsset.copy_json.channelReview?.warnings?.map((warning: string, i: number) => (
                           <li key={i}>{warning}</li>
                         ))}
                       </ul>

@@ -103,7 +103,9 @@ export const ActivityLogProvider = ({ children }: { children: ReactNode }) => {
     const persist = useCallback((entry:ActivityLogEntry) => {
       const previous=writes.current.get(entry.id)||Promise.resolve();
       const next=previous.catch(()=>{}).then(async()=>{
-        const details = { ...entry.details } as Record<string, unknown>;
+        const details: Record<string, unknown> = entry.details && typeof entry.details === 'object'
+          ? { ...(entry.details as Record<string, unknown>) }
+          : {};
         const audio = typeof details.fullCallAudioDataUri === 'string' ? details.fullCallAudioDataUri : '';
         const fingerprint = audio ? audio.length + ':' + audio.slice(0,80) + ':' + audio.slice(-80) : '';
         const uploadAudio = Boolean(audio) && recordingFingerprints.current.get(entry.id) !== fingerprint;
