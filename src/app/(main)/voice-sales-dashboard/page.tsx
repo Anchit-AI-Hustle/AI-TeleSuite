@@ -336,7 +336,7 @@ export default function VoiceSalesDashboardPage() {
           Cohort: item.details.input.customerCohort || 'N/A',
           OverallScore: scoreOutput?.overallScore !== undefined ? scoreOutput.overallScore.toFixed(1) : 'N/A',
           CallCategory: scoreOutput ? scoreOutput.callCategorisation : 'N/A',
-          Recording: item.details.fullCallAudioDataUri
+          Recording: (item.details.fullCallAudioDataUri || item.details.recordingId)
             ? (item.details.recordingScope === 'customer_mic_only' ? 'Partial (Mic Only)' : 'Available')
             : 'N/A',
           Error: item.details.error || '',
@@ -464,7 +464,7 @@ export default function VoiceSalesDashboardPage() {
                                   )}
                                 </TableCell>
                                 <TableCell className="text-center">
-                                    {item.details.fullCallAudioDataUri ? (
+                                    {(item.details.fullCallAudioDataUri || item.details.recordingId) ? (
                                         <Badge variant="secondary" className="text-xs bg-blue-100 text-blue-700">
                                             <CheckCircle className="mr-1 h-3 w-3" /> Available
                                         </Badge>
@@ -476,7 +476,7 @@ export default function VoiceSalesDashboardPage() {
                                 {item.details.error ? <Badge variant="destructive" className="text-xs">Error</Badge> : <Badge variant="secondary" className="text-xs bg-green-100 text-green-700">Completed</Badge>}
                                 </TableCell>
                                 <TableCell className="text-right space-x-1">
-                                    {item.details.fullCallAudioDataUri && (
+                                    {(item.details.fullCallAudioDataUri || item.details.recordingId) && (
                                         <Button variant="ghost" size="icon" onClick={() => handlePlayAudio(item)} className='h-8 w-8' title={currentlyPlayingId === item.id ? "Pause" : "Play"}>
                                             {currentlyPlayingId === item.id ? <PauseCircle className="h-4 w-4"/> : <PlayCircle className="h-4 w-4"/>}
                                         </Button>
