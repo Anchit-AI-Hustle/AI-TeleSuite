@@ -222,13 +222,17 @@ export async function POST(req: NextRequest) {
       subject: content.subject,
       body: content.body,
     });
+    const enrichedContent = {
+      ...content,
+      channelReview: { version: review.version, warnings: review.warnings, metrics: channelMeta },
+    };
     const rows = await q`
       insert into ats_engagement_drafts(
         owner_id,lead_id,product,channel,purpose,language,content,approved_url,
         cross_sell_product,cross_sell_name,primary_name,cross_sell_url,primary_url,primary_benefit,secondary_benefit
       )
       select ${id},id,product,${v.channel},${v.purpose},${v.language},
-        ${JSON.stringify(content)}::jsonb,${approvedDestination},
+        ${JSON.stringify(enrichedContent)}::jsonb,${approvedDestination},
         ${targetProduct},${isCrossSell ? v.crossSellName : ''},${primaryName},
         ${isCrossSell ? v.crossSellUrl : ''},${v.primaryUrl},${primaryBenefit},${secondaryBenefit}
       from ats_crm_leads
@@ -238,7 +242,7 @@ export async function POST(req: NextRequest) {
     if (!rows.length) return json({ error: 'Contact consent changed; draft not saved' }, 409);
     return json({
       id: rows[0].id,
-      content,
+      content: enrichedContent,
       approvedUrl: approvedDestination,
       crossSellProduct: isCrossSell ? targetProduct : '',
       crossSellName: isCrossSell ? v.crossSellName : '',
@@ -319,11 +323,16 @@ export async function PATCH(req: NextRequest) {
       allowedUrls: destination.url ? [destination.url] : [],
     });
     if (review.blocking.length) return json({ error: review.blocking.join(' ') }, 422);
+    const channelMeta = computeChannelContract({ channel: v.channel, subject: v.content.subject, body: v.content.body });
+    const enrichedContent = {
+      ...v.content,
+      channelReview: { version: review.version, warnings: review.warnings, metrics: channelMeta },
+    };
 
     const rows = await q`
       with updated as (
         update ats_engagement_drafts d
-        set content=${JSON.stringify(v.content)}::jsonb,
+        set content=${JSON.stringify(enrichedContent)}::jsonb,
             approved_url=${destination.url},
             status=${v.status},
             updated_at=now()
@@ -350,12 +359,7 @@ export async function PATCH(req: NextRequest) {
       select id,lead_id,channel from updated
     `;
     if (!rows.length) return json({ error: 'Draft not found, contact archived, or consent revoked' }, 409);
-    const channelMeta = computeChannelContract({
-      channel: v.channel,
-      subject: v.content.subject,
-      body: v.content.body,
-    });
-    return json({ ok: true, channelMeta, review });
+    return json({ ok: true, status: v.status, content: enrichedContent, channelMeta, review });
   } catch (err) {
     console.error('PATCH /api/engagement-studio failed:', err instanceof Error ? err.message : err);
     return json({ error: 'Draft update failed' }, 503);
