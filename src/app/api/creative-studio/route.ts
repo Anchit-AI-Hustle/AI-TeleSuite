@@ -100,7 +100,7 @@ function buildResponsiveEmailHtml(params: {
         <table role="presentation" width="600" cellspacing="0" cellpadding="0" bgcolor="#ffffff" style="max-width:600px;width:100%;background:#ffffff;border-radius:12px;overflow:hidden;border:1px solid #e2e8f0;">
           <tr>
             <td bgcolor="${esc(params.primaryColor)}" style="background:${esc(params.primaryColor)};padding:28px 32px;color:#ffffff;">
-              <div style="font-size:12px;letter-spacing:0.08em;text-transform:uppercase;opacity:0.9;margin-bottom:8px;">${esc(params.brandName || 'AI TeleSuite')}${params.crossSellName ? ' × ' + esc(params.crossSellName) : ''}</div>
+              <div style="font-size:12px;letter-spacing:0.08em;text-transform:uppercase;opacity:0.9;margin-bottom:8px;">${esc(params.brandName || 'AI TeleSuite')}${params.crossSellName ? ' <span style="display:inline-block;margin-left:8px;padding:3px 8px;border-radius:999px;background:'+esc(params.crossSellColor || params.primaryColor)+';color:#ffffff;">× '+esc(params.crossSellName)+'</span>' : ''}</div>
               <h1 style="margin:0;font-size:24px;line-height:1.25;font-weight:700;">${esc(params.copy.headline)}</h1>
               <p style="margin:10px 0 0;font-size:15px;line-height:1.5;opacity:0.95;">${esc(params.copy.subheadline)}</p>
             </td>
