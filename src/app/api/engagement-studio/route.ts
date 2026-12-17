@@ -179,21 +179,21 @@ export async function POST(req: NextRequest) {
 
     const content = draft.parse(result.output);
     if (isCrossSell) {
-      const normalize = (value: string) => value.normalize('NFKC').toLocaleLowerCase().replace(/\\s+/g, ' ').trim();
+      const normalize = (value: string) => value.normalize('NFKC').toLocaleLowerCase().replace(/\s+/g, ' ').trim();
       const primaryLine = String(l.product) + ': ' + primaryBenefit;
       const secondaryLine = v.crossSellName + ': ' + secondaryBenefit;
       for (const fact of [primaryLine, secondaryLine]) {
         if (!normalize(content.body).includes(normalize(fact))) {
-          content.body = content.body.trim() + '\\n\\n' + fact;
+          content.body = content.body.trim() + '\n\n' + fact;
         }
       }
       if (!normalize(content.body).includes(normalize(v.crossSellName))) {
-        content.body = content.body.trim() + '\\n\\n' + v.crossSellName;
+        content.body = content.body.trim() + '\n\n' + v.crossSellName;
       }
       content.nextAction = 'Offer ' + v.crossSellName + ' as an optional complementary product using its verified destination.';
     }
 
-    const urls = (content.body.match(/https?:\\/\\/[^\\s<>]+/g) || []).map((u) => u.replace(/[),.;!?]+$/, ''));
+    const urls = (content.body.match(/https?:\/\/[^\s<>]+/g) || []).map((u) => u.replace(/[),.;!?]+$/, ''));
     if (urls.some((u) => u !== approvedDestination)) {
       return json(
         { error: 'Generated draft contained a destination that does not match the approved product URL.' },
@@ -287,7 +287,7 @@ export async function PATCH(req: NextRequest) {
     if (!destination.ok) return json({ error: destination.error || 'Invalid destination' }, 422);
 
     if (isCrossSell) {
-      const normalize = (value: string) => value.normalize('NFKC').toLocaleLowerCase().replace(/\\s+/g, ' ').trim();
+      const normalize = (value: string) => value.normalize('NFKC').toLocaleLowerCase().replace(/\s+/g, ' ').trim();
       const required = [
         String(context.cross_sell_name || ''),
         String(context.primary_benefit || ''),
