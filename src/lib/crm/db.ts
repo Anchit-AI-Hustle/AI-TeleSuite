@@ -198,6 +198,22 @@ async function initializeCrmDb(url: string): Promise<NeonQueryFn> {
     updated_at timestamptz not null default now()
   )`,
 
+    q`create table if not exists ats_engagement_drafts (
+    id uuid primary key default gen_random_uuid(),
+    owner_id uuid not null,
+    lead_id uuid not null,
+    product text not null,
+    channel text not null,
+    purpose text not null,
+    language text not null,
+    content jsonb not null,
+    approved_url text not null default '',
+    status text not null default 'draft',
+    created_at timestamptz not null default now(),
+    updated_at timestamptz not null default now()
+  )`,
+    q`alter table ats_engagement_drafts add column if not exists approved_url text not null default ''`,
+
     q`create table if not exists ats_dialer_configs (
     id uuid primary key default gen_random_uuid(),
     owner_id uuid not null,
@@ -341,12 +357,13 @@ async function initializeCrmDb(url: string): Promise<NeonQueryFn> {
     applied_at timestamptz not null default now()
   )`,
 
-    q`insert into schema_migrations (version) values ('0001_crm_dialer_kb_schema'), ('0002_activity_logs_and_rbac'), ('0003_campaigns_and_comm_ledger'), ('0004_crm_db_links'), ('0005_engagement_ledger_compatibility') on conflict (version) do nothing`,
+    q`insert into schema_migrations (version) values ('0001_crm_dialer_kb_schema'), ('0002_activity_logs_and_rbac'), ('0003_campaigns_and_comm_ledger'), ('0004_crm_db_links'), ('0005_engagement_ledger_compatibility'), ('0006_engagement_drafts') on conflict (version) do nothing`,
 
     q`create index if not exists ats_crm_leads_owner_updated_idx on ats_crm_leads(owner_id, updated_at desc)`,
     q`create index if not exists ats_crm_events_owner_lead_created_idx on ats_crm_events(owner_id, lead_id, created_at desc)`,
     q`create index if not exists ats_crm_tasks_owner_created_idx on ats_crm_tasks(owner_id, created_at desc)`,
     q`create index if not exists ats_automation_jobs_owner_created_idx on ats_automation_jobs(owner_id, created_at desc)`,
+    q`create index if not exists ats_engagement_drafts_owner_created_idx on ats_engagement_drafts(owner_id, created_at desc)`,
   ]);
   return q;
 }
