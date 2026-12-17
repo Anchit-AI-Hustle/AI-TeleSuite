@@ -109,7 +109,7 @@ const DEFAULT_CHANNEL_BY_ASSET: Record<string,string> = {
   youtube_script:'youtube',sales_call_script:'sales_call',objection_playbook:'sales_call',push_notification:'push',
   in_app_message:'in_app',product_comparison:'website',renewal_reminder:'email',brochure:'print',flyer:'print',
   poster:'print',press_release:'website',product_description:'website',campaign_pack:'internal',brand_story:'website',
-  case_study:'website',webinar_invite:'email',newsletter:'email',lead_magnet:'website',faq_article:'website',knowledge_article:'website',email_sequence:'email',drip_campaign:'internal',welcome_series:'email',abandoned_cart:'email',customer_support_reply:'email',sales_enablement_kit:'internal',agent_coaching:'internal',release_notes:'website',survey_invite:'email',feedback_request:'email',testimonial_request:'email',referral_program:'email',
+  case_study:'website',webinar_invite:'email',newsletter:'email',lead_magnet:'website',faq_article:'website',knowledge_article:'website',email_sequence:'email',drip_campaign:'internal',welcome_series:'email',abandoned_cart:'email',customer_support_reply:'email',sales_enablement_kit:'internal',agent_coaching:'internal',release_notes:'website',survey_invite:'email',feedback_request:'email',testimonial_request:'email',referral_program:'email',logo_concept:'internal',brand_identity_kit:'internal',moodboard:'internal',product_hero_image:'website',product_image_set:'website',thumbnail:'youtube',event_banner:'print',infographic:'internal',data_visualization:'internal',presentation_deck:'internal',media_kit:'internal',press_kit:'internal',
 };
 
 export default function CreativeStudioPage() {
