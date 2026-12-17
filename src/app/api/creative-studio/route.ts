@@ -59,7 +59,7 @@ const generateSchema = z.object({
     'video_script','reel_script','youtube_script','sales_call_script','objection_playbook',
     'push_notification','in_app_message','brochure','flyer','poster','press_release',
     'product_description','campaign_pack','brand_story','case_study','webinar_invite',
-    'newsletter','lead_magnet','faq_article','knowledge_article'
+    'newsletter','lead_magnet','faq_article','knowledge_article','email_sequence','drip_campaign','welcome_series','abandoned_cart','customer_support_reply','sales_enablement_kit','agent_coaching','release_notes','survey_invite','feedback_request','testimonial_request','referral_program'
   ]),
   channel: z.enum([
     'whatsapp','email','sms','instagram','facebook','linkedin','x','youtube',
