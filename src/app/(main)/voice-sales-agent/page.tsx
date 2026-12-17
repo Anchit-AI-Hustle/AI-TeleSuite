@@ -917,27 +917,22 @@ export default function VoiceSalesAgentPage() {
   }, [selectedVoiceId, toast]);
 
   const handleReset = useCallback(async () => {
-    if (currentActivityId.current && callStateRef.current !== 'CONFIGURING' && callStateRef.current !== 'ENDED') {
-        const finalConversation = Array.isArray(conversation) ? conversation : [];
-        const existingActivity = activities.find(a => a.id === currentActivityId.current);
-        if(existingActivity) {
-          updateActivity(currentActivityId.current, { ...(typeof existingActivity.details === 'object' && existingActivity.details !== null ? existingActivity.details : {}), status: 'Completed (Reset)', fullTranscriptText: finalConversation.map(t => `${mapSpeakerToRole(t.speaker)}: ${t.text}`).join('\n'), fullConversation: finalConversation });
-        }
-        toast({ title: 'Interaction Logged', description: 'The previous call was logged before resetting.' });
+    // End through the normal finalization path so the full recording and transcript
+    // are persisted before the form is cleared.
+    if (callStateRef.current !== 'CONFIGURING' && callStateRef.current !== 'ENDED') {
+      await handleEndInteraction('Completed');
     }
-    
-    // Complete cleanup of audio resources
-    cancelAudio(); 
+
+    cancelAudio();
     stopRecording();
     if (supportsMediaRecorder) {
       await stopRecordingGraph().catch(() => {});
     }
-    
-    // Reset all state
+
     setCallState("CONFIGURING");
-    setConversation([]); 
+    setConversation([]);
     setFinalCallArtifacts(null);
-    setError(null); 
+    setError(null);
     setCurrentTranscription("");
     setCurrentRecordingDataUri(null);
     setRecordingScope('full');
@@ -945,7 +940,7 @@ export default function VoiceSalesAgentPage() {
     isAutoEndingRef.current = false;
     setIsAutoEnding(false);
     currentActivityId.current = null;
-  }, [cancelAudio, conversation, updateActivity, toast, stopRecording, stopRecordingGraph, supportsMediaRecorder, activities]);
+  }, [handleEndInteraction, cancelAudio, stopRecording, stopRecordingGraph, supportsMediaRecorder]);
 
   useEffect(() => {
     if (conversationEndRef.current) {
