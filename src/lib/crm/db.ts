@@ -210,6 +210,7 @@ async function initializeCrmDb(url: string): Promise<NeonQueryFn> {
     approved_url text not null default '',
     cross_sell_product text not null default '',
     cross_sell_name text not null default '',
+    primary_name text not null default '',
     cross_sell_url text not null default '',
     primary_url text not null default '',
     primary_benefit text not null default '',
@@ -221,6 +222,7 @@ async function initializeCrmDb(url: string): Promise<NeonQueryFn> {
     q`alter table ats_engagement_drafts add column if not exists approved_url text not null default ''`,
     q`alter table ats_engagement_drafts add column if not exists cross_sell_product text not null default ''`,
     q`alter table ats_engagement_drafts add column if not exists cross_sell_name text not null default ''`,
+    q`alter table ats_engagement_drafts add column if not exists primary_name text not null default ''`,
     q`alter table ats_engagement_drafts add column if not exists cross_sell_url text not null default ''`,
     q`alter table ats_engagement_drafts add column if not exists primary_url text not null default ''`,
     q`alter table ats_engagement_drafts add column if not exists primary_benefit text not null default ''`,
@@ -369,7 +371,7 @@ async function initializeCrmDb(url: string): Promise<NeonQueryFn> {
     applied_at timestamptz not null default now()
   )`,
 
-    q`insert into schema_migrations (version) values ('0001_crm_dialer_kb_schema'), ('0002_activity_logs_and_rbac'), ('0003_campaigns_and_comm_ledger'), ('0004_crm_db_links'), ('0005_engagement_ledger_compatibility'), ('0006_engagement_drafts'), ('0007_engagement_cross_sell_context') on conflict (version) do nothing`,
+    q`insert into schema_migrations (version) values ('0001_crm_dialer_kb_schema'), ('0002_activity_logs_and_rbac'), ('0003_campaigns_and_comm_ledger'), ('0004_crm_db_links'), ('0005_engagement_ledger_compatibility'), ('0006_engagement_drafts'), ('0007_engagement_cross_sell_context'), ('0008_engagement_primary_display_name') on conflict (version) do nothing`,
 
     q`create index if not exists ats_crm_leads_owner_updated_idx on ats_crm_leads(owner_id, updated_at desc)`,
     q`create index if not exists ats_crm_events_owner_lead_created_idx on ats_crm_events(owner_id, lead_id, created_at desc)`,
