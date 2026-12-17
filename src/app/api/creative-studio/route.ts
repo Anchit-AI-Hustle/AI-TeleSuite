@@ -131,7 +131,19 @@ const ASSET_INSTRUCTIONS: Record<string,string> = {
   survey_invite: 'Create a concise survey invitation with honest purpose, estimated duration only if supplied, privacy statement only if verified and a clear survey link.',
   feedback_request: 'Create a respectful feedback request with specific context and simple action; do not imply incentives or benefits unless verified.',
   testimonial_request: 'Create a neutral request for honest customer feedback. Never draft a fabricated testimonial or imply the customer endorsed the product.',
-  referral_program: 'Create referral programme copy using only verified eligibility, rewards, terms and links. Mark every missing programme term before approval.'
+  referral_program: 'Create referral programme copy using only verified eligibility, rewards, terms and links. Mark every missing programme term before approval.',
+  logo_concept: 'Create three distinct logo/mark directions with brand rationale, symbolism, typography direction, lockup use cases, monochrome/reversed guidance and a precise image-generation prompt. Do not invent trademark availability.',
+  brand_identity_kit: 'Create a coherent brand identity guide with positioning, voice, colour roles, typography direction, logo usage, imagery principles, accessibility and examples. Use configured brand colours as source constraints.',
+  moodboard: 'Create a visual moodboard brief with 4–6 distinct visual directions, palette, typography, imagery, composition, texture, lighting and usage context. Each direction must be independently actionable.',
+  product_hero_image: 'Create a product hero image direction with product preservation requirements, setting, composition, camera angle, lighting, props, aspect ratio and negative constraints. Do not alter product facts or packaging.',
+  product_image_set: 'Create a product gallery plan with at least four distinct image shots, each with purpose, angle, setting, visual prompt, alt text and ecommerce placement. Preserve the actual product appearance.',
+  thumbnail: 'Create thumbnail concepts with a strong but accurate hook, focal subject, composition, contrast, safe text area, aspect ratio and multiple variants. Do not use misleading clickbait.',
+  event_banner: 'Create event banner copy and visual direction. Use only supplied event title, date, venue, speakers, registration terms and destination; mark missing details before approval.',
+  infographic: 'Create an infographic narrative with a clear takeaway, ordered sections, visual hierarchy, icon/diagram direction and source notes. Do not invent statistics or factual comparisons.',
+  data_visualization: 'Create a data-led visual specification using only numeric values present in approved facts. Include chart type, labels, units, source provenance, caveats and accessible alternative text. If data is absent, return missingFacts instead of inventing it.',
+  presentation_deck: 'Create a slide-by-slide presentation outline with at least five slides, each with title, key message, supporting content, visual direction and speaker notes. Do not invent data or customer proof.',
+  media_kit: 'Create a media kit with company/product overview, approved boilerplate, brand assets checklist, verified facts, contact placeholders and usage guidelines.',
+  press_kit: 'Create a press kit with approved company boilerplate, product facts, leadership quote placeholders, media contact placeholder, brand asset checklist and source/verification notes. Never fabricate quotes.'
 };
 
 function buildLandingPageHtml(params: {brandName:string;brandUrl:string;primaryColor:string;accentColor:string;copy:z.infer<typeof copySchema>}):string {
