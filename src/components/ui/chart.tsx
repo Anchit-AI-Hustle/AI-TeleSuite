@@ -115,7 +115,7 @@ type ChartTooltipContentProps = React.ComponentProps<"div"> & {
   payload?: ChartTooltipPayloadItem[]
   label?: React.ReactNode
   labelFormatter?: (label: unknown, payload: ChartTooltipPayloadItem[]) => React.ReactNode
-  formatter?: (value: string | number | undefined, name: string | number | undefined, item: ChartTooltipPayloadItem, index: number, payload: ChartTooltipPayloadItem[]) => React.ReactNode
+  formatter?: (value: string | number | undefined, name: string | number | undefined, item: ChartTooltipPayloadItem, index: number, payload: unknown) => React.ReactNode
   color?: string
   hideLabel?: boolean
   hideIndicator?: boolean
@@ -204,7 +204,7 @@ const ChartTooltipContent = React.forwardRef<
           {payload.map((item, index) => {
             const key = `${nameKey || item.name || item.dataKey || "value"}`
             const itemConfig = getPayloadConfigFromPayload(config, item, key)
-            const indicatorColor = color || item.payload.fill || item.color
+            const indicatorColor = color || item.payload?.fill || item.color
 
             return (
               <div
@@ -283,7 +283,7 @@ type ChartLegendPayloadItem = {
 
 type ChartLegendContentProps = React.ComponentProps<"div"> & {
   payload?: ChartLegendPayloadItem[]
-  verticalAlign?: "top" | "bottom"
+  verticalAlign?: "top" | "middle" | "bottom"
   hideIcon?: boolean
   nameKey?: string
 }
