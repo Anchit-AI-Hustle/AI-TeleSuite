@@ -439,6 +439,18 @@ export default function CreativeStudioPage() {
                     </div>
                   )}
 
+                  {selectedAsset.copy_json.channelReview?.warnings?.length > 0 && (
+                    <div className="rounded-md border border-sky-300 bg-sky-50 p-3 text-xs text-sky-900 space-y-1">
+                      <p className="font-semibold">Channel-specific production checks</p>
+                      <ul className="list-disc pl-4 space-y-0.5">
+                        {selectedAsset.copy_json.channelReview.warnings.map((warning: string, i: number) => (
+                          <li key={i}>{warning}</li>
+                        ))}
+                      </ul>
+                      <p className="text-[11px]">Internal asset approval does not replace messaging-provider template approval or sender-managed unsubscribe configuration.</p>
+                    </div>
+                  )}
+
                   <div className="rounded-lg border p-4 space-y-3"><h3 className="font-semibold">Customer-facing message · {selectedAsset.channel}</h3><p className="whitespace-pre-wrap text-sm leading-relaxed">{selectedAsset.copy_json.emailBody}</p><Button type="button" variant="outline" size="sm" disabled={selectedAsset.status!=='approved'} onClick={()=>void navigator.clipboard.writeText(selectedAsset.copy_json.emailBody).then(()=>toast({title:'Message copied'})).catch(()=>toast({variant:'destructive',title:'Clipboard unavailable'}))}>Copy approved message</Button></div>
                   <div className="flex flex-wrap gap-2">
                     <Button type="button" variant="outline" size="sm" onClick={handleDownloadPng}>
