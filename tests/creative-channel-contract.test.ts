@@ -45,3 +45,9 @@ test('organic, web, video, print and internal assets receive channel-specific qu
   assert.deepEqual(result.blocking,[]);
  }
 });
+
+test('platform copy checks flag overlong social, search ad and push assets',()=>{
+ assert.ok(reviewChannelAsset({channel:'x',body:'x'.repeat(281)}).warnings.some(x=>x.includes('280 characters')));
+ assert.ok(reviewChannelAsset({channel:'google_ads',body:'A short description',subject:'H'.repeat(31)}).warnings.some(x=>x.includes('30-character')));
+ assert.ok(reviewChannelAsset({channel:'push',body:'P'.repeat(181)}).warnings.some(x=>x.includes('Push notification body')));
+});
