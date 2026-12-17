@@ -338,11 +338,13 @@ export async function PATCH(req: NextRequest) {
       ),
       ledger as (
         insert into ats_communication_ledger(
-          owner_id,lead_id,product,channel,purpose,body_preview,approval_status,delivery_status
+          owner_id,draft_id,lead_id,product,channel,purpose,content_hash,body_preview,approval_status,delivery_status
         )
-        select ${id},u.lead_id,u.product,u.channel,u.purpose,left(u.content->>'body',280),'approved','approved_ready'
+        select ${id},u.id,u.lead_id,u.product,u.channel,u.purpose,md5(u.content::text),
+          left(u.content->>'body',280),'approved','approved_ready'
         from updated u
         where ${v.status}='approved'
+        on conflict do nothing
         returning id
       )
       select id,lead_id,channel from updated
