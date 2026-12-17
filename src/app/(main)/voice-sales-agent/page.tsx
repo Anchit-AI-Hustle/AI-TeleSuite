@@ -1036,16 +1036,24 @@ export default function VoiceSalesAgentPage() {
   }, [callState, isRecording, startRecording, stopRecording]);
 
   useEffect(() => {
-    const handleBeforeUnload = () => {
-        if (isCallInProgress && currentActivityId.current && handleEndInteractionRef.current) {
-            void handleEndInteractionRef.current('Completed (Page Unloaded)');
-        }
+    const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+      if (isCallInProgress && currentActivityId.current) {
+        // Do not pretend an asynchronous recording upload can finish during unload.
+        // Ask the user to end the interaction first.
+        event.preventDefault();
+        event.returnValue = '';
+      }
     };
     window.addEventListener('beforeunload', handleBeforeUnload);
-    return () => {
-        window.removeEventListener('beforeunload', handleBeforeUnload);
-    };
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
   }, [isCallInProgress]);
+
+  useEffect(() => () => {
+    // SPA navigation can unmount this page without firing beforeunload.
+    if (callStateRef.current !== 'CONFIGURING' && callStateRef.current !== 'ENDED') {
+      void handleEndInteractionRef.current?.('Completed (Page Unloaded)');
+    }
+  }, []);
 
 
   const getCallStatusBadge = () => {
