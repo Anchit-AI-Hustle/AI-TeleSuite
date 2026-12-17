@@ -16,6 +16,11 @@ function safeHttpsUrl(value: string | undefined): URL | null {
   }
 }
 
+function canonicalHttpsUrl(url: URL): string {
+  const value = url.toString();
+  return url.pathname === '/' && !url.search && !url.hash ? value.replace(/\\/$/, '') : value;
+}
+
 /**
  * A cross-sell destination must belong to the secondary product. A primary
  * checkout URL must never be reused for a different product's CTA.
@@ -30,7 +35,7 @@ export function resolveCreativeDestination(input: CrossSellDestinationInput): {
     if (!selected) return { ok: true, url: '' };
     const parsed = safeHttpsUrl(selected);
     return parsed
-      ? { ok: true, url: parsed.toString() }
+      ? { ok: true, url: canonicalHttpsUrl(parsed) }
       : { ok: false, url: '', error: 'Use a verified HTTPS destination without credentials.' };
   }
 
@@ -54,7 +59,7 @@ export function resolveCreativeDestination(input: CrossSellDestinationInput): {
       error: 'The selected destination belongs to a different product. Use the cross-sell product URL, not the primary product checkout URL.',
     };
   }
-  return { ok: true, url: candidate.toString() };
+  return { ok: true, url: canonicalHttpsUrl(candidate) };
 }
 
 function normalizeFact(value: string): string {
