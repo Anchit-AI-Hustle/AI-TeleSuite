@@ -31,6 +31,7 @@ import { useKnowledgeBase } from '@/hooks/use-knowledge-base';
 import { TranscriptViewer } from '@/components/transcript/TranscriptViewer';
 import { normalizeTranscript } from '@/lib/transcript/normalize';
 import { prepareVoiceCallReview, scoreVoiceCall, voiceCallReviewLabels } from '@/lib/transcript/voice-call-review';
+import { audioExtensionFromDataUri } from '@/lib/audio-file';
 import { VoiceCallFeedback } from '@/components/features/voice-agents/voice-call-feedback';
 
 interface HistoricalSupportInteractionItem extends Omit<ActivityLogEntry, 'details'> {
@@ -371,7 +372,7 @@ export default function VoiceSupportDashboardPage() {
                                     Your browser does not support the audio element.
                                 </audio>
                                 <div className="mt-2 flex gap-2">
-                                     <Button variant="outline" size="xs" onClick={() => downloadDataUriFile(selectedInteraction.details.fullCallAudioDataUri!, `SupportInteraction_${selectedInteraction.details.flowInput.userName || 'User'}.wav`)}><FileAudio className="mr-1 h-3"/>Download Full Audio (.wav)</Button>
+                                     <Button variant="outline" size="xs" onClick={() => downloadDataUriFile(selectedInteraction.details.fullCallAudioDataUri!, `SupportInteraction_${selectedInteraction.details.flowInput.userName || 'User'}.${audioExtensionFromDataUri(selectedInteraction.details.fullCallAudioDataUri!)}`)}><FileAudio className="mr-1 h-3"/>Download Full Audio</Button>
                                 </div>
                             </CardContent>
                         </Card>
