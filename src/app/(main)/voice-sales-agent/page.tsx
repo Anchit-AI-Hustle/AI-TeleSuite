@@ -230,7 +230,6 @@ export default function VoiceSalesAgentPage() {
   const recordingDestinationRef = useRef<MediaStreamAudioDestinationNode | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const recordedChunksRef = useRef<Blob[]>([]);
-  const lastChunkCleanupRef = useRef<number>(Date.now());
   const micStreamRef = useRef<MediaStream | null>(null);
   const micSourceRef = useRef<MediaStreamAudioSourceNode | null>(null);
   const agentSourceRef = useRef<MediaElementAudioSourceNode | null>(null);
@@ -281,26 +280,13 @@ export default function VoiceSalesAgentPage() {
       const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
         ? 'audio/webm;codecs=opus'
         : 'audio/webm';
-      mediaRecorderRef.current = new MediaRecorder(recordingDestinationRef.current.stream, { mimeType });
+      mediaRecorderRef.current = new MediaRecorder(recordingDestinationRef.current.stream, { mimeType, audioBitsPerSecond: 48000 });
       mediaRecorderRef.current.ondataavailable = (event) => {
         if (event.data.size > 0) {
           recordedChunksRef.current.push(event.data);
-          
-          // Periodic cleanup to prevent memory bloat during long calls
-          const now = Date.now();
-          if (now - lastChunkCleanupRef.current > 30000) { // Clean up every 30 seconds
-            // Keep only the last 10 minutes worth of chunks (assuming 1 second chunks)
-            const maxChunks = 600; // 10 minutes * 60 seconds
-            if (recordedChunksRef.current.length > maxChunks) {
-              const excessChunks = recordedChunksRef.current.length - maxChunks;
-              recordedChunksRef.current.splice(0, excessChunks);
-              console.log(`VoiceAgent: Cleaned up ${excessChunks} old audio chunks to prevent memory bloat`);
-            }
-            lastChunkCleanupRef.current = now;
-          }
-          
-          // Note: Avoid expensive base64 Data URI serialization every second during a live call.
-          // The complete recording is encoded once when the call ends.
+          // Keep every chunk until the recorder is stopped. Silently trimming old
+          // chunks produced recordings that omitted the beginning of longer calls.
+          // The completed Blob is persisted once after the interaction ends.
         }
       };
     }
@@ -789,11 +775,18 @@ export default function VoiceSalesAgentPage() {
       transcript: transcriptText, transcriptAccuracy, audioUri: audioDataUri,
       recordingScope: recordingScopeRef.current, review,
     });
-    updateActivity(activityId, {
+    const recordingSaved = await updateActivity(activityId, {
       status, review, fullTranscriptText: transcriptText, fullConversation: finalConversation,
       fullCallAudioDataUri: audioDataUri, recordingScope: recordingScopeRef.current,
       selectedKbIds: productKbFiles.map(file => file.id),
     });
+    if (audioDataUri && !recordingSaved) {
+      toast({
+        variant: 'destructive',
+        title: 'Recording Not Saved',
+        description: 'The recording was captured in this session but could not be confirmed in the server history. Keep this page open and retry saving.',
+      });
+    }
     interactionRef.current = null;
     setCallState('ENDED');
 
