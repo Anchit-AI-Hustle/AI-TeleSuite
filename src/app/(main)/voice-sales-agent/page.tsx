@@ -694,11 +694,12 @@ export default function VoiceSalesAgentPage() {
       product: productName, agentName, brandUrl: productInfo?.brandUrl,
       productContext: getCachedKnowledgeContext() || 'No approved product context was available for this call; assess only what is evidenced in the transcript.',
     });
-    updateActivity(id, { review: result.review, ...(result.score ? { finalScore: result.score } : {}) });
+    const scoreSaved = await updateActivity(id, { review: result.review, ...(result.score ? { finalScore: result.score } : {}) });
+    if (!scoreSaved) toast({ variant: 'destructive', title: 'Score Not Saved', description: 'The scoring result was produced but could not be confirmed in server history.' });
     if (currentActivityId.current === id) {
       setFinalCallArtifacts(prev => prev ? { ...prev, review: result.review, score: result.score } : prev);
     }
-  }, [selectedProduct, agentName, productInfo, getCachedKnowledgeContext, updateActivity]);
+  }, [selectedProduct, agentName, productInfo, getCachedKnowledgeContext, updateActivity, toast]);
 
   const handleEndInteraction = useCallback(async (status: 'Completed' | 'Completed (Page Unloaded)' = 'Completed') => {
     const interaction = interactionRef.current;
