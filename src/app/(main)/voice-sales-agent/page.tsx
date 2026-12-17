@@ -135,7 +135,7 @@ export default function VoiceSalesAgentPage() {
   const isAutoEndingRef = useRef(false);
 
   const { toast } = useToast();
-  const { activities, logActivity, updateActivity } = useActivityLogger();
+  const { logActivity, updateActivity } = useActivityLogger();
   const { files: allKbFiles } = useKnowledgeBase();
   const conversationEndRef = useRef<null | HTMLDivElement>(null);
   const currentActivityId = useRef<string | null>(null);
