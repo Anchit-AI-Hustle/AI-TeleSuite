@@ -3,9 +3,8 @@
 
 import type { ActivityLogEntry } from '@/types';
 import { guardedFetch } from '@/lib/client-rate-limit';
-import { useLocalStorage } from './use-local-storage';
 import { useUserProfile } from './useUserProfile';
-import { useCallback, useEffect, useRef, createContext, useContext, ReactNode } from 'react';
+import { useCallback, useEffect, useRef, useState, createContext, useContext, ReactNode } from 'react';
 
 const ACTIVITY_LOG_KEY = 'aiTeleSuiteActivityLog';
 export const MAX_ACTIVITIES_TO_STORE = 50;
@@ -53,7 +52,7 @@ interface ActivityLogContextType {
   activities: ActivityLogEntry[];
   logActivity: (activityPayload: Omit<ActivityLogEntry, 'id' | 'timestamp' | 'agentName'>) => string;
   logBatchActivities: (activityPayloads: Omit<ActivityLogEntry, 'id' | 'timestamp' | 'agentName'>[]) => void;
-  updateActivity: (activityId: string, updatedDetails: Partial<ActivityLogEntry['details']>) => void;
+  updateActivity: (activityId: string, updatedDetails: Partial<ActivityLogEntry['details']>) => Promise<boolean>;
   deleteActivities: (activityIds: string[]) => void;
   clearAllActivities: () => void;
   setActivities: React.Dispatch<React.SetStateAction<ActivityLogEntry[]>>;
@@ -62,10 +61,43 @@ interface ActivityLogContextType {
 const ActivityLogContext = createContext<ActivityLogContextType | undefined>(undefined);
 
 export const ActivityLogProvider = ({ children }: { children: ReactNode }) => {
-    const [activities, setActivities] = useLocalStorage<ActivityLogEntry[]>(ACTIVITY_LOG_KEY, []);
+    const [activities, setActivities] = useState<ActivityLogEntry[]>([]);
+    const [localStorageHydrated, setLocalStorageHydrated] = useState(false);
     const { currentProfile } = useUserProfile();
     const activitiesRef = useRef(activities);
     activitiesRef.current = activities;
+
+    // Audio data stays in React memory and the authenticated database, not in
+    // browser localStorage (which has small per-origin quotas).
+    useEffect(() => {
+      try {
+        const raw = window.localStorage.getItem(ACTIVITY_LOG_KEY);
+        if (raw) {
+          const parsed: unknown = JSON.parse(raw);
+          if (Array.isArray(parsed)) setActivities(parsed as ActivityLogEntry[]);
+        }
+      } catch (error) {
+        console.warn('Activity log local cache could not be read', error);
+      } finally {
+        setLocalStorageHydrated(true);
+      }
+    }, []);
+
+    useEffect(() => {
+      if (!localStorageHydrated) return;
+      const compact = activities.map((entry) => {
+        if (typeof entry.details !== 'object' || entry.details === null) return entry;
+        const details = { ...(entry.details as Record<string, unknown>) };
+        delete details.fullCallAudioDataUri;
+        delete details.audioDataUri;
+        return { ...entry, details };
+      });
+      try {
+        window.localStorage.setItem(ACTIVITY_LOG_KEY, JSON.stringify(compact));
+      } catch (error) {
+        console.warn('Activity log local cache is full; server records remain authoritative', error);
+      }
+    }, [activities, localStorageHydrated]);
     const writes = useRef(new Map<string,Promise<void>>());
     const persist = useCallback((entry:ActivityLogEntry) => {
       const previous=writes.current.get(entry.id)||Promise.resolve();
@@ -147,15 +179,20 @@ export const ActivityLogProvider = ({ children }: { children: ReactNode }) => {
         }).catch(() => undefined);
     }, [setActivities, currentProfile]);
     
-    const updateActivity = useCallback((activityId: string, updatedDetails: Partial<ActivityLogEntry['details']>) => {
+    const updateActivity = useCallback(async (activityId: string, updatedDetails: Partial<ActivityLogEntry['details']>): Promise<boolean> => {
         const original=(activitiesRef.current||[]).find(a=>a.id===activityId);
-        if(!original)return;
+        if(!original)return false;
         const baseDetails = typeof original.details === 'object' && original.details !== null ? original.details : {};
         const patchDetails = typeof updatedDetails === 'object' && updatedDetails !== null ? updatedDetails : {};
         const entry={...original,details:sanitizeDetailsForModule(original.module,{...baseDetails,...patchDetails})};
         activitiesRef.current=(activitiesRef.current||[]).map(a=>a.id===activityId?entry:a);
         setActivities(prev=>(prev||[]).map(a=>a.id===activityId?entry:a));
-        void persist(entry).catch(()=>{});
+        try {
+          await persist(entry);
+          return true;
+        } catch {
+          return false;
+        }
     }, [setActivities,persist]);
 
     const deleteActivities = useCallback((activityIds: string[]) => {
