@@ -23,6 +23,7 @@ import { Sparkles, Download, Code, CheckCircle, AlertTriangle, Palette, Loader2 
 
 interface CreativeCopy {
   headline: string;
+  subject?: string;
   subheadline: string;
   bulletPoints: string[];
   ctaText: string;
