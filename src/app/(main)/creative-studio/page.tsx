@@ -97,7 +97,7 @@ const FUNNEL_STAGES: Array<[string,string]> = [
   ['awareness','Awareness'],['acquisition','Acquisition'],['consideration','Consideration'],['conversion','Conversion'],
   ['onboarding','Onboarding'],['activation','Activation'],['engagement','Engagement'],['retention','Retention'],
   ['renewal','Renewal'],['cross_sell','Cross-sell'],['win_back','Win-back'],['referral','Referral / advocacy'],
-  ['support','Support'],['education','Education'],
+  ['support','Support'],['education','Education'],['advocacy','Advocacy'],
 ];
 const DEFAULT_CHANNEL_BY_ASSET: Record<string,string> = {
   whatsapp_card:'whatsapp',email_hero:'email',social_post:'instagram',social_carousel:'instagram',paid_ad:'meta_ads',
