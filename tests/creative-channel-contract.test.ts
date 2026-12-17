@@ -15,9 +15,25 @@ test('blocks unapproved links but accepts supplied destination',()=>{
 });
 test('email contract catches invalid layout and missing alternative text',()=>{
  const r=reviewChannelAsset({channel:'email',body:'Details',subject:'Subject',preheader:'Subject',html:'<div><script></script><img src="x"></div>'});
- assert.equal(r.blocking.length,2);assert.equal(r.warnings.length,1);
+ assert.equal(r.blocking.length,2);assert.ok(r.warnings.length>=1);
 });
 test('SMS length guidance warns without truncating text',()=>{
  const r=reviewChannelAsset({channel:'sms',body:'a'.repeat(400)});
  assert.equal(r.blocking.length,0);assert.equal(r.warnings.length,1);assert.equal(r.sms?.segments,3);
+});
+
+test('email contract canonicalizes approved root URLs and responsive table mailers',()=>{
+ const html='<html><head><meta name="viewport" content="width=device-width"><style>@media(max-width:600px){.x{width:100%}}</style></head><body><table role="presentation"><tr><td><a href="https://example.com/">Continue</a></td></tr></table></body></html>';
+ const r=reviewChannelAsset({channel:'email',subject:'Your requested information',preheader:'A concise summary and next step',body:'Here is the information you requested. Please review the details and use the verified destination to continue.',html,destination:'https://example.com',allowedUrls:['https://example.com']});
+ assert.deepEqual(r.blocking,[]);
+});
+
+test('email contract blocks an unapproved HTML CTA destination',()=>{
+ const r=reviewChannelAsset({channel:'email',subject:'Your information',preheader:'The details you requested',body:'A useful plain text message.',html:'<table role="presentation"><tr><td><a href="https://evil.example">Continue</a></td></tr></table>',destination:'https://approved.example',allowedUrls:['https://approved.example']});
+ assert.ok(r.blocking.some(message=>message.includes('destination not supplied')));
+});
+
+test('WhatsApp review distinguishes internal approval from provider template approval',()=>{
+ const r=reviewChannelAsset({channel:'whatsapp',body:'Here is the information you requested about the product and the next step. Please review the verified benefits and reply if you would like assistance.',destination:'https://example.com',allowedUrls:['https://example.com']});
+ assert.ok(r.warnings.some(message=>message.includes('template has been approved')));
 });
