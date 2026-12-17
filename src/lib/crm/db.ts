@@ -299,6 +299,19 @@ async function initializeCrmDb(url: string): Promise<NeonQueryFn> {
     details jsonb not null default '{}'::jsonb,
     created_at timestamptz not null default now()
   )`,
+    q`create table if not exists ats_call_recordings (
+    id uuid primary key default gen_random_uuid(),
+    owner_id uuid not null,
+    activity_id text not null,
+    mime_type text not null,
+    audio_data_uri text not null,
+    byte_size bigint not null default 0,
+    recording_scope text not null default 'full',
+    created_at timestamptz not null default now(),
+    updated_at timestamptz not null default now(),
+    unique(owner_id, activity_id)
+  )`,
+    q`create index if not exists ats_call_recordings_owner_created_idx on ats_call_recordings(owner_id, created_at desc)`,
 
     q`create table if not exists ats_campaigns (
     id uuid primary key default gen_random_uuid(),
@@ -373,7 +386,7 @@ async function initializeCrmDb(url: string): Promise<NeonQueryFn> {
     applied_at timestamptz not null default now()
   )`,
 
-    q`insert into schema_migrations (version) values ('0001_crm_dialer_kb_schema'), ('0002_activity_logs_and_rbac'), ('0003_campaigns_and_comm_ledger'), ('0004_crm_db_links'), ('0005_engagement_ledger_compatibility'), ('0006_engagement_drafts'), ('0007_engagement_cross_sell_context'), ('0008_engagement_primary_display_name'), ('0009_engagement_approval_idempotency') on conflict (version) do nothing`,
+    q`insert into schema_migrations (version) values ('0001_crm_dialer_kb_schema'), ('0002_activity_logs_and_rbac'), ('0003_campaigns_and_comm_ledger'), ('0004_crm_db_links'), ('0005_engagement_ledger_compatibility'), ('0006_engagement_drafts'), ('0007_engagement_cross_sell_context'), ('0008_engagement_primary_display_name'), ('0009_engagement_approval_idempotency'), ('0010_persistent_call_recordings') on conflict (version) do nothing`,
 
     q`create index if not exists ats_crm_leads_owner_updated_idx on ats_crm_leads(owner_id, updated_at desc)`,
     q`create index if not exists ats_crm_events_owner_lead_created_idx on ats_crm_events(owner_id, lead_id, created_at desc)`,
