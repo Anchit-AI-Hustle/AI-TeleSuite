@@ -18,9 +18,9 @@ export default function EngagementStudio(){
  const targetProduct=useMemo(()=>availableProducts.find(p=>p.name===crossSellProduct),[availableProducts,crossSellProduct]);
  const targetFacts=useMemo(()=>{
    if(!targetProduct)return '';
-   const benefits=(targetProduct.approvedBenefits||[]).map((b:string)=>'- '+b).join('\\n');
+   const benefits=(targetProduct.approvedBenefits||[]).map((b:string)=>'- '+b).join('\n');
    const kb=buildProductKnowledgeBaseContext(files,targetProduct,{customerCohort:lead?.details?.cohort,maxLength:18000});
-   return ['Approved benefits for '+(targetProduct.displayName||targetProduct.name)+':',benefits,kb].filter(Boolean).join('\\n\\n');
+   return ['Approved benefits for '+(targetProduct.displayName||targetProduct.name)+':',benefits,kb].filter(Boolean).join('\n\n');
  },[files,targetProduct,lead?.details?.cohort]);
  function select(id:string){
    const nextLead=leads.find(l=>l.id===id);
@@ -29,9 +29,9 @@ export default function EngagementStudio(){
  }
  function loadFacts(){
    if(!lead||!primaryProduct)return;
-   const benefits=(primaryProduct.approvedBenefits||[]).map((b:string)=>'- '+b).join('\\n');
+   const benefits=(primaryProduct.approvedBenefits||[]).map((b:string)=>'- '+b).join('\n');
    const kb=buildProductKnowledgeBaseContext(files,primaryProduct,{customerCohort:lead.details?.cohort,maxLength:18000});
-   setFacts(['Approved benefits for '+(primaryProduct.displayName||primaryProduct.name)+':',benefits,kb].filter(Boolean).join('\\n\\n'));
+   setFacts(['Approved benefits for '+(primaryProduct.displayName||primaryProduct.name)+':',benefits,kb].filter(Boolean).join('\n\n'));
  }
  async function generate(e:React.FormEvent){e.preventDefault();if(!lead)return;setBusy(true);setError('');setNotice('');try{const d=await request('/api/engagement-studio',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({leadId:lead.id,channel,purpose,language,conversation,approvedFacts:facts,approvedUrl:url,primaryUrl:primaryProduct?.brandUrl||'',crossSellProduct:purpose==='cross-sell'?(targetProduct?.name||''):'',crossSellName:purpose==='cross-sell'?(targetProduct?.displayName||targetProduct?.name||''):'',crossSellFacts:purpose==='cross-sell'?targetFacts:'',crossSellUrl:purpose==='cross-sell'?(targetProduct?.brandUrl||''):'',primaryBenefits:primaryProduct?.approvedBenefits||[],crossSellBenefits:targetProduct?.approvedBenefits||[]})});setCurrent({id:d.id,lead_id:lead.id,product:lead.product,channel,purpose,status:'draft',content:d.content,name:lead.name,consent:lead.consent,approved_url:d.approvedUrl||url,cross_sell_product:d.crossSellProduct||'',cross_sell_name:d.crossSellName||'',created_at:new Date().toISOString()});await reload();setNotice('Draft saved. Review every claim before approval.')}catch(e){setError(e instanceof Error?e.message:'Generation failed')}finally{setBusy(false)}}
  async function save(status:string){if(!current)return;setBusy(true);setError('');setNotice('');try{await request('/api/engagement-studio',{method:'PATCH',headers:{'Content-Type':'application/json'},body:JSON.stringify({id:current.id,channel:current.channel,approvedUrl:current.approved_url||'',content:current.content,status})});setCurrent({...current,status});await reload();setNotice(status==='approved'?'Approved for manual review and handoff. No message sent.':'Draft updated.')}catch(e){setError(e instanceof Error?e.message:'Save failed')}finally{setBusy(false)}}
