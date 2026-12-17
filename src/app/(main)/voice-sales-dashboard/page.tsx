@@ -86,13 +86,20 @@ export default function VoiceSalesDashboardPage() {
   const [recordingLoading, setRecordingLoading] = useState(false);
   const [recordingError, setRecordingError] = useState<string | null>(null);
   const audioPlayerRef = useRef<HTMLAudioElement>(null);
+  const recordingCacheRef = useRef<Map<string, string>>(new Map());
 
   const loadRecording = useCallback(async (item: HistoricalSalesCallItem): Promise<string | null> => {
-    if (item.details.fullCallAudioDataUri) return item.details.fullCallAudioDataUri;
+    const cached = recordingCacheRef.current.get(item.id);
+    if (cached) return cached;
+    if (item.details.fullCallAudioDataUri) {
+      recordingCacheRef.current.set(item.id, item.details.fullCallAudioDataUri);
+      return item.details.fullCallAudioDataUri;
+    }
     if (!item.details.recordingId) return null;
     const response = await fetch('/api/voice-recordings?activityId=' + encodeURIComponent(item.id), { cache: 'no-store' });
     const payload = await response.json().catch(() => ({})) as { audioDataUri?: string; error?: string };
     if (!response.ok || !payload.audioDataUri) throw new Error(payload.error || 'Saved recording is unavailable.');
+    recordingCacheRef.current.set(item.id, payload.audioDataUri);
     return payload.audioDataUri;
   }, []);
 
