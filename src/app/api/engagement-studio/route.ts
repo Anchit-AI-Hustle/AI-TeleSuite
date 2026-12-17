@@ -44,6 +44,7 @@ const input = z.object({
     }),
   ]).default(''),
   primaryUrl: z.string().max(500).default(''),
+  primaryName: z.string().trim().max(120).default(''),
   crossSellProduct: z.string().trim().max(100).default(''),
   crossSellName: z.string().trim().max(120).default(''),
   crossSellFacts: z.string().max(30000).default(''),
@@ -69,7 +70,7 @@ export async function GET(req: NextRequest) {
   try {
     const q = await db();
     return json({
-      drafts: await q`select d.id,d.lead_id,d.product,d.channel,d.purpose,d.language,d.content,d.approved_url,d.cross_sell_product,d.cross_sell_name,d.status,d.created_at,l.name,l.consent from ats_engagement_drafts d join ats_crm_leads l on l.id=d.lead_id and l.owner_id=d.owner_id where d.owner_id=${id} order by d.created_at desc limit 200`,
+      drafts: await q`select d.id,d.lead_id,d.product,d.channel,d.purpose,d.language,d.content,d.approved_url,d.cross_sell_product,d.cross_sell_name,d.primary_name,d.status,d.created_at,l.name,l.consent from ats_engagement_drafts d join ats_crm_leads l on l.id=d.lead_id and l.owner_id=d.owner_id where d.owner_id=${id} order by d.created_at desc limit 200`,
     });
   } catch {
     return json({ error: 'CRM or draft database unavailable. Open Revenue CRM first.' }, 503);
@@ -109,6 +110,7 @@ export async function POST(req: NextRequest) {
       return json({ error: 'Cross-sell requires a different product and its own verified product facts.' }, 400);
     }
 
+    const primaryName = v.primaryName || String(l.product);
     let primaryBenefit = '';
     let secondaryBenefit = '';
     let approvedDestination = '';
@@ -160,6 +162,7 @@ export async function POST(req: NextRequest) {
             conversation: v.conversation,
             approvedFacts: v.approvedFacts,
             approvedUrl: approvedDestination,
+            primaryName,
             crossSellProduct: isCrossSell ? v.crossSellName : '',
             crossSellFacts: isCrossSell ? v.crossSellFacts : '',
             primaryBenefit,
@@ -180,7 +183,7 @@ export async function POST(req: NextRequest) {
     const content = draft.parse(result.output);
     if (isCrossSell) {
       const normalize = (value: string) => value.normalize('NFKC').toLocaleLowerCase().replace(/\s+/g, ' ').trim();
-      const primaryLine = String(l.product) + ': ' + primaryBenefit;
+      const primaryLine = primaryName + ': ' + primaryBenefit;
       const secondaryLine = v.crossSellName + ': ' + secondaryBenefit;
       for (const fact of [primaryLine, secondaryLine]) {
         if (!normalize(content.body).includes(normalize(fact))) {
@@ -222,11 +225,11 @@ export async function POST(req: NextRequest) {
     const rows = await q`
       insert into ats_engagement_drafts(
         owner_id,lead_id,product,channel,purpose,language,content,approved_url,
-        cross_sell_product,cross_sell_name,cross_sell_url,primary_url,primary_benefit,secondary_benefit
+        cross_sell_product,cross_sell_name,primary_name,cross_sell_url,primary_url,primary_benefit,secondary_benefit
       )
       select ${id},id,product,${v.channel},${v.purpose},${v.language},
         ${JSON.stringify(content)}::jsonb,${approvedDestination},
-        ${targetProduct},${isCrossSell ? v.crossSellName : ''},
+        ${targetProduct},${isCrossSell ? v.crossSellName : ''},${primaryName},
         ${isCrossSell ? v.crossSellUrl : ''},${v.primaryUrl},${primaryBenefit},${secondaryBenefit}
       from ats_crm_leads
       where owner_id=${id} and id=${v.leadId} and archived_at is null and consent and stage<>'opted-out'
@@ -276,7 +279,7 @@ export async function PATCH(req: NextRequest) {
   try {
     const q = await db();
     const contextRows = await q`
-      select cross_sell_product,cross_sell_name,cross_sell_url,primary_url,primary_benefit,secondary_benefit
+      select cross_sell_product,cross_sell_name,primary_name,cross_sell_url,primary_url,primary_benefit,secondary_benefit
       from ats_engagement_drafts
       where owner_id=${id} and id=${v.id} and channel=${v.channel}
       limit 1
@@ -299,6 +302,7 @@ export async function PATCH(req: NextRequest) {
       const normalize = (value: string) => value.normalize('NFKC').toLocaleLowerCase().replace(/\s+/g, ' ').trim();
       const required = [
         String(context.cross_sell_name || ''),
+        String(context.primary_name || ''),
         String(context.primary_benefit || ''),
         String(context.secondary_benefit || ''),
       ].filter(Boolean);
