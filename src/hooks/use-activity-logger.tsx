@@ -110,8 +110,9 @@ export const ActivityLogProvider = ({ children }: { children: ReactNode }) => {
       return next;
     },[]);
 
-    // Hydrate enterprise audit trail from Postgres /api/activity-log
+    // Hydrate enterprise audit trail after the compact local cache has loaded.
     useEffect(() => {
+        if (!localStorageHydrated) return;
         let active = true;
         guardedFetch('/api/activity-log', { cache: 'no-store' })
             .then(async (res) => (res.ok ? (res.json() as Promise<{ activities?: ActivityLogEntry[] }>) : null))
@@ -130,7 +131,7 @@ export const ActivityLogProvider = ({ children }: { children: ReactNode }) => {
         return () => {
             active = false;
         };
-    }, [setActivities]);
+    }, [setActivities, localStorageHydrated]);
 
     const logActivity = useCallback((activityPayload: Omit<ActivityLogEntry, 'id' | 'timestamp' | 'agentName'>): string => {
         const newActivity: ActivityLogEntry = {
