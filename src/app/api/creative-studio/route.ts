@@ -6,6 +6,7 @@ import { ai } from '@/ai/genkit';
 import { AI_MODELS } from '@/ai/config/models';
 import { rateLimiter, RATE_LIMITS } from '@/lib/rate-limiter';
 import { CHANNEL_BRIEFS, reviewChannelAsset } from '@/lib/creative-channel-contract';
+import { resolveCreativeDestination, selectVerifiedCrossSellBenefits } from '@/lib/creative-asset-validation';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -37,6 +38,7 @@ const generateSchema = z.object({
   brandUrl: z.string().trim().max(300).default(''),
   primaryColor: z.string().trim().max(30).default('#0F766E'),
   accentColor: z.string().trim().max(30).default('#F59E0B'),
+  crossSellColor: z.string().trim().max(30).default('#0F766E'),
   tone: z.string().trim().max(200).default('Clear, trustworthy, helpful'),
   templateType: z.enum([
     'whatsapp_card',
@@ -65,6 +67,8 @@ function buildResponsiveEmailHtml(params: {
   brandUrl: string;
   primaryColor: string;
   accentColor: string;
+  crossSellName?: string;
+  crossSellColor?: string;
   copy: z.infer<typeof copySchema>;
 }): string {
   const esc = (s: string) =>
@@ -96,7 +100,7 @@ function buildResponsiveEmailHtml(params: {
         <table role="presentation" width="600" cellspacing="0" cellpadding="0" bgcolor="#ffffff" style="max-width:600px;width:100%;background:#ffffff;border-radius:12px;overflow:hidden;border:1px solid #e2e8f0;">
           <tr>
             <td bgcolor="${esc(params.primaryColor)}" style="background:${esc(params.primaryColor)};padding:28px 32px;color:#ffffff;">
-              <div style="font-size:12px;letter-spacing:0.08em;text-transform:uppercase;opacity:0.9;margin-bottom:8px;">${esc(params.brandName || 'AI TeleSuite')}</div>
+              <div style="font-size:12px;letter-spacing:0.08em;text-transform:uppercase;opacity:0.9;margin-bottom:8px;">${esc(params.brandName || 'AI TeleSuite')}${params.crossSellName ? ' × ' + esc(params.crossSellName) : ''}</div>
               <h1 style="margin:0;font-size:24px;line-height:1.25;font-weight:700;">${esc(params.copy.headline)}</h1>
               <p style="margin:10px 0 0;font-size:15px;line-height:1.5;opacity:0.95;">${esc(params.copy.subheadline)}</p>
             </td>
@@ -166,13 +170,25 @@ export async function POST(req: NextRequest) {
   const target = v.crossSellProduct ? (v.crossSellName || v.crossSellProduct).trim() : '';
   if (target && (v.crossSellProduct === v.product || !v.crossSellFacts.trim())) return reply({error:'Cross-sell requires a different product and its verified product facts.'},400);
   if (v.purpose==='cross_sell' && !target) return reply({error:'Select a cross-sell product.'},400);
-  const safeUrl = v.approvedUrl || (target ? v.crossSellUrl : v.brandUrl) || '';
-  if (safeUrl) { try { const u = new URL(safeUrl); if(u.protocol !== 'https:' || u.username || u.password) throw Error(); } catch { return reply({error:'Use an approved HTTPS destination.'},400); } }
+  const destination = resolveCreativeDestination({
+    crossSell: !!target,
+    approvedUrl: v.approvedUrl,
+    primaryUrl: v.brandUrl,
+    crossSellUrl: v.crossSellUrl,
+  });
+  if (!destination.ok) return reply({error:destination.error || 'Invalid destination URL'},400);
+  const safeUrl = destination.url;
   if (!/^#[0-9a-f]{6}$/i.test(v.primaryColor) || !/^#[0-9a-f]{6}$/i.test(v.accentColor)) return reply({error:'Invalid brand colours'},400);
   if (v.leadId) { try { const q=await getCrmDb(); const leads=await q`select id,product from ats_crm_leads where owner_id=${owner} and id=${v.leadId} and archived_at is null`; if(!leads.length || leads[0].product!==v.product)return reply({error:'Customer does not match selected product'},400); } catch { return reply({error:'Unable to verify customer'},503); } }
-  const norm=(x:string)=>x.normalize('NFKC').toLocaleLowerCase().replace(/\s+/g,' ').trim();
-  const targetBenefits=v.crossSellBenefits.filter(b=>norm(v.crossSellFacts).includes(norm(b)));
-  const primaryBenefits=v.primaryBenefits.filter(b=>norm(v.approvedFacts).includes(norm(b)));
+  const verifiedCrossSellBenefits = target ? selectVerifiedCrossSellBenefits({
+    primaryFacts: v.approvedFacts,
+    secondaryFacts: v.crossSellFacts,
+    primaryBenefits: v.primaryBenefits,
+    secondaryBenefits: v.crossSellBenefits,
+  }) : null;
+  if (target && !verifiedCrossSellBenefits) {
+    return reply({error:'Cross-sell needs at least one approved, independently verified benefit for each product. Add the missing benefit to that product’s approved catalogue facts.'},422);
+  }
   let copy: z.infer<typeof copySchema>;
   try {
     const result = await ai.generate<z.infer<typeof copySchema>>({
@@ -196,28 +212,30 @@ Return JSON with headline, subject (distinct inbox subject for email), subheadli
     });
     copy = copySchema.parse(result.output);
     if(target){
-      const name=norm(target);
-      const hasTarget=(x:string)=>norm(x).includes(name);
-      const suggested=copy.crossSellBenefit?.trim()||'';
-      const benefit=suggested && norm(v.crossSellFacts).includes(norm(suggested)) ? suggested : targetBenefits[0] || '';
-      if(!benefit)return reply({error:'No usable secondary-product benefit was found. Add an approved benefit in the product catalogue or knowledge base.'},422);
-      // Assemble required product facts independently of model formatting. Preserve
-      // the personalized message, but make the selected product impossible to omit.
       const primaryName=v.brandName||v.product;
-      const primaryPoint=primaryBenefits[0] ? primaryName+': '+primaryBenefits[0] : '';
-      const secondaryPoint=target+': '+benefit;
-      const existing=copy.bulletPoints.filter(b=>!hasTarget(b));
-      copy.bulletPoints=[...(primaryPoint?[primaryPoint]:existing.slice(0,1)),secondaryPoint,...existing.filter(b=>norm(b)!==norm(primaryPoint)).slice(0,1)];
-      if(!hasTarget(copy.headline+' '+copy.subheadline))copy.subheadline=target+' · '+copy.subheadline;
-      if(!hasTarget(copy.emailBody)||!norm(copy.emailBody).includes(norm(benefit))){
-        const intro=v.language==='Hindi'?'एक अतिरिक्त विकल्प के रूप में: ':v.language==='Hinglish'?'Ek additional option: ':'As an additional option: ';
-        copy.emailBody=copy.emailBody.trim()+'\n\n'+intro+secondaryPoint+'.';
+      const primaryBenefit=verifiedCrossSellBenefits!.primary;
+      const secondaryBenefit=verifiedCrossSellBenefits!.secondary;
+      const primaryPoint=primaryName+': '+primaryBenefit;
+      const secondaryPoint=target+': '+secondaryBenefit;
+      // Never retain unverified model-generated benefit bullets in a dual-product asset.
+      copy.bulletPoints=[primaryPoint,secondaryPoint];
+      const normalized=(x:string)=>x.normalize('NFKC').toLocaleLowerCase().replace(/\s+/g,' ').trim();
+      if(!normalized(copy.headline+' '+copy.subheadline).includes(normalized(target))){
+        copy.subheadline=target+' · '+copy.subheadline;
       }
-      copy.crossSellBenefit=benefit;
+      for(const fact of [primaryPoint,secondaryPoint]){
+        if(!normalized(copy.emailBody).includes(normalized(fact))){
+          copy.emailBody=copy.emailBody.trim()+'\\n\\n'+fact;
+        }
+      }
+      copy.crossSellBenefit=secondaryBenefit;
+      copy.crossSellName=target;
+      copy.crossSellProduct=v.crossSellProduct;
+      // A cross-sell CTA must invite exploration of the secondary product, never
+      // inherit the primary product's checkout wording.
+      copy.ctaText=v.language==='Hindi'?'विकल्प देखें':v.language==='Hinglish'?'Explore '+target:'Explore '+target;
       if(!safeUrl)copy.missingFacts.push('Verify a destination for the cross-sell product before sending');
-      else if(!copy.emailBody.includes(safeUrl))copy.emailBody+='\n'+safeUrl;
-      // The selected cross-sell URL must not be labelled as primary checkout.
-      if(!v.approvedUrl)copy.ctaText=v.language==='Hindi'?'विकल्प देखें':v.language==='Hinglish'?'Options dekhein':'Explore '+target;
+      else if(!copy.emailBody.includes(safeUrl))copy.emailBody+='\\n'+safeUrl;
     }
   } catch {
     return reply({error:'Creative generation unavailable. No generic or unverified asset was created. Check AI provider configuration and retry.'},503);
@@ -228,6 +246,8 @@ Return JSON with headline, subject (distinct inbox subject for email), subheadli
     brandUrl: safeUrl,
     primaryColor: v.primaryColor,
     accentColor: v.accentColor,
+    crossSellName: target || undefined,
+    crossSellColor: v.crossSellColor,
     copy,
   });
 
@@ -240,7 +260,7 @@ Return JSON with headline, subject (distinct inbox subject for email), subheadli
         owner_id, product, lead_id, template_type, channel, title, copy_json, html_content, status
       ) values (
         ${owner}, ${v.product}, ${v.leadId ?? null}, ${v.templateType}, ${v.channel},
-        ${copy.headline}, ${JSON.stringify({...copy, channelReview, crossSellProduct:v.crossSellProduct||null,crossSellName:target||null,destinationUrl:safeUrl, generationContext:{purpose:v.purpose,language:v.language,goal:v.goal,template:v.templateType,channel:v.channel,primaryColor:v.primaryColor,accentColor:v.accentColor}})}::jsonb, ${htmlContent}, 'draft'
+        ${copy.headline}, ${JSON.stringify({...copy, channelReview, crossSellProduct:v.crossSellProduct||null,crossSellName:target||null,destinationUrl:safeUrl, generationContext:{purpose:v.purpose,language:v.language,goal:v.goal,template:v.templateType,channel:v.channel,primaryColor:v.primaryColor,accentColor:v.accentColor,crossSellColor:v.crossSellColor}})}::jsonb, ${htmlContent}, 'draft'
       )
       returning *
     `;
