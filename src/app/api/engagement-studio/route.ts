@@ -52,23 +52,7 @@ async function owner(req: NextRequest) {
 }
 
 async function db() {
-  const q = await getCrmDb();
-  await q`create table if not exists ats_engagement_drafts (
-    id uuid primary key default gen_random_uuid(),
-    owner_id uuid not null,
-    lead_id uuid not null,
-    product text not null,
-    channel text not null,
-    purpose text not null,
-    language text not null,
-    content jsonb not null,
-    approved_url text not null default '',
-    status text not null default 'draft',
-    created_at timestamptz not null default now(),
-    updated_at timestamptz not null default now()
-  )`;
-  await q`alter table ats_engagement_drafts add column if not exists approved_url text not null default ''`;
-  return q;
+  return getCrmDb();
 }
 
 export async function GET(req: NextRequest) {
