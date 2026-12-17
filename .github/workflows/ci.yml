@@ -1,4 +1,9 @@
 name: CI
+
+concurrency:
+  group: ai-telesuite-ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 on:
   push: { branches: [main] }
   pull_request: {}
