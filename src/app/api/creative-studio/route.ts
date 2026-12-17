@@ -249,7 +249,7 @@ Return JSON with headline, subject (distinct inbox subject for email), subheadli
     copy,
   });
 
-  const channelReview=reviewChannelAsset({channel:v.channel,body:copy.emailBody,subject:copy.subject||copy.headline,preheader:copy.preheader,html:htmlContent,destination:safeUrl,allowedUrls:[v.brandUrl,v.crossSellUrl||'']});
+  const channelReview=reviewChannelAsset({channel:v.channel,body:copy.emailBody,subject:copy.subject||copy.headline,preheader:copy.preheader,html:htmlContent,destination:safeUrl,allowedUrls:target?[safeUrl]:[v.brandUrl||'']});
   if(channelReview.blocking.length)return reply({error:channelReview.blocking.join(' ')},422);
   try {
     const q = await getCrmDb();
