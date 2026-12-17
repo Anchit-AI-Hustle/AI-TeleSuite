@@ -21,12 +21,12 @@ export function reviewChannelAsset(input:{channel:CreativeChannel;body:string;su
  const blocking:string[]=[];const warnings:string[]=[];
  if(!body.trim())blocking.push('Customer message is empty.');
  const allowed=new Set([...(input.allowedUrls||[]),destination].filter(Boolean));
- const bodyUrls=body.match(/https?:\\/\\/[^\\s<>]+/g)||[];
- const htmlUrls=[...html.matchAll(/href\\s*=\\s*["'](https?:\\/\\/[^"']+)["']/gi)].map(m=>m[1]);
+ const bodyUrls=body.match(/https?:\/\/[^\s<>]+/g)||[];
+ const htmlUrls=[...html.matchAll(/href\s*=\s*["'](https?:\/\/[^"']+)["']/gi)].map(m=>m[1]);
  const urls=[...bodyUrls,...htmlUrls].map(u=>u.replace(/[),.;!?]+$/,''));
  if(urls.some(u=>!allowed.has(u)))blocking.push('Customer message or HTML contains a destination not supplied for this asset.');
  if(channel==='whatsapp'){
-  const words=body.trim().split(/\\s+/).filter(Boolean).length;
+  const words=body.trim().split(/\s+/).filter(Boolean).length;
   if(words<40||words>90)warnings.push('WhatsApp copy is outside the 40–90 word editorial target; keep it natural and concise.');
   if(body.length>1024)warnings.push('WhatsApp copy exceeds the 1024-character template-body planning target; check the actual approved template type.');
   if(urls.length>1)warnings.push('WhatsApp copy contains multiple links; keep one primary customer action where possible.');
@@ -38,14 +38,14 @@ export function reviewChannelAsset(input:{channel:CreativeChannel;body:string;su
   if(subject.trim().toLowerCase()===preheader.trim().toLowerCase())warnings.push('Preheader repeats the subject.');
   if(subject.length>60)warnings.push('Subject exceeds the 60-character editorial target.');
   if(preheader.length>90)warnings.push('Preheader exceeds the 90-character editorial target.');
-  if(html&&(!/<table\\b/i.test(html)||/<script\\b/i.test(html)))blocking.push('Mailer must use a table layout and no scripts.');
-  if(html&&/<img\\b(?![^>]*\\balt\\s*=)[^>]*>/i.test(html))blocking.push('An email image is missing alternative text.');
+  if(html&&(!/<table\b/i.test(html)||/<script\b/i.test(html)))blocking.push('Mailer must use a table layout and no scripts.');
+  if(html&&/<img\b(?![^>]*\balt\s*=)[^>]*>/i.test(html))blocking.push('An email image is missing alternative text.');
   if(html&&!/name=["']viewport["']/i.test(html))warnings.push('Add a viewport declaration and test mobile rendering.');
   if(html&&!/@media/i.test(html))warnings.push('No responsive media-query fallback was detected; test the fluid layout across target email clients.');
   if(html&&!/(unsubscribe|manage preferences|email preferences)/i.test(html))warnings.push('The configured sender must inject a working preference/unsubscribe link before dispatch.');
   if(html&&!/role=["']presentation["']/i.test(html))warnings.push('Mark layout tables as presentation-only for assistive technology.');
   if(html&&html.length>100000)warnings.push('HTML exceeds 100 KB; reduce markup and inline asset size.');
-  if(body.trim().split(/\\s+/).filter(Boolean).length<80||body.trim().split(/\\s+/).filter(Boolean).length>130)warnings.push('Email plain-text copy is outside the 80–130 word editorial target.');
+  if(body.trim().split(/\s+/).filter(Boolean).length<80||body.trim().split(/\s+/).filter(Boolean).length>130)warnings.push('Email plain-text copy is outside the 80–130 word editorial target.');
  }
  return {version:CONTRACT_VERSION,channel,blocking,warnings,sms:channel==='sms'?smsMetrics(body):null};
 }
