@@ -47,7 +47,7 @@ interface CreativeCopy {
   crossSellProduct?: string;
   crossSellName?: string;
   destinationUrl?: string;
-  generationContext?: {primaryColor?:string;accentColor?:string};
+  generationContext?: {primaryColor?:string;accentColor?:string;purpose?:string;funnelStage?:string;audience?:string;campaignName?:string;platform?:string;brief?:string};
 }
 
 interface CreativeAsset {
@@ -612,7 +612,10 @@ export default function CreativeStudioPage() {
                     <p className="font-medium text-sm">{a.title}</p>
                     <p className="text-xs text-muted-foreground">
                       {a.product} · {a.template_type} · {a.channel}
+                      {a.copy_json.generationContext?.campaignName ? ' · ' + a.copy_json.generationContext.campaignName : ''}
+                      {a.copy_json.generationContext?.funnelStage ? ' · ' + a.copy_json.generationContext.funnelStage : ''}
                     </p>
+                    {a.copy_json.generationContext?.audience && <p className="text-xs text-muted-foreground">Audience: {a.copy_json.generationContext.audience}</p>}
                   </div>
                   <Badge variant={a.status === 'approved' ? 'default' : 'outline'}>{a.status}</Badge>
                 </button>
