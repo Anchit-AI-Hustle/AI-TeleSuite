@@ -77,20 +77,37 @@ export default function VoiceSupportDashboardPage() {
   const [scoringInProgress, setScoringInProgress] = useState<string | null>(null);
   
   const [currentlyPlayingId, setCurrentlyPlayingId] = useState<string | null>(null);
+  const [selectedRecordingUri, setSelectedRecordingUri] = useState<string | null>(null);
+  const [recordingLoading, setRecordingLoading] = useState(false);
+  const [recordingError, setRecordingError] = useState<string | null>(null);
   const audioPlayerRef = useRef<HTMLAudioElement>(null);
 
-  const handlePlayAudio = useCallback((item: HistoricalSupportInteractionItem) => {
+  const loadRecording = useCallback(async (item: HistoricalSupportInteractionItem): Promise<string | null> => {
+    if (item.details.fullCallAudioDataUri) return item.details.fullCallAudioDataUri;
+    if (!item.details.recordingId) return null;
+    const response = await fetch('/api/voice-recordings?activityId=' + encodeURIComponent(item.id), { cache: 'no-store' });
+    const payload = await response.json().catch(() => ({})) as { audioDataUri?: string; error?: string };
+    if (!response.ok || !payload.audioDataUri) throw new Error(payload.error || 'Saved recording is unavailable.');
+    return payload.audioDataUri;
+  }, []);
+
+  const handlePlayAudio = useCallback(async (item: HistoricalSupportInteractionItem) => {
     if (currentlyPlayingId === item.id) {
-        audioPlayerRef.current?.pause();
-        setCurrentlyPlayingId(null);
-    } else if (item.details.fullCallAudioDataUri && audioPlayerRef.current) {
-        audioPlayerRef.current.src = item.details.fullCallAudioDataUri;
-        audioPlayerRef.current.play().catch(e => toast({ variant: 'destructive', title: 'Playback Error', description: (e as Error).message }));
-        setCurrentlyPlayingId(item.id);
-    } else {
-        toast({ variant: 'destructive', title: 'Playback Error', description: 'Audio data is not available for this interaction.'});
+      audioPlayerRef.current?.pause();
+      setCurrentlyPlayingId(null);
+      return;
     }
-  }, [currentlyPlayingId, toast]);
+    if (!audioPlayerRef.current) return;
+    try {
+      const uri = await loadRecording(item);
+      if (!uri) throw new Error('No saved recording exists for this interaction.');
+      audioPlayerRef.current.src = uri;
+      await audioPlayerRef.current.play();
+      setCurrentlyPlayingId(item.id);
+    } catch (error) {
+      toast({ variant: 'destructive', title: 'Playback Error', description: error instanceof Error ? error.message : 'Could not load the recording.' });
+    }
+  }, [currentlyPlayingId, loadRecording, toast]);
 
   useEffect(() => {
     const player = audioPlayerRef.current;
@@ -102,6 +119,31 @@ export default function VoiceSupportDashboardPage() {
       player?.removeEventListener('pause', onEnded);
     };
   }, []);
+
+  useEffect(() => {
+    let active = true;
+    setSelectedRecordingUri(null);
+    setRecordingError(null);
+    if (!selectedInteraction) {
+      setRecordingLoading(false);
+      return;
+    }
+    if (selectedInteraction.details.fullCallAudioDataUri) {
+      setSelectedRecordingUri(selectedInteraction.details.fullCallAudioDataUri);
+      setRecordingLoading(false);
+      return;
+    }
+    if (!selectedInteraction.details.recordingId) {
+      setRecordingLoading(false);
+      return;
+    }
+    setRecordingLoading(true);
+    void loadRecording(selectedInteraction)
+      .then(uri => { if (active) setSelectedRecordingUri(uri); })
+      .catch(error => { if (active) setRecordingError(error instanceof Error ? error.message : 'Could not load recording.'); })
+      .finally(() => { if (active) setRecordingLoading(false); });
+    return () => { active = false; };
+  }, [selectedInteraction?.id, selectedInteraction?.details.recordingId, selectedInteraction?.details.fullCallAudioDataUri, loadRecording]);
 
   useEffect(() => {
     setIsClient(true);
@@ -365,23 +407,21 @@ export default function VoiceSupportDashboardPage() {
                             </CardContent>
                         </Card>
                     )}
-                     {selectedInteraction.details.fullCallAudioDataUri ? (
+                     {recordingLoading || selectedRecordingUri ? (
                         <Card className="mb-4">
                             <CardHeader className="pb-2 pt-3 px-4"><CardTitle className="text-sm">{selectedInteraction.details.recordingScope === 'customer_mic_only' ? 'Customer Microphone Recording' : 'Full Two-way Interaction Recording'}</CardTitle></CardHeader>
                             <CardContent className="px-4 pb-3">
-                                <audio controls src={selectedInteraction.details.fullCallAudioDataUri} className="w-full h-10">
-                                    Your browser does not support the audio element.
-                                </audio>
+                                {recordingLoading ? <p className="text-sm text-muted-foreground">Loading saved recording…</p> : <audio controls src={selectedRecordingUri || undefined} className="w-full h-10" preload="metadata">Your browser does not support the audio element.</audio>}
                                 <p className="mt-1 text-xs text-muted-foreground">{selectedInteraction.details.recordingScope === 'customer_mic_only' ? 'Only customer microphone audio was captured; agent device speech is preserved in the transcript.' : 'Both sides of the conversation were captured in this recording.'}</p>
                                 <div className="mt-2 flex gap-2">
-                                     <Button variant="outline" size="xs" onClick={() => downloadDataUriFile(selectedInteraction.details.fullCallAudioDataUri!, `SupportInteraction_${selectedInteraction.details.flowInput.userName || 'User'}.${audioExtensionFromDataUri(selectedInteraction.details.fullCallAudioDataUri!)}`)}><FileAudio className="mr-1 h-3"/>Download Full Audio</Button>
+                                  <Button variant="outline" size="xs" disabled={!selectedRecordingUri || recordingLoading} onClick={() => selectedRecordingUri && downloadDataUriFile(selectedRecordingUri, `SupportInteraction_${selectedInteraction.details.flowInput.userName || 'User'}.${audioExtensionFromDataUri(selectedRecordingUri)}`)}><FileAudio className="mr-1 h-3"/>Download Recording</Button>
                                 </div>
                             </CardContent>
                         </Card>
                     ) : (
                         <Alert variant="default" className="mb-4">
                             <AlertCircleIcon className="h-4 w-4" />
-                            <AlertTitle>Audio Recording Not Available</AlertTitle>
+                            <AlertTitle>{recordingError || 'Audio Recording Not Available'}</AlertTitle>
                         </Alert>
                     )}
                     {selectedInteraction.details.fullTranscriptText ? (
