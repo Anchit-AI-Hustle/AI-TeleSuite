@@ -1,6 +1,6 @@
 "use client";
 
-import { useMemo } from "react";
+import { useEffect, useMemo, useState } from "react";
 import type { ScoreCallOutput } from "@/types";
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
 import { Badge } from "@/components/ui/badge";
@@ -14,6 +14,7 @@ import { TranscriptViewer } from "@/components/transcript/TranscriptViewer";
 import { normalizeTranscript } from "@/lib/transcript/normalize";
 import { useToast } from "@/hooks/use-toast";
 import { downloadDataUriFile, exportPlainTextFile } from "@/lib/export";
+import { audioExtensionFromDataUri } from '@/lib/audio-file';
 import { generateCallScoreReportPdfBlob } from "@/lib/pdf-utils";
 import type { HistoricalScoreItem } from '@/types';
 import { Product } from "@/types";
@@ -119,11 +120,37 @@ interface CallScoringResultsCardProps {
   agentName?: string;
   product?: Product;
   audioDataUri?: string;
+  recordingId?: string;
+  activityId?: string;
+  recordingScope?: 'full' | 'customer_mic_only';
   isHistoricalView?: boolean;
 }
 
-export function CallScoringResultsCard({ results, fileName, agentName, product, audioDataUri, isHistoricalView = false }: CallScoringResultsCardProps) {
+export function CallScoringResultsCard({ results, fileName, agentName, product, audioDataUri, recordingId, activityId, recordingScope, isHistoricalView = false }: CallScoringResultsCardProps) {
   const { toast } = useToast();
+  const [resolvedAudioDataUri, setResolvedAudioDataUri] = useState<string | undefined>(audioDataUri);
+  const [recordingLoading, setRecordingLoading] = useState(false);
+  const [recordingError, setRecordingError] = useState<string | null>(null);
+
+  useEffect(() => {
+    let active = true;
+    setResolvedAudioDataUri(audioDataUri);
+    setRecordingError(null);
+    if (audioDataUri || !recordingId || !activityId) {
+      setRecordingLoading(false);
+      return;
+    }
+    setRecordingLoading(true);
+    void fetch('/api/voice-recordings?activityId=' + encodeURIComponent(activityId), { cache: 'no-store' })
+      .then(async response => {
+        const payload = await response.json().catch(() => ({})) as { audioDataUri?: string; error?: string };
+        if (!response.ok || !payload.audioDataUri) throw new Error(payload.error || 'Saved recording is unavailable.');
+        if (active) setResolvedAudioDataUri(payload.audioDataUri);
+      })
+      .catch(error => { if (active) setRecordingError(error instanceof Error ? error.message : 'Could not load recording.'); })
+      .finally(() => { if (active) setRecordingLoading(false); });
+    return () => { active = false; };
+  }, [audioDataUri, recordingId, activityId]);
   
    const handleDownloadReport = async (format: 'pdf' | 'doc') => {
       if (!results.overallScore) {
@@ -139,7 +166,7 @@ export function CallScoringResultsCard({ results, fileName, agentName, product, 
             agentNameFromForm: agentName,
             status: 'Complete',
             scoreOutput: results as ScoreCallOutput,
-            audioDataUri: audioDataUri,
+            audioDataUri: resolvedAudioDataUri,
           },
           product: product,
       };
@@ -255,17 +282,18 @@ export function CallScoringResultsCard({ results, fileName, agentName, product, 
                   </DropdownMenuContent>
               </DropdownMenu>
           </div>
-           {audioDataUri && (
+           {(resolvedAudioDataUri || recordingLoading || recordingError) && (
               <div className="mb-4">
-                  <h3 className="text-md font-semibold text-foreground mb-2 flex items-center"><PlayCircle className="mr-2 h-5 w-5 text-primary"/>Audio Playback</h3>
-                  <div className="flex items-center gap-2">
-                     <audio controls src={audioDataUri} className="w-full h-10">
-                        Your browser does not support the audio element.
-                     </audio>
-                      <Button variant="outline" size="icon" title="Download audio file" onClick={() => downloadDataUriFile(audioDataUri, fileName || 'audio_file')}>
-                          <Download className="h-4 w-4"/>
+                  <h3 className="text-md font-semibold text-foreground mb-2 flex items-center"><PlayCircle className="mr-2 h-5 w-5 text-primary"/>{recordingScope === 'customer_mic_only' ? 'Customer Microphone Recording' : 'Call Audio Playback'}</h3>
+                  {recordingLoading ? <p className="text-sm text-muted-foreground">Loading saved recording…</p> : resolvedAudioDataUri ? (
+                    <div className="flex items-center gap-2">
+                      <audio controls src={resolvedAudioDataUri} className="w-full h-10" preload="metadata">Your browser does not support the audio element.</audio>
+                      <Button variant="outline" size="icon" title="Download audio file" onClick={() => downloadDataUriFile(resolvedAudioDataUri, (fileName || 'audio_file') + '.' + audioExtensionFromDataUri(resolvedAudioDataUri))}>
+                        <Download className="h-4 w-4"/>
                       </Button>
-                  </div>
+                    </div>
+                  ) : <p className="text-xs text-destructive">{recordingError || 'Audio recording is not available.'}</p>}
+                  {recordingScope === 'customer_mic_only' && <p className="mt-1 text-xs text-muted-foreground">Only customer microphone audio was captured; agent device speech is preserved in the transcript.</p>}
               </div>
           )}
           

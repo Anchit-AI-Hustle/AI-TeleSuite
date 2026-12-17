@@ -54,10 +54,25 @@ export async function POST(request: NextRequest) {
       scoringInput.transcriptOverride = assessment.normalizedTranscript;
     }
 
-    const quota = { identifier: 'call-scoring:' + auth.auth.userId, ...RATE_LIMITS.EXPENSIVE };
-    const limitResult = await rateLimiter.checkDistributed(quota);
-    if (!limitResult.allowed) {
-      return NextResponse.json({ error: 'Call scoring rate limit reached. Retry later.' }, { status: 429 });
+    const hourlyLimit = await rateLimiter.checkDistributed({
+      identifier: 'call-scoring-hourly:' + auth.auth.userId,
+      ...RATE_LIMITS.CALL_SCORING,
+    });
+    if (!hourlyLimit.allowed) {
+      return NextResponse.json({
+        error: 'Call scoring hourly safety limit reached. The call remains available for retry.',
+        retryAt: hourlyLimit.resetAt.toISOString(),
+      }, { status: 429 });
+    }
+    const dailyLimit = await rateLimiter.checkDistributed({
+      identifier: 'call-scoring-daily:' + auth.auth.userId,
+      ...RATE_LIMITS.CALL_SCORING_DAILY,
+    });
+    if (!dailyLimit.allowed) {
+      return NextResponse.json({
+        error: 'Daily call-scoring safety limit reached. The call remains available for retry.',
+        retryAt: dailyLimit.resetAt.toISOString(),
+      }, { status: 429 });
     }
     const result: ScoreCallOutput = await scoreCall(scoringInput);
 

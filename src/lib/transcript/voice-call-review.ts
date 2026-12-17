@@ -57,12 +57,20 @@ export async function scoreVoiceCall(transcript: string, context: {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ...context, transcriptOverride: transcript }),
-      signal: AbortSignal.timeout(45000),
+      // The scoring route allows up to 180 seconds and evaluates a large rubric.
+      // Keep the client timeout below the server limit rather than aborting at 45s.
+      signal: AbortSignal.timeout(165000),
     });
     if (!response.ok) {
-      return { review: { status: 'retry', feedback: response.status === 429
+      const failure = await response.json().catch(() => ({})) as { error?: string; details?: unknown; code?: string };
+      const feedback = response.status === 429
         ? 'The scoring limit was reached. Retry later from the call review or conversation history.'
-        : 'The score could not be generated. Retry from the call review or conversation history.' } };
+        : response.status === 401
+          ? 'Your session has expired. Sign in again before retrying call scoring.'
+          : response.status === 422
+            ? failure.error || 'The transcript is not yet complete enough to score.'
+            : failure.error || 'The scoring provider failed. Check model configuration and retry from call history.';
+      return { review: { status: 'retry', feedback } };
     }
     const score = await response.json() as ScoreCallOutput;
     if (!Number.isFinite(score.overallScore)) throw new Error('No score returned');

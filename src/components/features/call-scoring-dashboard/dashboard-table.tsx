@@ -382,6 +382,9 @@ export function CallScoringDashboardTable({ history, selectedIds, onSelectionCha
                         agentName={selectedItem.agentName}
                         product={selectedItem.product}
                         audioDataUri={selectedItem.details.audioDataUri}
+                        recordingId={selectedItem.details.recordingId}
+                        activityId={selectedItem.id}
+                        recordingScope={selectedItem.details.recordingScope}
                         isHistoricalView={true} 
                     />
                 ) : (

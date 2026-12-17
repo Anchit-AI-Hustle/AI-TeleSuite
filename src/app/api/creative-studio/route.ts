@@ -6,6 +6,7 @@ import { ai } from '@/ai/genkit';
 import { AI_MODELS } from '@/ai/config/models';
 import { rateLimiter, RATE_LIMITS } from '@/lib/rate-limiter';
 import { CHANNEL_BRIEFS, reviewChannelAsset } from '@/lib/creative-channel-contract';
+import { resolveCreativeDestination, selectVerifiedCrossSellBenefits } from '@/lib/creative-asset-validation';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -37,6 +38,7 @@ const generateSchema = z.object({
   brandUrl: z.string().trim().max(300).default(''),
   primaryColor: z.string().trim().max(30).default('#0F766E'),
   accentColor: z.string().trim().max(30).default('#F59E0B'),
+  crossSellColor: z.string().trim().max(30).default('#0F766E'),
   tone: z.string().trim().max(200).default('Clear, trustworthy, helpful'),
   templateType: z.enum([
     'whatsapp_card',
@@ -65,6 +67,8 @@ function buildResponsiveEmailHtml(params: {
   brandUrl: string;
   primaryColor: string;
   accentColor: string;
+  crossSellName?: string;
+  crossSellColor?: string;
   copy: z.infer<typeof copySchema>;
 }): string {
   const esc = (s: string) =>
@@ -86,34 +90,49 @@ function buildResponsiveEmailHtml(params: {
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="light dark" />
   <title>${esc(params.copy.subject || params.copy.headline)}</title>
+  <style type="text/css">
+    @media only screen and (max-width:600px) {
+      .email-shell { padding:12px !important; }
+      .email-card { width:100% !important; border-radius:0 !important; }
+      .email-header, .email-content { padding:22px !important; }
+      .email-cta { display:block !important; min-height:44px !important; line-height:44px !important; text-align:center !important; }
+    }
+    @media (prefers-color-scheme:dark) {
+      .email-body { background:#0f172a !important; }
+      .email-card { background:#1e293b !important; border-color:#334155 !important; }
+      .email-copy { color:#e2e8f0 !important; }
+      .email-footer { background:#0f172a !important; color:#cbd5e1 !important; }
+    }
+  </style>
 </head>
-<body style="margin:0;padding:0;background-color:#f8fafc;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;">
+<body class="email-body" style="margin:0;padding:0;background-color:#f8fafc;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;">
   <div style="display:none;max-height:0;overflow:hidden;">${esc(params.copy.preheader)}</div>
-  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="padding:24px 12px;">
+  <table class="email-shell" role="presentation" width="100%" cellspacing="0" cellpadding="0" style="padding:24px 12px;">
     <tr>
       <td align="center">
-        <table role="presentation" width="600" cellspacing="0" cellpadding="0" bgcolor="#ffffff" style="max-width:600px;width:100%;background:#ffffff;border-radius:12px;overflow:hidden;border:1px solid #e2e8f0;">
+        <table class="email-card" role="presentation" width="600" cellspacing="0" cellpadding="0" bgcolor="#ffffff" style="max-width:600px;width:100%;background:#ffffff;border-radius:12px;overflow:hidden;border:1px solid #e2e8f0;">
           <tr>
-            <td bgcolor="${esc(params.primaryColor)}" style="background:${esc(params.primaryColor)};padding:28px 32px;color:#ffffff;">
-              <div style="font-size:12px;letter-spacing:0.08em;text-transform:uppercase;opacity:0.9;margin-bottom:8px;">${esc(params.brandName || 'AI TeleSuite')}</div>
+            <td class="email-header" bgcolor="${esc(params.primaryColor)}" style="background:${esc(params.primaryColor)};padding:28px 32px;color:#ffffff;">
+              <div style="font-size:12px;letter-spacing:0.08em;text-transform:uppercase;opacity:0.9;margin-bottom:8px;">${esc(params.brandName || 'AI TeleSuite')}${params.crossSellName ? ' <span style="display:inline-block;margin-left:8px;padding:3px 8px;border-radius:999px;background:'+esc(params.crossSellColor || params.primaryColor)+';color:#ffffff;">× '+esc(params.crossSellName)+'</span>' : ''}</div>
               <h1 style="margin:0;font-size:24px;line-height:1.25;font-weight:700;">${esc(params.copy.headline)}</h1>
               <p style="margin:10px 0 0;font-size:15px;line-height:1.5;opacity:0.95;">${esc(params.copy.subheadline)}</p>
             </td>
           </tr>
           <tr>
-            <td style="padding:28px 32px;">
-              <p style="margin:0 0 16px;color:#1e293b;font-size:16px;line-height:1.6;">${esc(params.copy.emailBody).replace(/\n/g, '<br/>')}</p>
+            <td class="email-content" style="padding:28px 32px;">
+              <p class="email-copy" style="margin:0 0 16px;color:#1e293b;font-size:16px;line-height:1.6;">${esc(params.copy.emailBody).replace(/\n/g, '<br/>')}</p>
               <ul style="margin:0 0 24px;padding-left:20px;">${bulletsHtml}</ul>
               ${
                 params.brandUrl
-                  ? `<table role="presentation" cellspacing="0" cellpadding="0"><tr><td bgcolor="${esc(params.primaryColor)}" style="background:${esc(params.primaryColor)};border-radius:8px;padding:14px 24px;"><a href="${esc(params.brandUrl)}" style="color:#ffffff;text-decoration:none;font-weight:600;font-size:16px;">${esc(params.copy.ctaText)}</a></td></tr></table>`
+                  ? `<table role="presentation" cellspacing="0" cellpadding="0"><tr><td bgcolor="${esc(params.primaryColor)}" style="background:${esc(params.primaryColor)};border-radius:8px;padding:14px 24px;"><a class="email-cta" aria-label="${esc(params.copy.ctaText)}" href="${esc(params.brandUrl)}" style="display:inline-block;min-height:44px;line-height:44px;padding:0 24px;color:#ffffff;text-decoration:none;font-weight:600;font-size:16px;">${esc(params.copy.ctaText)}</a></td></tr></table>`
                   : `<span style="display:inline-block;background:${esc(params.accentColor)};color:#ffffff;font-weight:600;font-size:15px;padding:12px 24px;border-radius:8px;">${esc(params.copy.ctaText)}</span>`
               }
             </td>
           </tr>
           <tr>
-            <td style="padding:16px 32px;background:#f1f5f9;color:#64748b;font-size:12px;line-height:1.5;">
+            <td class="email-footer" data-requires-sender-unsubscribe="true" style="padding:16px 32px;background:#f1f5f9;color:#64748b;font-size:12px;line-height:1.5;">
               Sent for consented communication · ${esc(params.brandName || 'Brand Team')}
             </td>
           </tr>
@@ -166,13 +185,25 @@ export async function POST(req: NextRequest) {
   const target = v.crossSellProduct ? (v.crossSellName || v.crossSellProduct).trim() : '';
   if (target && (v.crossSellProduct === v.product || !v.crossSellFacts.trim())) return reply({error:'Cross-sell requires a different product and its verified product facts.'},400);
   if (v.purpose==='cross_sell' && !target) return reply({error:'Select a cross-sell product.'},400);
-  const safeUrl = v.approvedUrl || (target ? v.crossSellUrl : v.brandUrl) || '';
-  if (safeUrl) { try { const u = new URL(safeUrl); if(u.protocol !== 'https:' || u.username || u.password) throw Error(); } catch { return reply({error:'Use an approved HTTPS destination.'},400); } }
-  if (!/^#[0-9a-f]{6}$/i.test(v.primaryColor) || !/^#[0-9a-f]{6}$/i.test(v.accentColor)) return reply({error:'Invalid brand colours'},400);
+  const destination = resolveCreativeDestination({
+    crossSell: !!target,
+    approvedUrl: v.approvedUrl,
+    primaryUrl: v.brandUrl,
+    crossSellUrl: v.crossSellUrl,
+  });
+  if (!destination.ok) return reply({error:destination.error || 'Invalid destination URL'},400);
+  const safeUrl = destination.url;
+  if (!/^#[0-9a-f]{6}$/i.test(v.primaryColor) || !/^#[0-9a-f]{6}$/i.test(v.accentColor) || !/^#[0-9a-f]{6}$/i.test(v.crossSellColor)) return reply({error:'Invalid brand colours'},400);
   if (v.leadId) { try { const q=await getCrmDb(); const leads=await q`select id,product from ats_crm_leads where owner_id=${owner} and id=${v.leadId} and archived_at is null`; if(!leads.length || leads[0].product!==v.product)return reply({error:'Customer does not match selected product'},400); } catch { return reply({error:'Unable to verify customer'},503); } }
-  const norm=(x:string)=>x.normalize('NFKC').toLocaleLowerCase().replace(/\s+/g,' ').trim();
-  const targetBenefits=v.crossSellBenefits.filter(b=>norm(v.crossSellFacts).includes(norm(b)));
-  const primaryBenefits=v.primaryBenefits.filter(b=>norm(v.approvedFacts).includes(norm(b)));
+  const verifiedCrossSellBenefits = target ? selectVerifiedCrossSellBenefits({
+    primaryFacts: v.approvedFacts,
+    secondaryFacts: v.crossSellFacts,
+    primaryBenefits: v.primaryBenefits,
+    secondaryBenefits: v.crossSellBenefits,
+  }) : null;
+  if (target && !verifiedCrossSellBenefits) {
+    return reply({error:'Cross-sell needs at least one approved, independently verified benefit for each product. Add the missing benefit to that product’s approved catalogue facts.'},422);
+  }
   let copy: z.infer<typeof copySchema>;
   try {
     const result = await ai.generate<z.infer<typeof copySchema>>({
@@ -196,28 +227,28 @@ Return JSON with headline, subject (distinct inbox subject for email), subheadli
     });
     copy = copySchema.parse(result.output);
     if(target){
-      const name=norm(target);
-      const hasTarget=(x:string)=>norm(x).includes(name);
-      const suggested=copy.crossSellBenefit?.trim()||'';
-      const benefit=suggested && norm(v.crossSellFacts).includes(norm(suggested)) ? suggested : targetBenefits[0] || '';
-      if(!benefit)return reply({error:'No usable secondary-product benefit was found. Add an approved benefit in the product catalogue or knowledge base.'},422);
-      // Assemble required product facts independently of model formatting. Preserve
-      // the personalized message, but make the selected product impossible to omit.
       const primaryName=v.brandName||v.product;
-      const primaryPoint=primaryBenefits[0] ? primaryName+': '+primaryBenefits[0] : '';
-      const secondaryPoint=target+': '+benefit;
-      const existing=copy.bulletPoints.filter(b=>!hasTarget(b));
-      copy.bulletPoints=[...(primaryPoint?[primaryPoint]:existing.slice(0,1)),secondaryPoint,...existing.filter(b=>norm(b)!==norm(primaryPoint)).slice(0,1)];
-      if(!hasTarget(copy.headline+' '+copy.subheadline))copy.subheadline=target+' · '+copy.subheadline;
-      if(!hasTarget(copy.emailBody)||!norm(copy.emailBody).includes(norm(benefit))){
-        const intro=v.language==='Hindi'?'एक अतिरिक्त विकल्प के रूप में: ':v.language==='Hinglish'?'Ek additional option: ':'As an additional option: ';
-        copy.emailBody=copy.emailBody.trim()+'\n\n'+intro+secondaryPoint+'.';
+      const primaryBenefit=verifiedCrossSellBenefits!.primary;
+      const secondaryBenefit=verifiedCrossSellBenefits!.secondary;
+      const primaryPoint=primaryName+': '+primaryBenefit;
+      const secondaryPoint=target+': '+secondaryBenefit;
+      // Never retain unverified model-generated benefit bullets in a dual-product asset.
+      copy.bulletPoints=[primaryPoint,secondaryPoint];
+      const normalized=(x:string)=>x.normalize('NFKC').toLocaleLowerCase().replace(/\s+/g,' ').trim();
+      if(!normalized(copy.headline+' '+copy.subheadline).includes(normalized(target))){
+        copy.subheadline=target+' · '+copy.subheadline;
       }
-      copy.crossSellBenefit=benefit;
+      for(const fact of [primaryPoint,secondaryPoint]){
+        if(!normalized(copy.emailBody).includes(normalized(fact))){
+          copy.emailBody=copy.emailBody.trim()+'\n\n'+fact;
+        }
+      }
+      copy.crossSellBenefit=secondaryBenefit;
+      // A cross-sell CTA must invite exploration of the secondary product, never
+      // inherit the primary product's checkout wording.
+      copy.ctaText=v.language==='Hindi'?'विकल्प देखें':v.language==='Hinglish'?'Explore '+target:'Explore '+target;
       if(!safeUrl)copy.missingFacts.push('Verify a destination for the cross-sell product before sending');
       else if(!copy.emailBody.includes(safeUrl))copy.emailBody+='\n'+safeUrl;
-      // The selected cross-sell URL must not be labelled as primary checkout.
-      if(!v.approvedUrl)copy.ctaText=v.language==='Hindi'?'विकल्प देखें':v.language==='Hinglish'?'Options dekhein':'Explore '+target;
     }
   } catch {
     return reply({error:'Creative generation unavailable. No generic or unverified asset was created. Check AI provider configuration and retry.'},503);
@@ -228,10 +259,12 @@ Return JSON with headline, subject (distinct inbox subject for email), subheadli
     brandUrl: safeUrl,
     primaryColor: v.primaryColor,
     accentColor: v.accentColor,
+    crossSellName: target || undefined,
+    crossSellColor: v.crossSellColor,
     copy,
   });
 
-  const channelReview=reviewChannelAsset({channel:v.channel,body:copy.emailBody,subject:copy.subject||copy.headline,preheader:copy.preheader,html:htmlContent,destination:safeUrl,allowedUrls:[v.brandUrl,v.crossSellUrl||'']});
+  const channelReview=reviewChannelAsset({channel:v.channel,body:copy.emailBody,subject:copy.subject||copy.headline,preheader:copy.preheader,html:htmlContent,destination:safeUrl,allowedUrls:target?[safeUrl]:[v.brandUrl||'']});
   if(channelReview.blocking.length)return reply({error:channelReview.blocking.join(' ')},422);
   try {
     const q = await getCrmDb();
@@ -240,7 +273,7 @@ Return JSON with headline, subject (distinct inbox subject for email), subheadli
         owner_id, product, lead_id, template_type, channel, title, copy_json, html_content, status
       ) values (
         ${owner}, ${v.product}, ${v.leadId ?? null}, ${v.templateType}, ${v.channel},
-        ${copy.headline}, ${JSON.stringify({...copy, channelReview, crossSellProduct:v.crossSellProduct||null,crossSellName:target||null,destinationUrl:safeUrl, generationContext:{purpose:v.purpose,language:v.language,goal:v.goal,template:v.templateType,channel:v.channel,primaryColor:v.primaryColor,accentColor:v.accentColor}})}::jsonb, ${htmlContent}, 'draft'
+        ${copy.headline}, ${JSON.stringify({...copy, channelReview, crossSellProduct:v.crossSellProduct||null,crossSellName:target||null,destinationUrl:safeUrl, generationContext:{purpose:v.purpose,language:v.language,goal:v.goal,template:v.templateType,channel:v.channel,primaryColor:v.primaryColor,accentColor:v.accentColor,crossSellColor:v.crossSellColor}})}::jsonb, ${htmlContent}, 'draft'
       )
       returning *
     `;

@@ -1,4 +1,9 @@
 name: CI
+
+concurrency:
+  group: ai-telesuite-ci-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
 on:
   push: { branches: [main] }
   pull_request: {}
@@ -10,10 +15,9 @@ jobs:
       - uses: actions/setup-node@v7
         with: { node-version: 22, cache: npm }
       - run: npm ci
-      # The repository currently has known type debt across legacy AI flows and
-      # explicitly sets nextConfig.typescript.ignoreBuildErrors=true. Keep the
-      # diagnostics visible while using the production build as the merge gate.
-      - run: npm run typecheck || echo "::warning::Known repository-wide type errors remain; see the typecheck output above"
+      # Type safety and lint are required merge gates; never mask diagnostics.
+      - run: npm run typecheck
+      - run: npm run lint
       # The sign-in rules run on a fresh clone with no framework, no database
       # and no network, so they belong in front of the build, not beside it.
       - run: npm test

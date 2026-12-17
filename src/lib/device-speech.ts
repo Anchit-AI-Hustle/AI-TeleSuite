@@ -322,12 +322,19 @@ export async function speakOnDevice(text: string, profile: string): Promise<void
   }
 }
 
+export function isDeviceVoiceProfile(profile: string): boolean {
+  return profile.startsWith('browser:') || profile.startsWith('locale:');
+}
+
 export async function synthesizeOrSpeak(
   request: { text: string; voice: string; preferRecordableAudio?: boolean },
   synthesize: (r: { text: string; voice: string; languageCode?: string }) => Promise<{ audioDataUri: string }>
 ): Promise<SynthesisOrSpeakResult> {
-  const isDeviceProfile = request.voice.startsWith('browser:') || request.voice.startsWith('locale:');
-  if (isDeviceProfile && !request.preferRecordableAudio) {
+  const isDeviceProfile = isDeviceVoiceProfile(request.voice);
+  // A browser/locale voice ID is an explicit user choice. Never silently replace
+  // it with a generic server voice just because the server fallback responds.
+  // Device speech is marked as microphone-only in the call recorder.
+  if (isDeviceProfile) {
     await speakOnDevice(request.text, request.voice);
     return { mode: 'device' };
   }

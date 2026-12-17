@@ -135,7 +135,7 @@ export default function VoiceSalesAgentPage() {
   const isAutoEndingRef = useRef(false);
 
   const { toast } = useToast();
-  const { activities, logActivity, updateActivity } = useActivityLogger();
+  const { logActivity, updateActivity } = useActivityLogger();
   const { files: allKbFiles } = useKnowledgeBase();
   const conversationEndRef = useRef<null | HTMLDivElement>(null);
   const currentActivityId = useRef<string | null>(null);
@@ -230,7 +230,6 @@ export default function VoiceSalesAgentPage() {
   const recordingDestinationRef = useRef<MediaStreamAudioDestinationNode | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const recordedChunksRef = useRef<Blob[]>([]);
-  const lastChunkCleanupRef = useRef<number>(Date.now());
   const micStreamRef = useRef<MediaStream | null>(null);
   const micSourceRef = useRef<MediaStreamAudioSourceNode | null>(null);
   const agentSourceRef = useRef<MediaElementAudioSourceNode | null>(null);
@@ -281,26 +280,13 @@ export default function VoiceSalesAgentPage() {
       const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
         ? 'audio/webm;codecs=opus'
         : 'audio/webm';
-      mediaRecorderRef.current = new MediaRecorder(recordingDestinationRef.current.stream, { mimeType });
+      mediaRecorderRef.current = new MediaRecorder(recordingDestinationRef.current.stream, { mimeType, audioBitsPerSecond: 48000 });
       mediaRecorderRef.current.ondataavailable = (event) => {
         if (event.data.size > 0) {
           recordedChunksRef.current.push(event.data);
-          
-          // Periodic cleanup to prevent memory bloat during long calls
-          const now = Date.now();
-          if (now - lastChunkCleanupRef.current > 30000) { // Clean up every 30 seconds
-            // Keep only the last 10 minutes worth of chunks (assuming 1 second chunks)
-            const maxChunks = 600; // 10 minutes * 60 seconds
-            if (recordedChunksRef.current.length > maxChunks) {
-              const excessChunks = recordedChunksRef.current.length - maxChunks;
-              recordedChunksRef.current.splice(0, excessChunks);
-              console.log(`VoiceAgent: Cleaned up ${excessChunks} old audio chunks to prevent memory bloat`);
-            }
-            lastChunkCleanupRef.current = now;
-          }
-          
-          // Note: Avoid expensive base64 Data URI serialization every second during a live call.
-          // The complete recording is encoded once when the call ends.
+          // Keep every chunk until the recorder is stopped. Silently trimming old
+          // chunks produced recordings that omitted the beginning of longer calls.
+          // The completed Blob is persisted once after the interaction ends.
         }
       };
     }
@@ -698,21 +684,22 @@ export default function VoiceSalesAgentPage() {
   processAgentTurnRef.current = processAgentTurn;
 
   const handleScorePostCall = useCallback(async (id: string, transcript: string, retry = false) => {
-    if (!selectedProduct) return;
     if (retry) {
       const pending = prepareVoiceCallReview(transcript).review;
       setFinalCallArtifacts(prev => prev ? { ...prev, review: pending } : prev);
       updateActivity(id, { review: pending });
     }
+    const productName = selectedProduct || productInfo?.name || 'General';
     const result = await scoreVoiceCall(transcript, {
-      product: selectedProduct, agentName, brandUrl: productInfo?.brandUrl,
-      productContext: getCachedKnowledgeContext(),
+      product: productName, agentName, brandUrl: productInfo?.brandUrl,
+      productContext: getCachedKnowledgeContext() || 'No approved product context was available for this call; assess only what is evidenced in the transcript.',
     });
-    updateActivity(id, { review: result.review, ...(result.score ? { finalScore: result.score } : {}) });
+    const scoreSaved = await updateActivity(id, { review: result.review, ...(result.score ? { finalScore: result.score } : {}) });
+    if (!scoreSaved) toast({ variant: 'destructive', title: 'Score Not Saved', description: 'The scoring result was produced but could not be confirmed in server history.' });
     if (currentActivityId.current === id) {
       setFinalCallArtifacts(prev => prev ? { ...prev, review: result.review, score: result.score } : prev);
     }
-  }, [selectedProduct, agentName, productInfo, getCachedKnowledgeContext, updateActivity]);
+  }, [selectedProduct, agentName, productInfo, getCachedKnowledgeContext, updateActivity, toast]);
 
   const handleEndInteraction = useCallback(async (status: 'Completed' | 'Completed (Page Unloaded)' = 'Completed') => {
     const interaction = interactionRef.current;
@@ -789,11 +776,18 @@ export default function VoiceSalesAgentPage() {
       transcript: transcriptText, transcriptAccuracy, audioUri: audioDataUri,
       recordingScope: recordingScopeRef.current, review,
     });
-    updateActivity(activityId, {
+    const recordingSaved = await updateActivity(activityId, {
       status, review, fullTranscriptText: transcriptText, fullConversation: finalConversation,
       fullCallAudioDataUri: audioDataUri, recordingScope: recordingScopeRef.current,
       selectedKbIds: productKbFiles.map(file => file.id),
     });
+    if (audioDataUri && !recordingSaved) {
+      toast({
+        variant: 'destructive',
+        title: 'Recording Not Saved',
+        description: 'The recording was captured in this session but could not be confirmed in the server history. Keep this page open and retry saving.',
+      });
+    }
     interactionRef.current = null;
     setCallState('ENDED');
 
@@ -924,27 +918,22 @@ export default function VoiceSalesAgentPage() {
   }, [selectedVoiceId, toast]);
 
   const handleReset = useCallback(async () => {
-    if (currentActivityId.current && callStateRef.current !== 'CONFIGURING' && callStateRef.current !== 'ENDED') {
-        const finalConversation = Array.isArray(conversation) ? conversation : [];
-        const existingActivity = activities.find(a => a.id === currentActivityId.current);
-        if(existingActivity) {
-          updateActivity(currentActivityId.current, { ...(typeof existingActivity.details === 'object' && existingActivity.details !== null ? existingActivity.details : {}), status: 'Completed (Reset)', fullTranscriptText: finalConversation.map(t => `${mapSpeakerToRole(t.speaker)}: ${t.text}`).join('\n'), fullConversation: finalConversation });
-        }
-        toast({ title: 'Interaction Logged', description: 'The previous call was logged before resetting.' });
+    // End through the normal finalization path so the full recording and transcript
+    // are persisted before the form is cleared.
+    if (callStateRef.current !== 'CONFIGURING' && callStateRef.current !== 'ENDED') {
+      await handleEndInteraction('Completed');
     }
-    
-    // Complete cleanup of audio resources
-    cancelAudio(); 
+
+    cancelAudio();
     stopRecording();
     if (supportsMediaRecorder) {
       await stopRecordingGraph().catch(() => {});
     }
-    
-    // Reset all state
+
     setCallState("CONFIGURING");
-    setConversation([]); 
+    setConversation([]);
     setFinalCallArtifacts(null);
-    setError(null); 
+    setError(null);
     setCurrentTranscription("");
     setCurrentRecordingDataUri(null);
     setRecordingScope('full');
@@ -952,7 +941,7 @@ export default function VoiceSalesAgentPage() {
     isAutoEndingRef.current = false;
     setIsAutoEnding(false);
     currentActivityId.current = null;
-  }, [cancelAudio, conversation, updateActivity, toast, stopRecording, stopRecordingGraph, supportsMediaRecorder, activities]);
+  }, [handleEndInteraction, cancelAudio, stopRecording, stopRecordingGraph, supportsMediaRecorder]);
 
   useEffect(() => {
     if (conversationEndRef.current) {
@@ -1048,16 +1037,24 @@ export default function VoiceSalesAgentPage() {
   }, [callState, isRecording, startRecording, stopRecording]);
 
   useEffect(() => {
-    const handleBeforeUnload = () => {
-        if (isCallInProgress && currentActivityId.current && handleEndInteractionRef.current) {
-            void handleEndInteractionRef.current('Completed (Page Unloaded)');
-        }
+    const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+      if (isCallInProgress && currentActivityId.current) {
+        // Do not pretend an asynchronous recording upload can finish during unload.
+        // Ask the user to end the interaction first.
+        event.preventDefault();
+        event.returnValue = '';
+      }
     };
     window.addEventListener('beforeunload', handleBeforeUnload);
-    return () => {
-        window.removeEventListener('beforeunload', handleBeforeUnload);
-    };
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
   }, [isCallInProgress]);
+
+  useEffect(() => () => {
+    // SPA navigation can unmount this page without firing beforeunload.
+    if (callStateRef.current !== 'CONFIGURING' && callStateRef.current !== 'ENDED') {
+      void handleEndInteractionRef.current?.('Completed (Page Unloaded)');
+    }
+  }, []);
 
 
   const getCallStatusBadge = () => {

@@ -189,6 +189,7 @@ export default function CreativeStudioPage() {
           brandUrl: activeProduct.brandUrl || '',
           primaryColor: activeProduct.brandIdentity?.primaryColor || '#0F766E',
           accentColor: activeProduct.brandIdentity?.accentColor || '#F59E0B',
+          crossSellColor: targetProduct?.brandIdentity?.primaryColor || '#0F766E',
           tone: activeProduct.brandIdentity?.tone || 'Clear, trustworthy, helpful',
           templateType,
           channel,
@@ -435,6 +436,18 @@ export default function CreativeStudioPage() {
                           <li key={i}>{m}</li>
                         ))}
                       </ul>
+                    </div>
+                  )}
+
+                  {selectedAsset.copy_json.channelReview?.warnings?.length > 0 && (
+                    <div className="rounded-md border border-sky-300 bg-sky-50 p-3 text-xs text-sky-900 space-y-1">
+                      <p className="font-semibold">Channel-specific production checks</p>
+                      <ul className="list-disc pl-4 space-y-0.5">
+                        {selectedAsset.copy_json.channelReview.warnings.map((warning: string, i: number) => (
+                          <li key={i}>{warning}</li>
+                        ))}
+                      </ul>
+                      <p className="text-[11px]">Internal asset approval does not replace messaging-provider template approval or sender-managed unsubscribe configuration.</p>
                     </div>
                   )}
 
