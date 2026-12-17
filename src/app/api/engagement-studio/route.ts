@@ -193,6 +193,12 @@ export async function POST(req: NextRequest) {
       content.nextAction = 'Offer ' + v.crossSellName + ' as an optional complementary product using its verified destination.';
     }
 
+    if (approvedDestination && !content.body.includes(approvedDestination)) {
+      content.body = content.body.trim() + '\n\n' + approvedDestination;
+    }
+    if (content.body.length > 6000) {
+      return json({ error: 'The verified cross-sell details and destination exceed the message length limit. Shorten the message without removing either product benefit.' }, 422);
+    }
     const urls = (content.body.match(/https?:\/\/[^\s<>]+/g) || []).map((u) => u.replace(/[),.;!?]+$/, ''));
     if (urls.some((u) => u !== approvedDestination)) {
       return json(
@@ -285,6 +291,9 @@ export async function PATCH(req: NextRequest) {
       crossSellUrl: String(context.cross_sell_url || ''),
     });
     if (!destination.ok) return json({ error: destination.error || 'Invalid destination' }, 422);
+    if (destination.url && !v.content.body.includes(destination.url)) {
+      return json({ error: 'Keep the verified product destination in the message before saving or approving it.' }, 422);
+    }
 
     if (isCrossSell) {
       const normalize = (value: string) => value.normalize('NFKC').toLocaleLowerCase().replace(/\s+/g, ' ').trim();
