@@ -29,7 +29,7 @@ export function reviewChannelAsset(input:{channel:CreativeChannel;body:string;su
  };
  const allowed=new Set([...(input.allowedUrls||[]),destination].filter(Boolean).map(normalizeUrl));
  const bodyUrls=body.match(/https?:\/\/[^\s<>]+/g)||[];
- const htmlUrls=[...html.matchAll(/href\s*=\s*["'](https?:\/\/[^"']+)["']/gi)].map(m=>m[1]);
+ const htmlUrls=[...html.matchAll(/href\s*=\s*["'](https?:\/\/[^"']+)["']/gi)].map(m=>m[1].replace(/&amp;/g,'&'));
  const urls=[...bodyUrls,...htmlUrls].map(u=>normalizeUrl(u.replace(/[),.;!?]+$/,'')));
  if(channel==='whatsapp'){
   const words=body.trim().split(/\s+/).filter(Boolean).length;
