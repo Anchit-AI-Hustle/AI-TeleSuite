@@ -684,15 +684,15 @@ export default function VoiceSalesAgentPage() {
   processAgentTurnRef.current = processAgentTurn;
 
   const handleScorePostCall = useCallback(async (id: string, transcript: string, retry = false) => {
-    if (!selectedProduct) return;
     if (retry) {
       const pending = prepareVoiceCallReview(transcript).review;
       setFinalCallArtifacts(prev => prev ? { ...prev, review: pending } : prev);
       updateActivity(id, { review: pending });
     }
+    const productName = selectedProduct || productInfo?.name || 'General';
     const result = await scoreVoiceCall(transcript, {
-      product: selectedProduct, agentName, brandUrl: productInfo?.brandUrl,
-      productContext: getCachedKnowledgeContext(),
+      product: productName, agentName, brandUrl: productInfo?.brandUrl,
+      productContext: getCachedKnowledgeContext() || 'No approved product context was available for this call; assess only what is evidenced in the transcript.',
     });
     updateActivity(id, { review: result.review, ...(result.score ? { finalScore: result.score } : {}) });
     if (currentActivityId.current === id) {
