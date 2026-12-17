@@ -161,7 +161,6 @@ export default function VoiceSupportAgentPage() {
   const recordingDestinationRef = useRef<MediaStreamAudioDestinationNode | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const recordedChunksRef = useRef<Blob[]>([]);
-  const lastChunkCleanupRef = useRef<number>(Date.now());
   const micStreamRef = useRef<MediaStream | null>(null);
   const micSourceRef = useRef<MediaStreamAudioSourceNode | null>(null);
   const agentSourceRef = useRef<MediaElementAudioSourceNode | null>(null);
@@ -206,25 +205,11 @@ export default function VoiceSupportAgentPage() {
       const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
         ? 'audio/webm;codecs=opus'
         : 'audio/webm';
-      mediaRecorderRef.current = new MediaRecorder(recordingDestinationRef.current.stream, { mimeType });
+      mediaRecorderRef.current = new MediaRecorder(recordingDestinationRef.current.stream, { mimeType, audioBitsPerSecond: 48000 });
       mediaRecorderRef.current.ondataavailable = (event) => {
         if (event.data.size > 0) {
           recordedChunksRef.current.push(event.data);
-          
-          // Periodic cleanup to prevent memory bloat during long calls
-          const now = Date.now();
-          if (now - lastChunkCleanupRef.current > 30000) { // Clean up every 30 seconds
-            // Keep only the last 10 minutes worth of chunks (assuming 1 second chunks)
-            const maxChunks = 600; // 10 minutes * 60 seconds
-            if (recordedChunksRef.current.length > maxChunks) {
-              const excessChunks = recordedChunksRef.current.length - maxChunks;
-              recordedChunksRef.current.splice(0, excessChunks);
-              console.log(`VoiceSupport: Cleaned up ${excessChunks} old audio chunks to prevent memory bloat`);
-            }
-            lastChunkCleanupRef.current = now;
-          }
-          
-          // Avoid expensive base64 Data URI serialization every second during a live call.
+          // Keep every chunk until stop so longer support calls are not silently truncated.
         }
       };
     }
@@ -622,10 +607,17 @@ export default function VoiceSupportAgentPage() {
     }
     const { assessment, review } = prepareVoiceCallReview(finalTranscriptText, finalConversation);
     setFinalCallArtifacts({ transcript: finalTranscriptText, audioUri: fullAudioUri, recordingScope: recordingScopeRef.current, review });
-    updateActivity(id, {
+    const recordingSaved = await updateActivity(id, {
       status, review, fullTranscriptText: finalTranscriptText, fullConversation: finalConversation,
       fullCallAudioDataUri: fullAudioUri, recordingScope: recordingScopeRef.current,
     });
+    if (fullAudioUri && !recordingSaved) {
+      toast({
+        variant: 'destructive',
+        title: 'Recording Not Saved',
+        description: 'The support recording was captured in this session but could not be confirmed in server history. Keep this page open and retry saving.',
+      });
+    }
     if (review.status === 'pending') void handleScorePostCall(id, assessment.normalizedTranscript);
   }, [conversationLog, updateActivity, stopRecording, cancelAudio, stopRecordingGraph, blobToDataUri, handleScorePostCall]);
 
