@@ -246,12 +246,13 @@ export default function VoiceSalesDashboardPage() {
   const handleScoreCall = useCallback(async (item: HistoricalSalesCallItem) => {
     const { assessment, review } = prepareVoiceCallReview(item.details.fullTranscriptText, item.details.fullConversation);
     const product = getProductByName(item.product || '');
-    const updateReview = (details: Partial<typeof item.details>) => {
-      updateActivity(item.id, details);
+    const updateReview = async (details: Partial<typeof item.details>) => {
+      const saved = await updateActivity(item.id, details);
       setSelectedCall(prev => prev?.id === item.id ? { ...prev, details: { ...prev.details, ...details } } : prev);
+      if (!saved) toast({ variant: 'destructive', title: 'Call Review Not Saved', description: 'The scoring result could not be confirmed in server history.' });
     };
 
-    updateReview({ review });
+    await updateReview({ review });
     if (review.status !== 'pending') return;
 
     setScoringInProgress(item.id);
@@ -262,11 +263,11 @@ export default function VoiceSalesDashboardPage() {
         brandUrl: product?.brandUrl,
         productContext: product ? prepareKnowledgeBaseContext(knowledgeBaseFiles, product, item.details.input.customerCohort) : undefined,
       });
-      updateReview({ review: result.review, ...(result.score ? { finalScore: result.score } : {}) });
+      await updateReview({ review: result.review, ...(result.score ? { finalScore: result.score } : {}) });
     } finally {
       setScoringInProgress(null);
     }
-  }, [updateActivity, getProductByName, knowledgeBaseFiles]);
+  }, [updateActivity, getProductByName, knowledgeBaseFiles, toast]);
 
   const handleExportTable = (formatType: 'csv' | 'pdf' | 'doc') => {
     if (filteredHistory.length === 0) {
