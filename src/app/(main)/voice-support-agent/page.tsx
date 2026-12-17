@@ -980,9 +980,11 @@ export default function VoiceSupportAgentPage() {
                           }}
                         />
                         <p className="text-xs text-muted-foreground mt-1">
-                          {isRecordingBuffering 
-                            ? "Loading full recording for seeking..."
-                            : "Full call recording - you can seek, rewind, and fast-forward"
+                          {isRecordingBuffering
+                            ? "Preparing captured audio for playback..."
+                            : recordingScope === 'customer_mic_only'
+                              ? "Customer microphone audio only; agent speech is preserved in the conversation transcript."
+                              : "Full two-way call recording - you can seek, rewind, and fast-forward."
                           }
                         </p>
                       </div>
