@@ -58,6 +58,9 @@ export async function GET(req: NextRequest) {
 export async function POST(req: NextRequest) {
   const authResult = await requireAuthSession(req, 'agent');
   if (!authResult.ok) return authResult.response;
+  if (req.headers.get('origin') !== req.nextUrl.origin) {
+    return NextResponse.json({ ok: false, error: 'Invalid origin' }, { status: 403 });
+  }
 
   const contentLength = Number(req.headers.get('content-length') || 0);
   if (Number.isFinite(contentLength) && contentLength > 26 * 1024 * 1024) {
@@ -84,8 +87,9 @@ export async function POST(req: NextRequest) {
     for (const entry of entries) {
       const activityId = String(entry.id || '');
       const module = String(entry.module || '');
-      if (!activityId || activityId.length > 120 || !module || module.length > 120) {
-        return NextResponse.json({ ok: false, error: 'Invalid activity identity or module.' }, { status: 400 });
+      if (!activityId || activityId.length > 120 || !module || module.length > 120 ||
+          String(entry.product || 'General').length > 120 || String(entry.agentName || '').length > 120) {
+        return NextResponse.json({ ok: false, error: 'Invalid activity identity, module, product or agent.' }, { status: 400 });
       }
 
       const details = safeDetails(entry.details);
