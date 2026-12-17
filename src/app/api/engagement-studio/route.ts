@@ -279,7 +279,7 @@ export async function PATCH(req: NextRequest) {
   try {
     const q = await db();
     const contextRows = await q`
-      select cross_sell_product,cross_sell_name,primary_name,cross_sell_url,primary_url,primary_benefit,secondary_benefit
+      select cross_sell_product,cross_sell_name,primary_name,product,cross_sell_url,primary_url,primary_benefit,secondary_benefit
       from ats_engagement_drafts
       where owner_id=${id} and id=${v.id} and channel=${v.channel}
       limit 1
@@ -302,11 +302,11 @@ export async function PATCH(req: NextRequest) {
       const normalize = (value: string) => value.normalize('NFKC').toLocaleLowerCase().replace(/\s+/g, ' ').trim();
       const required = [
         String(context.cross_sell_name || ''),
-        String(context.primary_name || ''),
+        String(context.primary_name || context.product || ''),
         String(context.primary_benefit || ''),
         String(context.secondary_benefit || ''),
       ].filter(Boolean);
-      if (required.length !== 3 || required.some((fact) => !normalize(v.content.body).includes(normalize(fact)))) {
+      if (required.length !== 4 || required.some((fact) => !normalize(v.content.body).includes(normalize(fact)))) {
         return json({ error: 'This cross-sell draft must retain both product names and each product’s approved benefit before approval.' }, 422);
       }
     }
