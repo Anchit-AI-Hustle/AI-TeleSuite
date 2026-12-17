@@ -367,11 +367,12 @@ export default function VoiceSupportDashboardPage() {
                     )}
                      {selectedInteraction.details.fullCallAudioDataUri ? (
                         <Card className="mb-4">
-                            <CardHeader className="pb-2 pt-3 px-4"><CardTitle className="text-sm">Full Interaction Audio Recording</CardTitle></CardHeader>
+                            <CardHeader className="pb-2 pt-3 px-4"><CardTitle className="text-sm">{selectedInteraction.details.recordingScope === 'customer_mic_only' ? 'Customer Microphone Recording' : 'Full Two-way Interaction Recording'}</CardTitle></CardHeader>
                             <CardContent className="px-4 pb-3">
                                 <audio controls src={selectedInteraction.details.fullCallAudioDataUri} className="w-full h-10">
                                     Your browser does not support the audio element.
                                 </audio>
+                                <p className="mt-1 text-xs text-muted-foreground">{selectedInteraction.details.recordingScope === 'customer_mic_only' ? 'Only customer microphone audio was captured; agent device speech is preserved in the transcript.' : 'Both sides of the conversation were captured in this recording.'}</p>
                                 <div className="mt-2 flex gap-2">
                                      <Button variant="outline" size="xs" onClick={() => downloadDataUriFile(selectedInteraction.details.fullCallAudioDataUri!, `SupportInteraction_${selectedInteraction.details.flowInput.userName || 'User'}.${audioExtensionFromDataUri(selectedInteraction.details.fullCallAudioDataUri!)}`)}><FileAudio className="mr-1 h-3"/>Download Full Audio</Button>
                                 </div>
