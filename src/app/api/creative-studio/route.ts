@@ -119,7 +119,19 @@ const ASSET_INSTRUCTIONS: Record<string,string> = {
   newsletter: 'Create a complete newsletter with subject, preheader, editorial intro, section summaries, useful links supplied in the facts and CTA.',
   lead_magnet: 'Create a downloadable guide/checklist/worksheet outline with title, promise, sections, practical steps and landing-page promotion copy. Do not promise unsupported outcomes.',
   faq_article: 'Create customer-friendly FAQs using only approved product facts; mark missing policy, price and eligibility answers explicitly.',
-  knowledge_article: 'Create a clear help-centre article with purpose, prerequisites, numbered steps, expected result, troubleshooting, escalation path and last-verified fact markers.'
+  knowledge_article: 'Create a clear help-centre article with purpose, prerequisites, numbered steps, expected result, troubleshooting, escalation path and last-verified fact markers.',
+  email_sequence: 'Create a sequenced email programme with distinct purpose, subject, preheader, message body, timing rationale and exit/suppression conditions for every email. Do not send automatically.',
+  drip_campaign: 'Create a multi-touch nurture sequence across the selected channel with timing, audience entry/exit rules, message variants, suppression rules and measurement plan.',
+  welcome_series: 'Create a useful onboarding/welcome series that sets expectations, guides first value, explains verified features and avoids overwhelming the recipient.',
+  abandoned_cart: 'Create a respectful checkout recovery sequence using only actual cart, plan and price facts supplied. Do not fabricate scarcity, discount or checkout state.',
+  customer_support_reply: 'Draft an empathetic support response with issue acknowledgement, verified troubleshooting, clear next steps and escalation boundary. Do not promise resolution that is not confirmed.',
+  sales_enablement_kit: 'Create a seller enablement pack with positioning, discovery questions, pitch, qualification guide, objections, proof checklist, competitive boundaries and follow-up templates.',
+  agent_coaching: 'Create evidence-based agent coaching from supplied call facts: observed behaviour, exact transcript evidence, impact, better alternative, practice drill and measurable next step. Never invent call evidence.',
+  release_notes: 'Create user-facing release notes with what changed, who benefits, availability, known limitations and support route. Do not claim unshipped features.',
+  survey_invite: 'Create a concise survey invitation with honest purpose, estimated duration only if supplied, privacy statement only if verified and a clear survey link.',
+  feedback_request: 'Create a respectful feedback request with specific context and simple action; do not imply incentives or benefits unless verified.',
+  testimonial_request: 'Create a neutral request for honest customer feedback. Never draft a fabricated testimonial or imply the customer endorsed the product.',
+  referral_program: 'Create referral programme copy using only verified eligibility, rewards, terms and links. Mark every missing programme term before approval.'
 };
 
 function buildLandingPageHtml(params: {brandName:string;brandUrl:string;primaryColor:string;accentColor:string;copy:z.infer<typeof copySchema>}):string {
