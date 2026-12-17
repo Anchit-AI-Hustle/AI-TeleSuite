@@ -35,8 +35,8 @@ const copySchema = z.object({
   caption: z.string().max(5000).optional(),
   hashtags: z.array(z.string().max(80)).max(30).optional(),
   script: z.string().max(16000).optional(),
-  sections: z.array(z.object({ heading: z.string().max(180), body: z.string().max(4000), assetType: z.string().max(80).optional(), channel: z.string().max(80).optional(), subject: z.string().max(180).optional(), preheader: z.string().max(160).optional(), ctaText: z.string().max(150).optional(), timing: z.string().max(120).optional(), objective: z.string().max(180).optional() })).max(30).optional(),
-  variants: z.array(z.object({ label: z.string().max(100), copy: z.string().max(3000) })).max(8).optional(),
+  sections: z.array(z.object({ heading: z.string().max(180), body: z.string().max(4000), assetType: z.string().max(80).optional(), channel: z.string().max(80).optional(), subject: z.string().max(180).optional(), preheader: z.string().max(160).optional(), ctaText: z.string().max(150).optional(), timing: z.string().max(120).optional(), objective: z.string().max(180).optional(), imagePrompt: z.string().max(3000).optional(), altText: z.string().max(500).optional(), visualDirection: z.string().max(1200).optional(), speakerNotes: z.string().max(1200).optional() })).max(30).optional(),
+  variants: z.array(z.object({ label: z.string().max(100), copy: z.string().max(3000), imagePrompt: z.string().max(2500).optional(), rationale: z.string().max(500).optional(), audienceAngle: z.string().max(300).optional() })).max(8).optional(),
   imagePrompt: z.string().max(5000).optional(),
   seoTitle: z.string().max(100).optional(),
   metaDescription: z.string().max(300).optional(),
@@ -359,16 +359,16 @@ Return only schema-conforming JSON. Keep every field specific to the selected as
     if (['social_post','social_carousel','paid_ad'].includes(v.templateType) && !(copy.caption?.trim() || copy.primaryText?.trim())) {
       return reply({error:'The selected social/ad asset did not include platform-ready primary copy. Retry generation.'},422);
     }
-    if (v.templateType === 'social_carousel' && (copy.sections?.length || 0) < 3) {
+    if (v.templateType === 'social_carousel' && ((copy.sections?.length || 0) < 3 || copy.sections?.some(section=>!section.heading.trim() || !section.body.trim()))) {
       return reply({error:'A carousel must contain at least three separately structured cards. Retry generation.'},422);
     }
     if (['email_sequence','drip_campaign','welcome_series'].includes(v.templateType) && (copy.sections?.length || 0) < 2) {
       return reply({error:'A sequence must contain at least two distinct messages with their own purpose and content. Retry generation.'},422);
     }
-    if (['email_sequence','welcome_series'].includes(v.templateType) && (v.channel !== 'email' || copy.sections?.some(section=>!section.subject?.trim() || !section.body.trim()))) {
+    if (['email_sequence','welcome_series'].includes(v.templateType) && (v.channel !== 'email' || copy.sections?.some(section=>!section.subject?.trim() || !section.preheader?.trim() || !section.timing?.trim() || !section.ctaText?.trim() || !section.body.trim()))) {
       return reply({error:'Each email in this sequence needs its own subject and complete message body. Select Email and retry.'},422);
     }
-    if (v.templateType === 'drip_campaign' && copy.sections?.some(section=>!section.channel?.trim() || !section.timing?.trim() || !section.body.trim())) {
+    if (v.templateType === 'drip_campaign' && copy.sections?.some(section=>!section.channel?.trim() || !section.timing?.trim() || !section.objective?.trim() || !section.ctaText?.trim() || !section.body.trim())) {
       return reply({error:'Each nurture touchpoint needs its channel, timing and message body. Retry generation.'},422);
     }
     if (v.templateType === 'campaign_pack' && ((copy.sections?.length || 0) < 4 || (copy.variants?.length || 0) < 3 || copy.sections?.some(section=>!section.assetType?.trim() || !section.channel?.trim() || !section.body.trim()))) {
@@ -377,10 +377,10 @@ Return only schema-conforming JSON. Keep every field specific to the selected as
     if (v.templateType === 'presentation_deck' && (copy.sections?.length || 0) < 5) {
       return reply({error:'A presentation outline needs at least five complete slides with speaker/visual notes. Retry generation.'},422);
     }
-    if (['product_image_set','moodboard','infographic','brand_identity_kit'].includes(v.templateType) && (copy.sections?.length || 0) < 4) {
+    if (['product_image_set','moodboard','infographic','brand_identity_kit'].includes(v.templateType) && ((copy.sections?.length || 0) < 4 || copy.sections?.some(section=>!section.heading.trim() || !section.body.trim()))) {
       return reply({error:'This asset family requires at least four distinct, separately structured directions or sections. Retry generation.'},422);
     }
-    if (v.templateType === 'logo_concept' && (copy.variants?.length || 0) < 3) {
+    if (v.templateType === 'logo_concept' && ((copy.variants?.length || 0) < 3 || copy.variants?.some(variant=>!variant.label.trim() || !variant.copy.trim() || !variant.imagePrompt?.trim()))) {
       return reply({error:'A logo concept pack needs at least three distinct identity directions. Retry generation.'},422);
     }
     if (v.templateType === 'data_visualization' && (copy.sections?.length || 0) < 3) {
