@@ -314,6 +314,43 @@ export default function CreativeStudioPage() {
     URL.revokeObjectURL(url);
   };
 
+  const handleDownloadText = () => {
+    if (!selectedAsset) return;
+    const copy = selectedAsset.copy_json;
+    const parts = [
+      '# ' + selectedAsset.title,
+      'Product: ' + selectedAsset.product,
+      'Asset type: ' + selectedAsset.template_type,
+      'Channel: ' + selectedAsset.channel,
+      copy.subject ? 'Subject: ' + copy.subject : '',
+      copy.preheader ? 'Preheader: ' + copy.preheader : '',
+      copy.headline ? 'Headline: ' + copy.headline : '',
+      copy.subheadline ? copy.subheadline : '',
+      copy.primaryText ? '\\n## Primary text\\n' + copy.primaryText : '',
+      copy.caption ? '\\n## Caption\\n' + copy.caption : '',
+      copy.hashtags?.length ? 'Hashtags: ' + copy.hashtags.join(' ') : '',
+      copy.emailBody ? '\\n## Main body\\n' + copy.emailBody : '',
+      copy.longFormCopy ? '\\n## Long-form content\\n' + copy.longFormCopy : '',
+      copy.sections?.length ? '\\n## Sections / cards\\n' + copy.sections.map(section=>'### '+section.heading+'\\n'+section.body).join('\\n\\n') : '',
+      copy.script ? '\\n## Script\\n' + copy.script : '',
+      copy.variants?.length ? '\\n## Variants\\n' + copy.variants.map(variant=>'### '+variant.label+'\\n'+variant.copy).join('\\n\\n') : '',
+      copy.imagePrompt ? '\\n## Visual-generation brief\\n' + copy.imagePrompt : '',
+      copy.seoTitle ? 'SEO title: ' + copy.seoTitle : '',
+      copy.metaDescription ? 'Meta description: ' + copy.metaDescription : '',
+      copy.keywords?.length ? 'Keywords: ' + copy.keywords.join(', ') : '',
+      copy.altText ? 'Alt text: ' + copy.altText : '',
+      copy.missingFacts?.length ? '\\n## Missing facts / verification\\n' + copy.missingFacts.map(x=>'- '+x).join('\\n') : '',
+      copy.productionNotes?.length ? '\\n## Production notes\\n' + copy.productionNotes.map(x=>'- '+x).join('\\n') : '',
+    ].filter(Boolean).join('\\n\\n');
+    const blob = new Blob([parts], { type: 'text/markdown;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = selectedAsset.product + '-' + selectedAsset.template_type + '.md';
+    a.click();
+    URL.revokeObjectURL(url);
+  };
+
   const handleApprove = async () => {
     if (!selectedAsset) return;
     const res = await fetch('/api/creative-studio', {
@@ -531,6 +568,9 @@ export default function CreativeStudioPage() {
                   <div className="flex flex-wrap gap-2">
                     <Button type="button" variant="outline" size="sm" onClick={handleDownloadPng}>
                       <Download className="mr-1.5 h-4 w-4" /> Export PNG
+                    </Button>
+                    <Button type="button" variant="outline" size="sm" onClick={handleDownloadText}>
+                      <Download className="mr-1.5 h-4 w-4" /> Export Copy / Content
                     </Button>
                     {selectedAsset.html_content && <Button type="button" variant="outline" size="sm" onClick={handleDownloadHtml}>
                       <Code className="mr-1.5 h-4 w-4" /> Export HTML
