@@ -23,7 +23,7 @@
     "@fastify/busboy": "^3.2.0",
     "@genkit-ai/googleai": "^1.0.0",
     "@google-cloud/storage": "^7.17.2",
-    "@google-cloud/text-to-speech": "^5.4.0",
+    "@google-cloud/text-to-speech": "^7.3.0",
     "@google/generative-ai": "^0.24.1",
     "@hookform/resolvers": "^7.0.12",
     "@huggingface/inference": "^4.13.2",
