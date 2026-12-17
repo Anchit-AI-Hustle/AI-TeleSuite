@@ -165,6 +165,18 @@ function buildResponsiveEmailHtml(params: {
     )
     .join('');
 
+  const sequenceHtml = params.copy.sections?.length
+    ? params.copy.sections.map((section,index)=>`<section style="padding:24px 0;border-bottom:1px solid #e2e8f0;">
+        <p style="font-size:12px;color:#64748b;">Email ${index+1}${section.timing ? ' · '+esc(section.timing) : ''}</p>
+        <h2 style="font-size:20px;color:#0f172a;">${esc(section.heading)}</h2>
+        ${section.subject ? '<p><strong>Subject:</strong> '+esc(section.subject)+'</p>' : ''}
+        ${section.preheader ? '<p><strong>Preheader:</strong> '+esc(section.preheader)+'</p>' : ''}
+        <p class="email-copy" style="color:#1e293b;line-height:1.6;">${esc(section.body).replace(/\\n/g,'<br/>')}</p>
+        ${section.ctaText && params.brandUrl ? '<p><a href="'+esc(params.brandUrl)+'" style="color:'+esc(params.primaryColor)+';font-weight:700;">'+esc(section.ctaText)+'</a></p>' : ''}
+      </section>`).join('')
+    : `<p class="email-copy" style="margin:0 0 16px;color:#1e293b;font-size:16px;line-height:1.6;">${esc(params.copy.emailBody).replace(/\\n/g, '<br/>')}</p>
+       <ul style="margin:0 0 24px;padding-left:20px;">${bulletsHtml}</ul>`;
+
   return `<!DOCTYPE html>
 <html lang="en">
 <head>
@@ -202,8 +214,7 @@ function buildResponsiveEmailHtml(params: {
           </tr>
           <tr>
             <td class="email-content" style="padding:28px 32px;">
-              <p class="email-copy" style="margin:0 0 16px;color:#1e293b;font-size:16px;line-height:1.6;">${esc(params.copy.emailBody).replace(/\n/g, '<br/>')}</p>
-              <ul style="margin:0 0 24px;padding-left:20px;">${bulletsHtml}</ul>
+              ${sequenceHtml}
               ${
                 params.brandUrl
                   ? `<table role="presentation" cellspacing="0" cellpadding="0"><tr><td bgcolor="${esc(params.primaryColor)}" style="background:${esc(params.primaryColor)};border-radius:8px;padding:14px 24px;"><a class="email-cta" aria-label="${esc(params.copy.ctaText)}" href="${esc(params.brandUrl)}" style="display:inline-block;min-height:44px;line-height:44px;padding:0 24px;color:#ffffff;text-decoration:none;font-weight:600;font-size:16px;">${esc(params.copy.ctaText)}</a></td></tr></table>`
