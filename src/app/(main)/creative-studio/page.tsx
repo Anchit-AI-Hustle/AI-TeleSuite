@@ -189,6 +189,7 @@ export default function CreativeStudioPage() {
           brandUrl: activeProduct.brandUrl || '',
           primaryColor: activeProduct.brandIdentity?.primaryColor || '#0F766E',
           accentColor: activeProduct.brandIdentity?.accentColor || '#F59E0B',
+          crossSellColor: targetProduct?.brandIdentity?.primaryColor || '#0F766E',
           tone: activeProduct.brandIdentity?.tone || 'Clear, trustworthy, helpful',
           templateType,
           channel,
