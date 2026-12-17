@@ -72,7 +72,11 @@ const ASSET_TYPE_OPTIONS: Array<[string,string]> = [
   ['poster','Poster / campaign graphic'],['press_release','Press release'],['product_description','Product / catalogue description'],
   ['campaign_pack','Integrated campaign pack'],['brand_story','Brand story / positioning'],['case_study','Case study / customer story'],
   ['webinar_invite','Webinar / event invitation'],['newsletter','Editorial newsletter'],['lead_magnet','Guide / checklist / lead magnet'],
-  ['faq_article','Customer FAQ'],['knowledge_article','Help-centre / knowledge article'],
+  ['faq_article','Customer FAQ'],['knowledge_article','Help-centre / knowledge article'],['email_sequence','Multi-email sequence'],
+  ['drip_campaign','Drip / nurture campaign'],['welcome_series','Welcome / onboarding series'],['abandoned_cart','Checkout / cart recovery'],
+  ['customer_support_reply','Customer support response'],['sales_enablement_kit','Sales enablement kit'],['agent_coaching','Agent coaching / QA feedback'],
+  ['release_notes','Product release notes'],['survey_invite','Survey invitation'],['feedback_request','Customer feedback request'],
+  ['testimonial_request','Testimonial / review request'],['referral_program','Referral programme campaign'],
 ];
 const CHANNEL_OPTIONS: Array<[string,string]> = [
   ['whatsapp','WhatsApp'],['email','Email'],['sms','SMS'],['instagram','Instagram'],['facebook','Facebook'],
