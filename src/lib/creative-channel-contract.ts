@@ -40,6 +40,7 @@ export function reviewChannelAsset(input:{channel:CreativeChannel;body:string;su
  }
  if(channel==='sms'&&smsMetrics(body).segments>2)warnings.push('SMS exceeds the two-segment editorial target; shorten without removing essential terms.');
  if(channel==='email'){
+  if(!destination)blocking.push('Email CTA requires a verified destination URL.');
   if(!subject.trim())blocking.push('Email subject is missing.');
   if(subject.trim().toLowerCase()===preheader.trim().toLowerCase())warnings.push('Preheader repeats the subject.');
   if(subject.length>60)warnings.push('Subject exceeds the 60-character editorial target.');
