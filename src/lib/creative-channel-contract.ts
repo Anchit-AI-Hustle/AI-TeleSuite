@@ -61,6 +61,13 @@ export function reviewChannelAsset(input:{channel:CreativeChannel;body:string;su
   warnings.push('Internal asset approval does not mean the WhatsApp template has been approved by the messaging provider.');
  }
  if(channel==='sms'&&smsMetrics(body).segments>2)warnings.push('SMS exceeds the two-segment editorial target; shorten without removing essential terms.');
+ if(channel==='instagram'&&body.length>2200)warnings.push('Instagram caption exceeds the 2,200-character platform limit.');
+ if(channel==='x'&&body.length>280)warnings.push('X copy exceeds 280 characters; split into a thread or shorten without losing context.');
+ if(channel==='linkedin'&&body.length>3000)warnings.push('LinkedIn post is unusually long; verify the current platform limit and readability.');
+ if(channel==='youtube'&&subject.length>100)warnings.push('YouTube title exceeds the 100-character platform limit.');
+ if(channel==='push'&&body.length>180)warnings.push('Push notification body is long; verify device truncation and keep the action clear.');
+ if(channel==='google_ads'&&subject.length>30)warnings.push('Google responsive search ad headlines generally have a 30-character limit; create shorter variants.');
+ if(channel==='meta_ads'&&body.length>125)warnings.push('Meta primary text may truncate on some placements; keep the opening message meaningful.');
  if(channel==='email'){
   if(!destination)blocking.push('Email CTA requires a verified destination URL.');
   if(!subject.trim())blocking.push('Email subject is missing.');
