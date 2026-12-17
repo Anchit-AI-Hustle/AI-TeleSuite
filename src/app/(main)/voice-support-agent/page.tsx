@@ -553,16 +553,16 @@ export default function VoiceSupportAgentPage() {
   };
 
   const handleScorePostCall = useCallback(async (id: string, transcript: string, retry = false) => {
-    if (!selectedProduct) return;
     if (retry) {
       const pending = prepareVoiceCallReview(transcript).review;
       setFinalCallArtifacts(prev => prev ? { ...prev, review: pending } : prev);
       updateActivity(id, { review: pending });
     }
-    const product = getProductByName(selectedProduct);
+    const productName = selectedProduct || 'General';
+    const product = getProductByName(productName);
     const result = await scoreVoiceCall(transcript, {
-      product: selectedProduct, agentName, brandUrl: product?.brandUrl,
-      productContext: product ? prepareKnowledgeBaseContext(knowledgeBaseFiles, product) : undefined,
+      product: productName, agentName, brandUrl: product?.brandUrl,
+      productContext: product ? prepareKnowledgeBaseContext(knowledgeBaseFiles, product) : 'No approved product context was available for this call; assess only what is evidenced in the transcript.',
     });
     updateActivity(id, { review: result.review, ...(result.score ? { finalScore: result.score } : {}) });
     if (currentActivityId.current === id) {
