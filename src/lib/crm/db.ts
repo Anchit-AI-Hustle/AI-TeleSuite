@@ -365,13 +365,15 @@ async function initializeCrmDb(url: string): Promise<NeonQueryFn> {
     q`alter table ats_communication_ledger add column if not exists provider_message_id text not null default ''`,
     q`alter table ats_communication_ledger add column if not exists failure_reason text not null default ''`,
     q`alter table ats_communication_ledger add column if not exists sent_at timestamptz`,
+    q`alter table ats_communication_ledger add column if not exists draft_id uuid`,
+    q`create unique index if not exists ats_communication_ledger_owner_draft_content_unique on ats_communication_ledger(owner_id,draft_id,content_hash) where draft_id is not null and content_hash <> ''`,
 
     q`create table if not exists schema_migrations (
     version text primary key,
     applied_at timestamptz not null default now()
   )`,
 
-    q`insert into schema_migrations (version) values ('0001_crm_dialer_kb_schema'), ('0002_activity_logs_and_rbac'), ('0003_campaigns_and_comm_ledger'), ('0004_crm_db_links'), ('0005_engagement_ledger_compatibility'), ('0006_engagement_drafts'), ('0007_engagement_cross_sell_context'), ('0008_engagement_primary_display_name') on conflict (version) do nothing`,
+    q`insert into schema_migrations (version) values ('0001_crm_dialer_kb_schema'), ('0002_activity_logs_and_rbac'), ('0003_campaigns_and_comm_ledger'), ('0004_crm_db_links'), ('0005_engagement_ledger_compatibility'), ('0006_engagement_drafts'), ('0007_engagement_cross_sell_context'), ('0008_engagement_primary_display_name'), ('0009_engagement_approval_idempotency') on conflict (version) do nothing`,
 
     q`create index if not exists ats_crm_leads_owner_updated_idx on ats_crm_leads(owner_id, updated_at desc)`,
     q`create index if not exists ats_crm_events_owner_lead_created_idx on ats_crm_events(owner_id, lead_id, created_at desc)`,
