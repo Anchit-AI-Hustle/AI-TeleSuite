@@ -36,6 +36,7 @@ export function useAgentVoiceOptions() {
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
   const [cloud, setCloud] = useState<boolean | null>(null);
   const [browserReady, setBrowserReady] = useState(false);
+  const [deviceSpeechSupported, setDeviceSpeechSupported] = useState(false);
   const [choice, setChoice] = useState(() => {
     if (typeof window === 'undefined') return '';
     try {
@@ -62,6 +63,7 @@ export function useAgentVoiceOptions() {
     const refresh = () => { if (active && synth) setVoices(synth.getVoices()); };
     void isCloudTtsAvailable().then(available => { if (active) setCloud(available); });
     if (synth) {
+      setDeviceSpeechSupported(true);
       synth.addEventListener('voiceschanged', refresh);
       void ensureVoicesLoaded(synth).then(found => {
         if (active) {
@@ -70,6 +72,7 @@ export function useAgentVoiceOptions() {
         }
       });
     } else {
+      setDeviceSpeechSupported(false);
       setBrowserReady(true);
     }
     return () => {
@@ -122,9 +125,9 @@ export function useAgentVoiceOptions() {
 
   const options = [
     ...(cloud ? GOOGLE_PRESET_VOICES.map(voice => ({ ...voice, name: `${voice.name} · Cloud` })) : []),
-    ...indianEnglishPortable,
+    ...(deviceSpeechSupported ? indianEnglishPortable : []),
     ...deviceOptions,
-    ...otherPortable,
+    ...(deviceSpeechSupported ? otherPortable : []),
   ];
 
   const loading = cloud === null || !browserReady;
