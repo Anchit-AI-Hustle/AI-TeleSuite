@@ -541,6 +541,10 @@ export interface CallScoringActivityDetails {
   error?: string;
   status?: 'Queued' | 'Transcribing' | 'Scoring' | 'Complete' | 'Failed' | 'Pending';
   audioDataUri?: string;
+  recordingId?: string;
+  recordingMimeType?: string;
+  recordingByteSize?: number;
+  recordingScope?: 'full' | 'customer_mic_only';
   source?: 'Manual' | 'Voice Agent';
 }
 
