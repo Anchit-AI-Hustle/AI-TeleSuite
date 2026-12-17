@@ -344,9 +344,9 @@ Return only schema-conforming JSON. Keep every field specific to the selected as
       output: { format: 'json', schema: copySchema },
     });
     copy = copySchema.parse(result.output);
-    const longFormTypes = ['blog_article','seo_content','landing_page','press_release','brand_story','case_study','newsletter','lead_magnet','faq_article','knowledge_article','brochure','campaign_pack','email_sequence','drip_campaign','welcome_series','sales_enablement_kit','agent_coaching','release_notes'];
+    const longFormTypes = ['blog_article','seo_content','landing_page','press_release','brand_story','case_study','newsletter','lead_magnet','faq_article','knowledge_article','brochure','campaign_pack','email_sequence','drip_campaign','welcome_series','sales_enablement_kit','agent_coaching','release_notes','brand_identity_kit','presentation_deck','media_kit','press_kit'];
     const scriptTypes = ['video_script','reel_script','youtube_script','sales_call_script','objection_playbook'];
-    const visualTypes = ['social_post','social_carousel','paid_ad','brochure','flyer','poster','product_comparison','whatsapp_card','email_hero'];
+    const visualTypes = ['social_post','social_carousel','paid_ad','brochure','flyer','poster','product_comparison','whatsapp_card','email_hero','landing_page','blog_article','seo_content','video_script','reel_script','youtube_script','campaign_pack','newsletter','webinar_invite','brand_story','case_study','lead_magnet','logo_concept','brand_identity_kit','moodboard','product_hero_image','product_image_set','thumbnail','event_banner','infographic','data_visualization','presentation_deck','media_kit','press_kit'];
     if (longFormTypes.includes(v.templateType) && !(copy.longFormCopy?.trim() || (copy.sections?.length || 0) >= 2)) {
       return reply({error:'The selected long-form asset did not include its required article/section content. Retry generation.'},422);
     }
@@ -373,6 +373,18 @@ Return only schema-conforming JSON. Keep every field specific to the selected as
     }
     if (v.templateType === 'campaign_pack' && ((copy.sections?.length || 0) < 4 || (copy.variants?.length || 0) < 3 || copy.sections?.some(section=>!section.assetType?.trim() || !section.channel?.trim() || !section.body.trim()))) {
       return reply({error:'An integrated campaign pack needs at least four channel-specific assets, each with asset type, channel and copy, plus three usable variants. Retry generation.'},422);
+    }
+    if (v.templateType === 'presentation_deck' && (copy.sections?.length || 0) < 5) {
+      return reply({error:'A presentation outline needs at least five complete slides with speaker/visual notes. Retry generation.'},422);
+    }
+    if (['product_image_set','moodboard','infographic','brand_identity_kit'].includes(v.templateType) && (copy.sections?.length || 0) < 4) {
+      return reply({error:'This asset family requires at least four distinct, separately structured directions or sections. Retry generation.'},422);
+    }
+    if (v.templateType === 'logo_concept' && (copy.variants?.length || 0) < 3) {
+      return reply({error:'A logo concept pack needs at least three distinct identity directions. Retry generation.'},422);
+    }
+    if (v.templateType === 'data_visualization' && !/\\d/.test(v.approvedFacts)) {
+      if (!copy.missingFacts.some(fact=>/data|number|metric|source/i.test(fact))) copy.missingFacts.push('Approved numeric source data and provenance are required before a data visualization can be finalized.');
     }
     if (v.templateType === 'paid_ad' && (copy.variants?.length || 0) < 3) {
       return reply({error:'A paid advertising asset must include at least three distinct creative/copy variants. Retry generation.'},422);
