@@ -178,7 +178,7 @@ export async function POST(req: NextRequest) {
   });
   if (!destination.ok) return reply({error:destination.error || 'Invalid destination URL'},400);
   const safeUrl = destination.url;
-  if (!/^#[0-9a-f]{6}$/i.test(v.primaryColor) || !/^#[0-9a-f]{6}$/i.test(v.accentColor)) return reply({error:'Invalid brand colours'},400);
+  if (!/^#[0-9a-f]{6}$/i.test(v.primaryColor) || !/^#[0-9a-f]{6}$/i.test(v.accentColor) || !/^#[0-9a-f]{6}$/i.test(v.crossSellColor)) return reply({error:'Invalid brand colours'},400);
   if (v.leadId) { try { const q=await getCrmDb(); const leads=await q`select id,product from ats_crm_leads where owner_id=${owner} and id=${v.leadId} and archived_at is null`; if(!leads.length || leads[0].product!==v.product)return reply({error:'Customer does not match selected product'},400); } catch { return reply({error:'Unable to verify customer'},503); } }
   const verifiedCrossSellBenefits = target ? selectVerifiedCrossSellBenefits({
     primaryFacts: v.approvedFacts,
@@ -225,17 +225,15 @@ Return JSON with headline, subject (distinct inbox subject for email), subheadli
       }
       for(const fact of [primaryPoint,secondaryPoint]){
         if(!normalized(copy.emailBody).includes(normalized(fact))){
-          copy.emailBody=copy.emailBody.trim()+'\\n\\n'+fact;
+          copy.emailBody=copy.emailBody.trim()+'\n\n'+fact;
         }
       }
       copy.crossSellBenefit=secondaryBenefit;
-      copy.crossSellName=target;
-      copy.crossSellProduct=v.crossSellProduct;
       // A cross-sell CTA must invite exploration of the secondary product, never
       // inherit the primary product's checkout wording.
       copy.ctaText=v.language==='Hindi'?'विकल्प देखें':v.language==='Hinglish'?'Explore '+target:'Explore '+target;
       if(!safeUrl)copy.missingFacts.push('Verify a destination for the cross-sell product before sending');
-      else if(!copy.emailBody.includes(safeUrl))copy.emailBody+='\\n'+safeUrl;
+      else if(!copy.emailBody.includes(safeUrl))copy.emailBody+='\n'+safeUrl;
     }
   } catch {
     return reply({error:'Creative generation unavailable. No generic or unverified asset was created. Check AI provider configuration and retry.'},503);
