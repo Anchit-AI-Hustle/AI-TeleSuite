@@ -323,12 +323,25 @@ async function initializeCrmDb(url: string): Promise<NeonQueryFn> {
     updated_at timestamptz not null default now()
   )`,
 
+    // Compatibility migration: older Post-call Engagement builds created a
+    // different ledger shape. Add the canonical CRM columns without dropping
+    // historical recipient, subject, body, direction or metadata fields.
+    q`alter table ats_communication_ledger add column if not exists product text not null default 'General'`,
+    q`alter table ats_communication_ledger add column if not exists purpose text not null default 'follow_up'`,
+    q`alter table ats_communication_ledger add column if not exists content_hash text not null default ''`,
+    q`alter table ats_communication_ledger add column if not exists body_preview text not null default ''`,
+    q`alter table ats_communication_ledger add column if not exists approval_status text not null default 'pending_review'`,
+    q`alter table ats_communication_ledger add column if not exists delivery_status text not null default 'draft'`,
+    q`alter table ats_communication_ledger add column if not exists provider_message_id text not null default ''`,
+    q`alter table ats_communication_ledger add column if not exists failure_reason text not null default ''`,
+    q`alter table ats_communication_ledger add column if not exists sent_at timestamptz`,
+
     q`create table if not exists schema_migrations (
     version text primary key,
     applied_at timestamptz not null default now()
   )`,
 
-    q`insert into schema_migrations (version) values ('0001_crm_dialer_kb_schema'), ('0002_activity_logs_and_rbac'), ('0003_campaigns_and_comm_ledger'), ('0004_crm_db_links') on conflict (version) do nothing`,
+    q`insert into schema_migrations (version) values ('0001_crm_dialer_kb_schema'), ('0002_activity_logs_and_rbac'), ('0003_campaigns_and_comm_ledger'), ('0004_crm_db_links'), ('0005_engagement_ledger_compatibility') on conflict (version) do nothing`,
 
     q`create index if not exists ats_crm_leads_owner_updated_idx on ats_crm_leads(owner_id, updated_at desc)`,
     q`create index if not exists ats_crm_events_owner_lead_created_idx on ats_crm_events(owner_id, lead_id, created_at desc)`,
