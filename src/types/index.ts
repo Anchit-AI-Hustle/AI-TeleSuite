@@ -595,6 +595,9 @@ export interface VoiceSalesAgentActivityDetails {
   fullTranscriptText?: string;
   fullConversation?: ConversationTurn[];
   fullCallAudioDataUri?: string;
+  recordingId?: string;
+  recordingMimeType?: string;
+  recordingByteSize?: number;
   recordingScope?: 'full' | 'customer_mic_only';
   status?: 'In Progress' | 'Completed' | 'Error' | 'Completed (Reset)' | 'Completed (Page Unloaded)' | 'Processing Audio';
   error?: string;
