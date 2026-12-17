@@ -99,11 +99,24 @@ export const ActivityLogProvider = ({ children }: { children: ReactNode }) => {
       }
     }, [activities, localStorageHydrated]);
     const writes = useRef(new Map<string,Promise<void>>());
+    const recordingFingerprints = useRef(new Map<string,string>());
     const persist = useCallback((entry:ActivityLogEntry) => {
       const previous=writes.current.get(entry.id)||Promise.resolve();
       const next=previous.catch(()=>{}).then(async()=>{
-        const response=await fetch('/api/activity-log',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({entries:[entry]})});
+        const details = { ...entry.details } as Record<string, unknown>;
+        const audio = typeof details.fullCallAudioDataUri === 'string' ? details.fullCallAudioDataUri : '';
+        const fingerprint = audio ? audio.length + ':' + audio.slice(0,80) + ':' + audio.slice(-80) : '';
+        const uploadAudio = Boolean(audio) && recordingFingerprints.current.get(entry.id) !== fingerprint;
+        if (audio && !uploadAudio) {
+          // The recording has already been persisted separately. Do not upload
+          // the same multi-megabyte payload again for later status/score updates.
+          delete details.fullCallAudioDataUri;
+          details.recordingId = entry.id;
+        }
+        const payloadEntry = { ...entry, details } as ActivityLogEntry;
+        const response=await fetch('/api/activity-log',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({entries:[payloadEntry]})});
         if(!response.ok)throw Error('Activity persistence failed (HTTP '+response.status+')');
+        if (uploadAudio) recordingFingerprints.current.set(entry.id, fingerprint);
       });
       writes.current.set(entry.id,next);
       void next.catch(()=>{window.dispatchEvent(new CustomEvent('ats-activity-save-error',{detail:{id:entry.id}}));}).finally(()=>{if(writes.current.get(entry.id)===next)writes.current.delete(entry.id)});
