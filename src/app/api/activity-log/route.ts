@@ -92,6 +92,11 @@ export async function POST(req: NextRequest) {
         return NextResponse.json({ ok: false, error: 'Invalid activity identity, module, product or agent.' }, { status: 400 });
       }
 
+      const timestamp = entry.timestamp ? new Date(entry.timestamp) : new Date();
+      if (!Number.isFinite(timestamp.getTime())) {
+        return NextResponse.json({ ok: false, error: 'Invalid activity timestamp.' }, { status: 400 });
+      }
+
       const details = safeDetails(entry.details);
       const audioDataUri = typeof details.fullCallAudioDataUri === 'string'
         ? details.fullCallAudioDataUri
@@ -128,11 +133,6 @@ export async function POST(req: NextRequest) {
         details.recordingMimeType = info.mimeType;
         details.recordingByteSize = info.byteSize;
         delete details.fullCallAudioDataUri;
-      }
-
-      const timestamp = entry.timestamp ? new Date(entry.timestamp) : new Date();
-      if (!Number.isFinite(timestamp.getTime())) {
-        return NextResponse.json({ ok: false, error: 'Invalid activity timestamp.' }, { status: 400 });
       }
 
       const saved = await q`
