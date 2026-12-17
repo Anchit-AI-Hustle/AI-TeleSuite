@@ -383,8 +383,15 @@ Return only schema-conforming JSON. Keep every field specific to the selected as
     if (v.templateType === 'logo_concept' && (copy.variants?.length || 0) < 3) {
       return reply({error:'A logo concept pack needs at least three distinct identity directions. Retry generation.'},422);
     }
+    if (v.templateType === 'data_visualization' && (copy.sections?.length || 0) < 3) {
+      return reply({error:'A data visualization needs at least three structured elements such as chart title, data summary and source/caveat notes.'},422);
+    }
     if (v.templateType === 'data_visualization' && !/\\d/.test(v.approvedFacts)) {
-      if (!copy.missingFacts.some(fact=>/data|number|metric|source/i.test(fact))) copy.missingFacts.push('Approved numeric source data and provenance are required before a data visualization can be finalized.');
+      const note='Approved numeric source data and provenance are required before a data visualization can be finalized.';
+      if (!copy.missingFacts.some(fact=>/data|number|metric|source/i.test(fact))) {
+        if (copy.missingFacts.length < 10) copy.missingFacts.push(note);
+        else copy.missingFacts[9] = note;
+      }
     }
     if (v.templateType === 'paid_ad' && (copy.variants?.length || 0) < 3) {
       return reply({error:'A paid advertising asset must include at least three distinct creative/copy variants. Retry generation.'},422);
