@@ -149,6 +149,7 @@ export default function VoiceSupportAgentPage() {
   const [currentTranscription, setCurrentTranscription] = useState("");
   const [finalCallArtifacts, setFinalCallArtifacts] = useState<PostCallArtifacts | null>(null);
   const endingRef = useRef(false);
+  const handleEndInteractionRef = useRef<((status?: 'Completed' | 'Completed (Page Unloaded)') => Promise<void>) | null>(null);
   const [starting, setStarting] = useState(false);
   const [recordingScope, setRecordingScope] = useState<'full' | 'customer_mic_only'>('full');
   const recordingScopeRef = useRef<'full' | 'customer_mic_only'>('full');
@@ -663,17 +664,24 @@ export default function VoiceSupportAgentPage() {
     }
   }, [callState, isRecording, startRecording, stopRecording]);
 
+  handleEndInteractionRef.current = handleEndInteraction;
+
   useEffect(() => {
-    const handleBeforeUnload = () => {
-        if (isInteractionStarted && currentActivityId.current) {
-            void handleEndInteraction('Completed (Page Unloaded)');
-        }
+    const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+      if (isInteractionStarted && currentActivityId.current) {
+        event.preventDefault();
+        event.returnValue = '';
+      }
     };
     window.addEventListener('beforeunload', handleBeforeUnload);
-    return () => {
-        window.removeEventListener('beforeunload', handleBeforeUnload);
-    };
-  }, [isInteractionStarted, handleEndInteraction]);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [isInteractionStarted]);
+
+  useEffect(() => () => {
+    if (callStateRef.current !== 'CONFIGURING' && callStateRef.current !== 'ENDED') {
+      void handleEndInteractionRef.current?.('Completed (Page Unloaded)');
+    }
+  }, []);
 
 
   const handlePreviewVoice = useCallback(async () => {
