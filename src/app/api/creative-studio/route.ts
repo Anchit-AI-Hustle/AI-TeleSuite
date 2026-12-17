@@ -336,6 +336,21 @@ Return only schema-conforming JSON. Keep every field specific to the selected as
     if (['social_post','social_carousel','paid_ad'].includes(v.templateType) && !(copy.caption?.trim() || copy.primaryText?.trim())) {
       return reply({error:'The selected social/ad asset did not include platform-ready primary copy. Retry generation.'},422);
     }
+    if (v.templateType === 'social_carousel' && (copy.sections?.length || 0) < 3) {
+      return reply({error:'A carousel must contain at least three separately structured cards. Retry generation.'},422);
+    }
+    if (['email_sequence','drip_campaign','welcome_series'].includes(v.templateType) && (copy.sections?.length || 0) < 2) {
+      return reply({error:'A sequence must contain at least two distinct messages with their own purpose and content. Retry generation.'},422);
+    }
+    if (v.templateType === 'campaign_pack' && ((copy.sections?.length || 0) < 4 || (copy.variants?.length || 0) < 3)) {
+      return reply({error:'An integrated campaign pack must contain multiple channel assets and at least three usable copy variants. Retry generation.'},422);
+    }
+    if (v.templateType === 'paid_ad' && (copy.variants?.length || 0) < 3) {
+      return reply({error:'A paid advertising asset must include at least three distinct creative/copy variants. Retry generation.'},422);
+    }
+    if (['blog_article','seo_content','knowledge_article','case_study'].includes(v.templateType) && (copy.longFormCopy?.trim().length || 0) < 1200 && (copy.sections?.length || 0) < 4) {
+      return reply({error:'The selected editorial asset is too thin. Generate a substantive long-form draft with at least four sections.'},422);
+    }
     if(target){
       const primaryName=v.brandName||v.product;
       const primaryBenefit=verifiedCrossSellBenefits!.primary;
