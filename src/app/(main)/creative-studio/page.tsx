@@ -61,6 +61,48 @@ interface CreativeAsset {
   created_at: string;
 }
 
+const ASSET_TYPE_OPTIONS: Array<[string,string]> = [
+  ['whatsapp_card','WhatsApp message / template'],['email_hero','Email campaign / newsletter'],
+  ['social_post','Organic social post'],['social_carousel','Social carousel / multi-card'],['paid_ad','Paid advertising creative'],
+  ['landing_page','Landing page / website copy'],['blog_article','Blog / long-form article'],['seo_content','SEO content / pillar page'],
+  ['video_script','Video / explainer script'],['reel_script','Reel / short-form video script'],['youtube_script','YouTube video package'],
+  ['sales_call_script','Telecalling / sales script'],['objection_playbook','Objection-handling playbook'],
+  ['push_notification','Push notification'],['in_app_message','In-app message / onboarding'],['product_comparison','Product / plan comparison'],
+  ['renewal_reminder','Renewal / retention communication'],['brochure','Brochure / one-pager'],['flyer','Flyer / event collateral'],
+  ['poster','Poster / campaign graphic'],['press_release','Press release'],['product_description','Product / catalogue description'],
+  ['campaign_pack','Integrated campaign pack'],['brand_story','Brand story / positioning'],['case_study','Case study / customer story'],
+  ['webinar_invite','Webinar / event invitation'],['newsletter','Editorial newsletter'],['lead_magnet','Guide / checklist / lead magnet'],
+  ['faq_article','Customer FAQ'],['knowledge_article','Help-centre / knowledge article'],
+];
+const CHANNEL_OPTIONS: Array<[string,string]> = [
+  ['whatsapp','WhatsApp'],['email','Email'],['sms','SMS'],['instagram','Instagram'],['facebook','Facebook'],
+  ['linkedin','LinkedIn'],['x','X'],['youtube','YouTube'],['google_ads','Google Ads'],['meta_ads','Meta Ads'],
+  ['website','Website / landing page'],['blog','Blog / SEO'],['push','Push notification'],['in_app','In-app'],
+  ['sales_call','Telecalling'],['video','Video'],['print','Print'],['internal','Internal / multi-channel'],
+];
+const OBJECTIVE_OPTIONS: Array<[string,string]> = [
+  ['awareness','Brand awareness'],['acquisition','Lead acquisition'],['consideration','Education & consideration'],
+  ['conversion','Conversion / purchase'],['onboarding','Onboarding'],['activation','Activation'],['engagement','Engagement'],
+  ['retention','Retention'],['renewal','Renewal'],['cross_sell','Cross-sell / upsell'],['win_back','Win-back'],
+  ['referral','Referral / advocacy'],['support','Customer support'],['education','Education'],['launch','Product / campaign launch'],
+  ['announcement','Announcement'],['thought_leadership','Thought leadership'],['recap','Call recap'],['payment','Payment assistance'],
+  ['benefits','Benefits / objection resolution'],['callback','Callback confirmation'],['comparison','Plan comparison'],
+];
+const FUNNEL_STAGES: Array<[string,string]> = [
+  ['awareness','Awareness'],['acquisition','Acquisition'],['consideration','Consideration'],['conversion','Conversion'],
+  ['onboarding','Onboarding'],['activation','Activation'],['engagement','Engagement'],['retention','Retention'],
+  ['renewal','Renewal'],['cross_sell','Cross-sell'],['win_back','Win-back'],['referral','Referral / advocacy'],
+  ['support','Support'],['education','Education'],
+];
+const DEFAULT_CHANNEL_BY_ASSET: Record<string,string> = {
+  whatsapp_card:'whatsapp',email_hero:'email',social_post:'instagram',social_carousel:'instagram',paid_ad:'meta_ads',
+  landing_page:'website',blog_article:'blog',seo_content:'blog',video_script:'video',reel_script:'instagram',
+  youtube_script:'youtube',sales_call_script:'sales_call',objection_playbook:'sales_call',push_notification:'push',
+  in_app_message:'in_app',product_comparison:'website',renewal_reminder:'email',brochure:'print',flyer:'print',
+  poster:'print',press_release:'website',product_description:'website',campaign_pack:'internal',brand_story:'website',
+  case_study:'website',webinar_invite:'email',newsletter:'email',lead_magnet:'website',faq_article:'website',knowledge_article:'website',
+};
+
 export default function CreativeStudioPage() {
   const { selectedProduct, getProductByName, availableProducts } = useProductContext();
   const { files: kbFiles } = useKnowledgeBase();
@@ -319,53 +361,48 @@ export default function CreativeStudioPage() {
             <CardContent>
               <form onSubmit={handleGenerate} className="space-y-4">
                 <div className="rounded-lg border bg-muted/20 p-4 space-y-3">
-                  <h3 className="font-semibold">Post-call context</h3>
-                  <Label>CRM customer (optional for reusable templates)</Label>
+                  <h3 className="font-semibold">Campaign, audience & context</h3>
+                  <Label>CRM customer (optional personalisation)</Label>
                   <Select value={leadId||'none'} onValueChange={v=>{setLeadId(v==='none'?'':v);const lead=leads.find(l=>l.id===v);setConversation(lead?.notes||'');}}>
                     <SelectTrigger><SelectValue placeholder="Select customer"/></SelectTrigger>
-                    <SelectContent><SelectItem value="none">Reusable template / no customer</SelectItem>{leads.filter(l=>l.product===activeProduct?.name).map(l=><SelectItem key={l.id} value={l.id}>{l.name}{l.consent?'':' · consent not granted'}</SelectItem>)}</SelectContent>
+                    <SelectContent><SelectItem value="none">No individual customer · reusable asset</SelectItem>{leads.filter(l=>l.product===activeProduct?.name).map(l=><SelectItem key={l.id} value={l.id}>{l.name}{l.consent?'':' · consent not granted'}</SelectItem>)}</SelectContent>
                   </Select>
-                  <Label>Follow-up purpose</Label>
-                  <Select value={purpose} onValueChange={v=>{setPurpose(v);const goals:Record<string,string>={recap:'Summarize requested information and agreed next step',payment:'Help the customer complete checkout without pressure',benefits:'Explain benefits relevant to the customer’s stated needs',renewal:'Explain verified renewal options',callback:'Confirm the requested callback',comparison:'Clarify the relevant plan differences',support:'Follow up on the customer’s support question',cross_sell:'Explain the requested complementary product'};setGoal(goals[v]||goals.recap);if(v==='renewal')setTemplateType('renewal_reminder');if(v==='comparison')setTemplateType('product_comparison')}}>
-                    <SelectTrigger><SelectValue/></SelectTrigger><SelectContent>{[['recap','Call recap'],['payment','Payment assistance'],['benefits','Benefits & objection resolution'],['renewal','Renewal'],['callback','Callback confirmation'],['comparison','Plan comparison'],['support','Support follow-up'],['cross_sell','Relevant cross-sell']].map(([v,label])=><SelectItem key={v} value={v}>{label}</SelectItem>)}</SelectContent>
-                  </Select>
-                  <Label>Conversation summary / customer question</Label>
-                  <Textarea rows={4} maxLength={12000} value={conversation} onChange={e=>setConversation(e.target.value)} placeholder="Customer’s stated requirements, objections and agreed next action. Review CRM notes and remove unnecessary personal details."/>
-                  <div className="grid gap-3 sm:grid-cols-2"><div><Label>Language</Label><Select value={language} onValueChange={setLanguage}><SelectTrigger><SelectValue/></SelectTrigger><SelectContent>{['English','Hindi','Hinglish'].map(l=><SelectItem key={l} value={l}>{l}</SelectItem>)}</SelectContent></Select></div><div><Label>Verified destination URL</Label><Input type="url" value={approvedUrl} onChange={e=>setApprovedUrl(e.target.value)} placeholder="https://…"/></div></div>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div><Label>Campaign objective</Label><Select value={purpose} onValueChange={v=>{setPurpose(v);const goals:Record<string,string>={awareness:'Build awareness and explain the selected product accurately',acquisition:'Attract qualified leads from the selected audience',consideration:'Help the audience understand and compare the product',conversion:'Help an interested audience take the next verified step',onboarding:'Help a new customer get started successfully',activation:'Help an eligible user reach the product’s first value moment',engagement:'Deliver useful ongoing product engagement',retention:'Reinforce ongoing value and reduce avoidable churn',renewal:'Explain verified renewal options clearly',cross_sell:'Introduce a relevant complementary product as an optional choice',win_back:'Re-engage an inactive audience without false urgency',referral:'Invite a satisfied customer to share a genuine recommendation',support:'Resolve a customer question with accurate guidance',education:'Teach the audience something useful and relevant',launch:'Introduce a new product or feature using verified launch details',announcement:'Communicate a verified update or announcement',thought_leadership:'Share a useful, evidence-led point of view',recap:'Summarize requested information and agreed next step',payment:'Help the customer understand a payment step',benefits:'Explain benefits relevant to the audience’s stated needs',callback:'Confirm a requested callback',comparison:'Clarify verified product or plan differences'};setGoal(goals[v]||goals.awareness);}}>
+                      <SelectTrigger><SelectValue/></SelectTrigger><SelectContent>{OBJECTIVE_OPTIONS.map(([v,label])=><SelectItem key={v} value={v}>{label}</SelectItem>)}</SelectContent>
+                    </Select></div>
+                    <div><Label>Lifecycle / funnel stage</Label><Select value={funnelStage} onValueChange={setFunnelStage}><SelectTrigger><SelectValue/></SelectTrigger><SelectContent>{FUNNEL_STAGES.map(([v,label])=><SelectItem key={v} value={v}>{label}</SelectItem>)}</SelectContent></Select></div>
+                  </div>
+                  <div className="grid gap-3 sm:grid-cols-2">
+                    <div><Label>Audience / cohort</Label><Input value={audience} onChange={e=>setAudience(e.target.value)} placeholder="Selected product’s customer segment"/></div>
+                    <div><Label>Campaign / initiative name</Label><Input value={campaignName} onChange={e=>setCampaignName(e.target.value)} placeholder="Optional campaign name"/></div>
+                  </div>
+                  <Label>Creative brief / required outcome</Label>
+                  <Textarea rows={4} maxLength={5000} value={brief} onChange={e=>setBrief(e.target.value)} placeholder="What should this asset achieve? Include the audience problem, key message, mandatory details and constraints."/>
+                  <Label>Customer / source context (optional)</Label>
+                  <Textarea rows={3} maxLength={12000} value={conversation} onChange={e=>setConversation(e.target.value)} placeholder="Use only when personalising from a call, support conversation, customer feedback or supplied source material. Remove unnecessary personal data."/>
+                  <div className="grid gap-3 sm:grid-cols-3">
+                    <div><Label>Language</Label><Select value={language} onValueChange={setLanguage}><SelectTrigger><SelectValue/></SelectTrigger><SelectContent>{['English','Hindi','Hinglish'].map(l=><SelectItem key={l} value={l}>{l}</SelectItem>)}</SelectContent></Select></div>
+                    <div><Label>Platform / placement (optional)</Label><Input value={platform} onChange={e=>setPlatform(e.target.value)} placeholder="e.g. Instagram Reels, Google Search"/></div>
+                    <div><Label>Verified destination URL</Label><Input type="url" value={approvedUrl} onChange={e=>setApprovedUrl(e.target.value)} placeholder="https://…"/></div>
+                  </div>
                 </div>
                 <div className="grid gap-3 sm:grid-cols-2">
                   <div className="space-y-1.5">
-                    <Label>Template Type</Label>
-                    <Select
-                      value={templateType}
-                      onValueChange={(v) => setTemplateType(v as typeof templateType)}
-                    >
-                      <SelectTrigger>
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="whatsapp_card">WhatsApp Promo / Info Card</SelectItem>
-                        <SelectItem value="email_hero">Email Hero & Responsive Mailer</SelectItem>
-                        <SelectItem value="product_comparison">Cross-Sell / Plan Comparison</SelectItem>
-                        <SelectItem value="renewal_reminder">Subscription Renewal Reminder</SelectItem>
-                      </SelectContent>
+                    <Label>Asset / content type</Label>
+                    <Select value={templateType} onValueChange={v=>{setTemplateType(v);setChannel(DEFAULT_CHANNEL_BY_ASSET[v]||'internal');}}>
+                      <SelectTrigger><SelectValue/></SelectTrigger>
+                      <SelectContent>{ASSET_TYPE_OPTIONS.map(([v,label])=><SelectItem key={v} value={v}>{label}</SelectItem>)}</SelectContent>
                     </Select>
                   </div>
                   <div className="space-y-1.5">
-                    <Label>Target Channel</Label>
-                    <Select value={channel} onValueChange={(v) => setChannel(v as typeof channel)}>
-                      <SelectTrigger>
-                        <SelectValue />
-                      </SelectTrigger>
-                      <SelectContent>
-                        <SelectItem value="whatsapp">WhatsApp</SelectItem>
-                        <SelectItem value="email">Email</SelectItem>
-                        <SelectItem value="sms">SMS</SelectItem>
-                      </SelectContent>
+                    <Label>Channel / platform</Label>
+                    <Select value={channel} onValueChange={setChannel}>
+                      <SelectTrigger><SelectValue/></SelectTrigger>
+                      <SelectContent>{CHANNEL_OPTIONS.map(([v,label])=><SelectItem key={v} value={v}>{label}</SelectItem>)}</SelectContent>
                     </Select>
                   </div>
                 </div>
-
                 <div className="space-y-1.5">
                   <Label>Cross-Sell Target Product (Optional)</Label>
                   <Select value={crossSellProduct} onValueChange={setCrossSellProduct}>
