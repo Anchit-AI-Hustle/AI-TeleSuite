@@ -280,7 +280,7 @@ export default function CreativeStudioPage() {
       if (!res.ok) throw new Error(data.error || 'Generation failed');
       setSelectedAsset(data.asset);
       setAssets((prev) => [data.asset, ...prev]);
-      toast({ title: 'Creative Asset Generated', description: 'Review facts and export as PNG or HTML.' });
+      toast({ title: 'Creative Asset Generated', description: 'Review the copy, visual direction and channel checks before export.' });
     } catch (err) {
       toast({
         variant: 'destructive',
@@ -308,7 +308,7 @@ export default function CreativeStudioPage() {
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `${selectedAsset.product}-mailer.html`;
+    a.download = `${selectedAsset.product}-${selectedAsset.template_type}.html`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -460,7 +460,7 @@ export default function CreativeStudioPage() {
                     </>
                   ) : (
                     <>
-                      <Sparkles className="mr-2 h-4 w-4" /> Generate Branded Asset
+                      <Sparkles className="mr-2 h-4 w-4" /> Generate Content & Assets
                     </>
                   )}
                 </Button>
@@ -518,12 +518,13 @@ export default function CreativeStudioPage() {
                     </div>
                   )}
 
-                  <div className="rounded-lg border p-4 space-y-3"><h3 className="font-semibold">Primary copy · {selectedAsset.channel}</h3><p className="whitespace-pre-wrap text-sm leading-relaxed">{selectedAsset.copy_json.primaryText || selectedAsset.copy_json.caption || selectedAsset.copy_json.emailBody}</p>{selectedAsset.copy_json.caption && <div><h4 className="text-sm font-medium">Caption</h4><p className="whitespace-pre-wrap text-sm">{selectedAsset.copy_json.caption}</p></div>}{selectedAsset.copy_json.hashtags?.length ? <p className="text-sm text-primary">{selectedAsset.copy_json.hashtags.map(tag=>tag.startsWith('#')?tag:'#'+tag).join(' ')}</p> : null}<Button type="button" variant="outline" size="sm" onClick={()=>void navigator.clipboard.writeText(selectedAsset.copy_json.primaryText || selectedAsset.copy_json.caption || selectedAsset.copy_json.emailBody).then(()=>toast({title:'Copy copied'})).catch(()=>toast({variant:'destructive',title:'Clipboard unavailable'}))}>Copy primary copy</Button></div>
+                  <div className="rounded-lg border p-4 space-y-3"><h3 className="font-semibold">Primary copy · {selectedAsset.channel}</h3>{selectedAsset.copy_json.subject&&<p className="text-sm"><strong>Subject:</strong> {selectedAsset.copy_json.subject}</p>}{selectedAsset.copy_json.preheader&&selectedAsset.channel==='email'&&<p className="text-xs text-muted-foreground"><strong>Preheader:</strong> {selectedAsset.copy_json.preheader}</p>}<p className="whitespace-pre-wrap text-sm leading-relaxed">{selectedAsset.copy_json.primaryText || selectedAsset.copy_json.caption || selectedAsset.copy_json.emailBody}</p>{selectedAsset.copy_json.caption && <div><h4 className="text-sm font-medium">Caption</h4><p className="whitespace-pre-wrap text-sm">{selectedAsset.copy_json.caption}</p></div>}{selectedAsset.copy_json.hashtags?.length ? <p className="text-sm text-primary">{selectedAsset.copy_json.hashtags.map(tag=>tag.startsWith('#')?tag:'#'+tag).join(' ')}</p> : null}<Button type="button" variant="outline" size="sm" onClick={()=>void navigator.clipboard.writeText(selectedAsset.copy_json.primaryText || selectedAsset.copy_json.caption || selectedAsset.copy_json.emailBody).then(()=>toast({title:'Copy copied'})).catch(()=>toast({variant:'destructive',title:'Clipboard unavailable'}))}>Copy primary copy</Button></div>
                   {selectedAsset.copy_json.longFormCopy && <div className="rounded-lg border p-4 space-y-2"><h3 className="font-semibold">Long-form content</h3><p className="whitespace-pre-wrap text-sm leading-relaxed">{selectedAsset.copy_json.longFormCopy}</p><Button type="button" variant="outline" size="sm" onClick={()=>void navigator.clipboard.writeText(selectedAsset.copy_json.longFormCopy||'').then(()=>toast({title:'Article / content copied'}))}>Copy long-form content</Button></div>}
                   {selectedAsset.copy_json.sections?.length ? <div className="rounded-lg border p-4 space-y-3"><h3 className="font-semibold">Structured sections / carousel cards</h3>{selectedAsset.copy_json.sections.map((section,i)=><div key={i} className="border-b pb-2 last:border-0"><h4 className="font-medium">{section.heading}</h4><p className="whitespace-pre-wrap text-sm text-muted-foreground">{section.body}</p></div>)}</div> : null}
                   {selectedAsset.copy_json.script && <div className="rounded-lg border p-4 space-y-2"><h3 className="font-semibold">Production script</h3><p className="whitespace-pre-wrap text-sm leading-relaxed">{selectedAsset.copy_json.script}</p><Button type="button" variant="outline" size="sm" onClick={()=>void navigator.clipboard.writeText(selectedAsset.copy_json.script||'').then(()=>toast({title:'Script copied'}))}>Copy script</Button></div>}
                   {selectedAsset.copy_json.variants?.length ? <div className="rounded-lg border p-4 space-y-3"><h3 className="font-semibold">Creative / copy variants</h3>{selectedAsset.copy_json.variants.map((variant,i)=><div key={i} className="border-b pb-2 last:border-0"><h4 className="font-medium">{variant.label}</h4><p className="whitespace-pre-wrap text-sm">{variant.copy}</p></div>)}</div> : null}
                   {selectedAsset.copy_json.imagePrompt && <div className="rounded-lg border p-4 space-y-2"><h3 className="font-semibold">Visual-generation brief</h3><p className="whitespace-pre-wrap text-sm">{selectedAsset.copy_json.imagePrompt}</p><p className="text-xs text-muted-foreground">This is a visual prompt for image generation. The PNG export above is a branded, text-led layout; it is not represented as an AI-generated photograph or illustration.</p><Button type="button" variant="outline" size="sm" onClick={()=>void navigator.clipboard.writeText(selectedAsset.copy_json.imagePrompt||'').then(()=>toast({title:'Visual prompt copied'}))}>Copy visual prompt</Button></div>}
+                  {selectedAsset.copy_json.altText&&<p className="text-xs text-muted-foreground"><strong>Image alt text:</strong> {selectedAsset.copy_json.altText}</p>}
                   {(selectedAsset.copy_json.seoTitle || selectedAsset.copy_json.metaDescription || selectedAsset.copy_json.keywords?.length) ? <div className="rounded-lg border p-4 space-y-2"><h3 className="font-semibold">SEO metadata</h3>{selectedAsset.copy_json.seoTitle&&<p className="text-sm"><strong>Title:</strong> {selectedAsset.copy_json.seoTitle}</p>}{selectedAsset.copy_json.metaDescription&&<p className="text-sm"><strong>Description:</strong> {selectedAsset.copy_json.metaDescription}</p>}{selectedAsset.copy_json.keywords?.length&&<p className="text-sm"><strong>Keywords:</strong> {selectedAsset.copy_json.keywords.join(', ')}</p>}</div> : null}
                   {selectedAsset.copy_json.productionNotes?.length ? <div className="rounded-lg border p-4 space-y-2"><h3 className="font-semibold">Production notes</h3><ul className="list-disc pl-5 text-sm">{selectedAsset.copy_json.productionNotes.map((note,i)=><li key={i}>{note}</li>)}</ul></div> : null}
                   <div className="flex flex-wrap gap-2">
