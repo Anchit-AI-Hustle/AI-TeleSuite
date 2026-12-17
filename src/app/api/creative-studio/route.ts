@@ -90,34 +90,49 @@ function buildResponsiveEmailHtml(params: {
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="color-scheme" content="light dark" />
   <title>${esc(params.copy.subject || params.copy.headline)}</title>
+  <style type="text/css">
+    @media only screen and (max-width:600px) {
+      .email-shell { padding:12px !important; }
+      .email-card { width:100% !important; border-radius:0 !important; }
+      .email-header, .email-content { padding:22px !important; }
+      .email-cta { display:block !important; min-height:44px !important; line-height:44px !important; text-align:center !important; }
+    }
+    @media (prefers-color-scheme:dark) {
+      .email-body { background:#0f172a !important; }
+      .email-card { background:#1e293b !important; border-color:#334155 !important; }
+      .email-copy { color:#e2e8f0 !important; }
+      .email-footer { background:#0f172a !important; color:#cbd5e1 !important; }
+    }
+  </style>
 </head>
-<body style="margin:0;padding:0;background-color:#f8fafc;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;">
+<body class="email-body" style="margin:0;padding:0;background-color:#f8fafc;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;">
   <div style="display:none;max-height:0;overflow:hidden;">${esc(params.copy.preheader)}</div>
-  <table role="presentation" width="100%" cellspacing="0" cellpadding="0" style="padding:24px 12px;">
+  <table class="email-shell" role="presentation" width="100%" cellspacing="0" cellpadding="0" style="padding:24px 12px;">
     <tr>
       <td align="center">
-        <table role="presentation" width="600" cellspacing="0" cellpadding="0" bgcolor="#ffffff" style="max-width:600px;width:100%;background:#ffffff;border-radius:12px;overflow:hidden;border:1px solid #e2e8f0;">
+        <table class="email-card" role="presentation" width="600" cellspacing="0" cellpadding="0" bgcolor="#ffffff" style="max-width:600px;width:100%;background:#ffffff;border-radius:12px;overflow:hidden;border:1px solid #e2e8f0;">
           <tr>
-            <td bgcolor="${esc(params.primaryColor)}" style="background:${esc(params.primaryColor)};padding:28px 32px;color:#ffffff;">
+            <td class="email-header" bgcolor="${esc(params.primaryColor)}" style="background:${esc(params.primaryColor)};padding:28px 32px;color:#ffffff;">
               <div style="font-size:12px;letter-spacing:0.08em;text-transform:uppercase;opacity:0.9;margin-bottom:8px;">${esc(params.brandName || 'AI TeleSuite')}${params.crossSellName ? ' <span style="display:inline-block;margin-left:8px;padding:3px 8px;border-radius:999px;background:'+esc(params.crossSellColor || params.primaryColor)+';color:#ffffff;">× '+esc(params.crossSellName)+'</span>' : ''}</div>
               <h1 style="margin:0;font-size:24px;line-height:1.25;font-weight:700;">${esc(params.copy.headline)}</h1>
               <p style="margin:10px 0 0;font-size:15px;line-height:1.5;opacity:0.95;">${esc(params.copy.subheadline)}</p>
             </td>
           </tr>
           <tr>
-            <td style="padding:28px 32px;">
-              <p style="margin:0 0 16px;color:#1e293b;font-size:16px;line-height:1.6;">${esc(params.copy.emailBody).replace(/\n/g, '<br/>')}</p>
+            <td class="email-content" style="padding:28px 32px;">
+              <p class="email-copy" style="margin:0 0 16px;color:#1e293b;font-size:16px;line-height:1.6;">${esc(params.copy.emailBody).replace(/\n/g, '<br/>')}</p>
               <ul style="margin:0 0 24px;padding-left:20px;">${bulletsHtml}</ul>
               ${
                 params.brandUrl
-                  ? `<table role="presentation" cellspacing="0" cellpadding="0"><tr><td bgcolor="${esc(params.primaryColor)}" style="background:${esc(params.primaryColor)};border-radius:8px;padding:14px 24px;"><a href="${esc(params.brandUrl)}" style="color:#ffffff;text-decoration:none;font-weight:600;font-size:16px;">${esc(params.copy.ctaText)}</a></td></tr></table>`
+                  ? `<table role="presentation" cellspacing="0" cellpadding="0"><tr><td bgcolor="${esc(params.primaryColor)}" style="background:${esc(params.primaryColor)};border-radius:8px;padding:14px 24px;"><a class="email-cta" aria-label="${esc(params.copy.ctaText)}" href="${esc(params.brandUrl)}" style="display:inline-block;min-height:44px;line-height:44px;padding:0 24px;color:#ffffff;text-decoration:none;font-weight:600;font-size:16px;">${esc(params.copy.ctaText)}</a></td></tr></table>`
                   : `<span style="display:inline-block;background:${esc(params.accentColor)};color:#ffffff;font-weight:600;font-size:15px;padding:12px 24px;border-radius:8px;">${esc(params.copy.ctaText)}</span>`
               }
             </td>
           </tr>
           <tr>
-            <td style="padding:16px 32px;background:#f1f5f9;color:#64748b;font-size:12px;line-height:1.5;">
+            <td class="email-footer" data-requires-sender-unsubscribe="true" style="padding:16px 32px;background:#f1f5f9;color:#64748b;font-size:12px;line-height:1.5;">
               Sent for consented communication · ${esc(params.brandName || 'Brand Team')}
             </td>
           </tr>
