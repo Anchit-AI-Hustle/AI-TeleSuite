@@ -1,12 +1,34 @@
 // Shared editorial contracts for Creative Studio and post-call Message Studio.
 // Editorial targets are not provider approval or guaranteed deliverability.
-export type CreativeChannel = 'whatsapp' | 'email' | 'sms';
+export type CreativeChannel =
+  | 'whatsapp' | 'email' | 'sms'
+  | 'instagram' | 'facebook' | 'linkedin' | 'x' | 'youtube'
+  | 'google_ads' | 'meta_ads'
+  | 'website' | 'blog' | 'push' | 'in_app'
+  | 'sales_call' | 'video' | 'print' | 'internal';
+
 export const CHANNEL_BRIEFS: Record<CreativeChannel,string> = {
- whatsapp: 'Write a natural one-to-one follow-up that answers the customer question or agreed next step. Keep the body concise, use one clear action, and treat the image as optional reinforcement. Use only verified product claims and the supplied destination. Marketing or cross-sell communication requires appropriate consent and a provider-approved template where applicable; internal asset approval is not WhatsApp template approval.',
- email: 'Create a distinct subject and complementary preheader, then a customer-specific opening, up to three relevant benefits and one clear CTA. Use a fluid single-column, table-based layout with live text, inline styles, accessible contrast, descriptive image alt text, a plain-text equivalent and mobile/dark-mode fallbacks. The configured sender must inject the required preference/unsubscribe mechanism before dispatch.',
- sms: 'Write a standalone plain-text follow-up with one action and only a supplied verified destination. Calculate GSM-7 versus UCS-2 encoding and segment count. Aim for one segment where feasible, no more than two as an editorial target; never cut words, remove material terms or invent short links.'
+  whatsapp: 'Create a customer-ready WhatsApp message, campaign template or service update for the specified objective. Use natural conversational language, one clear action, approved claims and the supplied destination. Respect the selected template format and provider rules. Internal approval is not WhatsApp template approval.',
+  email: 'Create the complete email asset: distinct subject, preheader, audience-relevant opening, useful body, scannable sections, one primary CTA and a plain-text equivalent. Use approved claims, accessible copy, responsive table-based HTML and a sender-managed preference/unsubscribe mechanism before dispatch.',
+  sms: 'Create concise standalone SMS copy. Calculate GSM-7 versus UCS-2 units and segment count. Prefer one segment, target no more than two, never invent short links, and never remove material terms to meet a character target.',
+  instagram: 'Create platform-native Instagram content for the selected format: strong first-line hook, concise caption, useful visual direction, relevant hashtags and CTA. Respect safe zones and do not fabricate engagement proof.',
+  facebook: 'Create Facebook-native post, ad or community content with a clear hook, audience benefit, scannable copy, visual direction and one CTA. Avoid unsupported claims and engagement bait.',
+  linkedin: 'Create credible LinkedIn thought leadership, B2B, employer-brand or demand-generation content. Use a strong opening, evidence-led narrative, useful takeaway and restrained CTA; avoid fabricated statistics or testimonials.',
+  x: 'Create concise X posts or a coherent thread. Preserve context, strong opening, useful insight, platform-appropriate length and a clear thread sequence where selected.',
+  youtube: 'Create YouTube titles, descriptions, thumbnail direction, chapter outline, tags and a spoken script when requested. Optimize for accurate discoverability, not misleading clickbait.',
+  google_ads: 'Create Google Search/Display ad groups with keyword intent, headline and description variants, extensions/assets, landing-page alignment and character-limit warnings. Do not invent prices, ratings or offers.',
+  meta_ads: 'Create Meta ad concepts with primary text, headline, description, CTA, audience angle and distinct visual directions. Keep claims substantiated and platform-safe.',
+  website: 'Create conversion-focused website or landing-page copy with audience problem, value proposition, proof limited to approved facts, section hierarchy, FAQs, SEO metadata and a clear CTA.',
+  blog: 'Create useful long-form editorial content with a specific search or reader intent, informative structure, factual caveats, descriptive headings, internal-link suggestions and SEO metadata. Never invent sources or data.',
+  push: 'Create a short, timely, useful push notification with a concise title, body, deep-link destination and frequency-sensitive wording. Avoid false urgency.',
+  in_app: 'Create contextual in-app banners, modals, tooltips, onboarding steps or empty-state content. Keep the action clear, non-disruptive and consistent with actual product functionality.',
+  sales_call: 'Create a usable telecalling script with opening, permission, discovery questions, verified value proposition, objection responses, compliance language, branching paths and close/follow-up options.',
+  video: 'Create a production-ready video script with hook, scene-by-scene visual direction, spoken lines, on-screen text, pacing, shot notes and CTA. Keep duration and platform constraints explicit.',
+  print: 'Create print-ready copy and layout direction for brochures, flyers, posters, one-pagers or event collateral. Use clear hierarchy, concise copy, verified details, legible CTA and print-safe content notes.',
+  internal: 'Create an internal business document, brief, presentation outline, enablement guide or announcement with clear audience, purpose, structure, decisions, owners and next steps. Distinguish facts from assumptions.'
 };
-export const CONTRACT_VERSION='post-call-2026-12-18';
+
+export const CONTRACT_VERSION='omnichannel-creative-2026-12-18';
 export function smsMetrics(body:string){
  const basic=new Set(Array.from("@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ !\"#¤%&'()*+,-./0123456789:;<=>?¡ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÑÜ§¿abcdefghijklmnopqrstuvwxyzäöñüà"));
  const extension=new Set(Array.from("^{}\\[~]|€\f"));
@@ -39,6 +61,13 @@ export function reviewChannelAsset(input:{channel:CreativeChannel;body:string;su
   warnings.push('Internal asset approval does not mean the WhatsApp template has been approved by the messaging provider.');
  }
  if(channel==='sms'&&smsMetrics(body).segments>2)warnings.push('SMS exceeds the two-segment editorial target; shorten without removing essential terms.');
+ if(channel==='instagram'&&body.length>2200)warnings.push('Instagram caption exceeds the 2,200-character platform limit.');
+ if(channel==='x'&&body.length>280)warnings.push('X copy exceeds 280 characters; split into a thread or shorten without losing context.');
+ if(channel==='linkedin'&&body.length>3000)warnings.push('LinkedIn post is unusually long; verify the current platform limit and readability.');
+ if(channel==='youtube'&&subject.length>100)warnings.push('YouTube title exceeds the 100-character platform limit.');
+ if(channel==='push'&&body.length>180)warnings.push('Push notification body is long; verify device truncation and keep the action clear.');
+ if(channel==='google_ads'&&subject.length>30)warnings.push('Google responsive search ad headlines generally have a 30-character limit; create shorter variants.');
+ if(channel==='meta_ads'&&body.length>125)warnings.push('Meta primary text may truncate on some placements; keep the opening message meaningful.');
  if(channel==='email'){
   if(!destination)blocking.push('Email CTA requires a verified destination URL.');
   if(!subject.trim())blocking.push('Email subject is missing.');

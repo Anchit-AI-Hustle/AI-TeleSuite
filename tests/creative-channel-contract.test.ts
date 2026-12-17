@@ -8,7 +8,7 @@ test('SMS respects GSM extension encoding and Unicode segments',()=>{
  assert.equal(smsMetrics('€').units,2);
  assert.equal(smsMetrics('').segments,0);
 });
-test('each channel has its own creation brief',()=>assert.equal(new Set(Object.values(CHANNEL_BRIEFS)).size,3));
+test('all supported channels have distinct creation briefs',()=>{assert.ok(Object.keys(CHANNEL_BRIEFS).length>=18);assert.equal(new Set(Object.values(CHANNEL_BRIEFS)).size,Object.keys(CHANNEL_BRIEFS).length);});
 test('blocks unapproved links but accepts supplied destination',()=>{
  assert.equal(reviewChannelAsset({channel:'whatsapp',body:'Visit https://example.com',destination:'https://example.com'}).blocking.length,0);
  assert.equal(reviewChannelAsset({channel:'whatsapp',body:'Visit https://example.net',destination:'https://example.com'}).blocking.length,1);
@@ -36,4 +36,18 @@ test('email contract blocks an unapproved HTML CTA destination',()=>{
 test('WhatsApp review distinguishes internal approval from provider template approval',()=>{
  const r=reviewChannelAsset({channel:'whatsapp',body:'Here is the information you requested about the product and the next step. Please review the verified benefits and reply if you would like assistance.',destination:'https://example.com',allowedUrls:['https://example.com']});
  assert.ok(r.warnings.some(message=>message.includes('template has been approved')));
+});
+
+test('organic, web, video, print and internal assets receive channel-specific quality briefs',()=>{
+ for(const channel of ['instagram','linkedin','youtube','website','blog','video','print','sales_call','internal'] as const){
+  assert.ok(CHANNEL_BRIEFS[channel].length>100);
+  const result=reviewChannelAsset({channel,body:'A useful asset grounded in approved product facts.'});
+  assert.deepEqual(result.blocking,[]);
+ }
+});
+
+test('platform copy checks flag overlong social, search ad and push assets',()=>{
+ assert.ok(reviewChannelAsset({channel:'x',body:'x'.repeat(281)}).warnings.some(x=>x.includes('280 characters')));
+ assert.ok(reviewChannelAsset({channel:'google_ads',body:'A short description',subject:'H'.repeat(31)}).warnings.some(x=>x.includes('30-character')));
+ assert.ok(reviewChannelAsset({channel:'push',body:'P'.repeat(181)}).warnings.some(x=>x.includes('Push notification body')));
 });
