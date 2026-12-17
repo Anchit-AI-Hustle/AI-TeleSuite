@@ -18,7 +18,7 @@ function safeHttpsUrl(value: string | undefined): URL | null {
 
 function canonicalHttpsUrl(url: URL): string {
   const value = url.toString();
-  return url.pathname === '/' && !url.search && !url.hash ? value.replace(/\\/$/, '') : value;
+  return url.pathname === '/' && !url.search && !url.hash ? value.replace(/\/$/, '') : value;
 }
 
 /**
