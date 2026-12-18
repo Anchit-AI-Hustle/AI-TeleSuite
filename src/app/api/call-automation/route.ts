@@ -465,6 +465,9 @@ export async function POST(req: NextRequest) {
       if (String(job.status) !== 'failed') {
         return reply({ error: 'Only failed scoring jobs can be retried.', status: String(job.status) }, 409);
       }
+      if (!String(job.external_file_id || '').trim()) {
+        return reply({ error: 'This job has no stable recording ID. Re-ingest the recording to create a retryable job.' }, 400);
+      }
       if (!String(job.audio_url || '').startsWith('https://')) {
         return reply({ error: 'This job has no valid HTTPS recording URL to retry.' }, 400);
       }
