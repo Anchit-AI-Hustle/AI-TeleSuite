@@ -4,6 +4,7 @@ import { z } from 'zod';
 import { SESSION_COOKIE, sessionSecret, verifySessionToken } from '@/lib/auth/session';
 import { getCrmDb } from '@/lib/crm/db';
 import { scoreLeadPriority, type CrmLeadRecord } from '@/lib/crm/intelligence';
+import { processSingleRecordingJob } from '@/app/api/call-automation/route';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -172,7 +173,8 @@ const logCallSchema = z.object({
   callStatus: z.enum(['ringing', 'connected', 'completed', 'failed', 'no-answer', 'busy']).default('completed'),
   disposition: z.string().trim().min(1).max(120),
   durationSeconds: z.number().int().min(0).max(36000).default(0),
-  recordingUrl: z.string().trim().max(500).default(''),
+  recordingUrl: z.string().trim().max(2048).default(''),
+  externalCallId: z.string().trim().max(160).optional(),
   notes: z.string().trim().max(2000).default(''),
   callbackAt: z.string().optional().nullable(),
 });
@@ -320,17 +322,79 @@ export async function POST(req: NextRequest) {
       if (!configs.length) return reply({error:'Dialer configuration not found'},404);
     }
     // log_call: Persist call log, update CRM lead stage/consent if DNC, log event, and create callback task
+    const externalCallId = d.externalCallId || crypto.randomUUID();
+    const recordingUrl = d.recordingUrl.trim();
+    let safeRecordingUrl = '';
+    if (recordingUrl) {
+      try {
+        const parsedUrl = new URL(recordingUrl);
+        if (parsedUrl.protocol !== 'https:' || parsedUrl.username || parsedUrl.password) {
+          return reply({ error: 'Recording URL must be a secure HTTPS link.' }, 400);
+        }
+        safeRecordingUrl = parsedUrl.toString();
+      } catch {
+        return reply({ error: 'Recording URL is invalid.' }, 400);
+      }
+    }
     const rows = await q`
       insert into ats_call_logs (
-        owner_id, lead_id, dialer_config_id, product, agent_name, customer_phone,
-        direction, call_status, disposition, duration_seconds, recording_url, notes, callback_at
+        owner_id, external_call_id, lead_id, dialer_config_id, product, agent_name,
+        customer_phone, phone, direction, call_status, disposition, duration_seconds,
+        recording_url, notes, callback_at, call_intelligence_status
       ) values (
-        ${owner}, ${d.leadId ?? null}, ${d.dialerConfigId ?? null}, ${d.product}, ${d.agentName},
-        ${d.customerPhone}, ${d.direction}, ${d.callStatus}, ${d.disposition}, ${d.durationSeconds},
-        ${d.recordingUrl}, ${d.notes}, ${d.callbackAt || null}
+        ${owner}, ${externalCallId}, ${d.leadId ?? null}, ${d.dialerConfigId ?? null},
+        ${d.product}, ${d.agentName}, ${d.customerPhone}, ${d.customerPhone},
+        ${d.direction}, ${d.callStatus}, ${d.disposition}, ${d.durationSeconds},
+        ${safeRecordingUrl}, ${d.notes}, ${d.callbackAt || null},
+        ${safeRecordingUrl ? 'queued' : (['failed','no-answer','busy'].includes(d.callStatus) ? 'not_scoreable' : 'awaiting_recording')}
       )
       returning *
     `;
+    const callLog = rows[0];
+    let intelligenceStatus = String(callLog.call_intelligence_status || 'awaiting_recording');
+    let queuedJobId: string | null = null;
+
+    if (safeRecordingUrl) {
+      const result = await processSingleRecordingJob({
+        q,
+        ownerId: owner,
+        sourceId: null,
+        product: d.product,
+        recording: {
+          externalFileId: externalCallId,
+          fileName: `manual_call_${externalCallId}.audio`,
+          audioUrl: safeRecordingUrl,
+          callerPhone: d.customerPhone,
+          agentName: d.agentName,
+        },
+        autoScore: true,
+        autoCreateTask: true,
+      });
+      queuedJobId = result.jobId || null;
+      intelligenceStatus = result.status || 'queued';
+      if (queuedJobId) {
+        const jobRows = await q`
+          select status, overall_score, call_categorisation, disposition, conversion_readiness,
+                 transcript, error_message
+          from ats_automation_jobs where owner_id=${owner} and id=${queuedJobId} limit 1
+        `;
+        const job = jobRows[0];
+        if (job) {
+          intelligenceStatus = String(job.status || intelligenceStatus);
+          await q`
+            update ats_call_logs set
+              automation_job_id=${queuedJobId},
+              call_intelligence_status=${intelligenceStatus},
+              call_intelligence_error=${String(job.error_message || '').slice(0,500)},
+              transcript=${String(job.transcript || '')},
+              overall_score=${job.overall_score ?? null},
+              call_categorisation=${String(job.call_categorisation || '')},
+              conversion_readiness=${String(job.conversion_readiness || '')}
+            where owner_id=${owner} and id=${callLog.id}
+          `;
+        }
+      }
+    }
 
     if (d.leadId) {
       await q`
@@ -379,7 +443,7 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    return reply({ callLog: rows[0] }, 201);
+    return reply({ callLog, externalCallId, queuedJobId, intelligenceStatus }, 201);
   } catch {
     return reply({ error: 'Dialer operation failed' }, 503);
   }
