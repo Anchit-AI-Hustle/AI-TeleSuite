@@ -90,9 +90,9 @@ async function syncCallLogFromRecording(params: {
         call_intelligence_status=${status},
         call_intelligence_error=${safeError},
         transcript=case when ${transcript} <> '' then ${transcript} else transcript end,
-        overall_score=${scoreValue},
-        call_categorisation=${category},
-        conversion_readiness=${readiness},
+        overall_score=coalesce(${scoreValue}, overall_score),
+        call_categorisation=case when ${category} <> '' then ${category} else call_categorisation end,
+        conversion_readiness=case when ${readiness} <> '' then ${readiness} else conversion_readiness end,
         notes=case when coalesce(notes,'')='' then ${'Recording ingested: ' + recording.fileName} else notes end
       where owner_id=${ownerId} and id=${callLogId}
     `;
@@ -130,8 +130,9 @@ export async function processSingleRecordingJob(params: {
   const { q, ownerId, sourceId, product, recording, autoScore, autoCreateTask, productContext } =
     params;
 
-  // Deduplicate by external_file_id for this owner and keep the dialer
-  // call record synchronized with the already-existing scoring result.
+  // Deduplicate by external_file_id. Failed jobs are retried in place when
+  // a provider resends the recording or an operator requests a retry.
+  let retryJobId: string | null = null;
   if (recording.externalFileId) {
     const existing = await q`
       select id, status, overall_score, call_categorisation, disposition,
@@ -142,20 +143,36 @@ export async function processSingleRecordingJob(params: {
     `;
     if (existing.length > 0) {
       const job = existing[0];
-      await syncCallLogFromRecording({
-        q, ownerId, product, recording, jobId: String(job.id),
-        matchedLeadId: (job.matched_lead_id as string | null) || null,
-        status: String(job.status || 'queued'),
-        error: String(job.error_message || ''),
-        score: {
-          overallScore: job.overall_score == null ? undefined : Number(job.overall_score),
-          callCategorisation: String(job.call_categorisation || ''),
-          callDisposition: String(job.disposition || ''),
-          conversionReadiness: String(job.conversion_readiness || ''),
-          transcript: String(job.transcript || ''),
-        },
-      });
-      return { skipped: true, reason: 'duplicate', jobId: job.id as string, status: String(job.status || 'queued') };
+      if (String(job.status) === 'failed' && autoScore) {
+        retryJobId = String(job.id);
+        await q`
+          update ats_automation_jobs set
+            status='scoring', error_message='',
+            source_id=coalesce(${sourceId}, source_id),
+            audio_url=${recording.audioUrl},
+            file_name=${recording.fileName},
+            caller_phone=${canonicalPhone || recording.callerPhone},
+            agent_name=${recording.agentName},
+            product=${product},
+            matched_lead_id=coalesce(${matchedLeadId}, matched_lead_id)
+          where owner_id=${ownerId} and id=${retryJobId}
+        `;
+      } else {
+        await syncCallLogFromRecording({
+          q, ownerId, product, recording, jobId: String(job.id),
+          matchedLeadId: (job.matched_lead_id as string | null) || null,
+          status: String(job.status || 'queued'),
+          error: String(job.error_message || ''),
+          score: {
+            overallScore: job.overall_score == null ? undefined : Number(job.overall_score),
+            callCategorisation: String(job.call_categorisation || ''),
+            callDisposition: String(job.disposition || ''),
+            conversionReadiness: String(job.conversion_readiness || ''),
+            transcript: String(job.transcript || ''),
+          },
+        });
+        return { skipped: true, reason: 'duplicate', jobId: job.id as string, status: String(job.status || 'queued') };
+      }
     }
   }
 
@@ -180,17 +197,22 @@ export async function processSingleRecordingJob(params: {
     }
   }
 
-  const inserted = await q`
-    insert into ats_automation_jobs (
-      owner_id, source_id, external_file_id, file_name, audio_url, caller_phone, agent_name, product, status, matched_lead_id
-    ) values (
-      ${ownerId}, ${sourceId}, ${recording.externalFileId}, ${recording.fileName}, ${recording.audioUrl},
-      ${canonicalPhone || recording.callerPhone}, ${recording.agentName}, ${product},
-      ${autoScore ? 'scoring' : 'queued'}, ${matchedLeadId}
-    )
-    returning id
-  `;
-  const jobId = inserted[0].id as string;
+  let jobId: string;
+  if (retryJobId) {
+    jobId = retryJobId;
+  } else {
+    const inserted = await q`
+      insert into ats_automation_jobs (
+        owner_id, source_id, external_file_id, file_name, audio_url, caller_phone, agent_name, product, status, matched_lead_id
+      ) values (
+        ${ownerId}, ${sourceId}, ${recording.externalFileId}, ${recording.fileName}, ${recording.audioUrl},
+        ${canonicalPhone || recording.callerPhone}, ${recording.agentName}, ${product},
+        ${autoScore ? 'scoring' : 'queued'}, ${matchedLeadId}
+      )
+      returning id
+    `;
+    jobId = inserted[0].id as string;
+  }
 
   if (!autoScore) {
     await syncCallLogFromRecording({
