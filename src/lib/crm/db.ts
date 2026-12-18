@@ -197,7 +197,7 @@ async function initializeCrmDb(url: string): Promise<NeonQueryFn> {
     q`alter table ats_automation_jobs add column if not exists analysis_json jsonb not null default '{}'::jsonb`,
     q`alter table ats_automation_jobs add column if not exists error_message text not null default ''`,
     q`alter table ats_automation_jobs add column if not exists completed_at timestamptz`,
-    q`create unique index if not exists ats_automation_jobs_owner_external_unique on ats_automation_jobs(owner_id, external_file_id) where external_file_id <> ''`,
+    q`DO $ BEGIN IF NOT EXISTS (SELECT 1 FROM (SELECT owner_id, external_file_id FROM ats_automation_jobs WHERE external_file_id <> '' GROUP BY owner_id, external_file_id HAVING COUNT(*) > 1) duplicates) THEN CREATE UNIQUE INDEX IF NOT EXISTS ats_automation_jobs_owner_external_unique ON ats_automation_jobs(owner_id, external_file_id) WHERE external_file_id <> ''; END IF; END $`,
 
     q`create table if not exists ats_creative_assets (
     id uuid primary key default gen_random_uuid(),
@@ -265,6 +265,7 @@ async function initializeCrmDb(url: string): Promise<NeonQueryFn> {
     q`alter table ats_dialer_configs add column if not exists max_retry_attempts integer not null default 3`,
     q`alter table ats_dialer_configs add column if not exists cooldown_minutes integer not null default 120`,
     q`alter table ats_dialer_configs add column if not exists last_heartbeat_at timestamptz`,
+    q`alter table ats_dialer_configs add column if not exists updated_at timestamptz not null default now()`,
     q`update ats_dialer_configs set api_endpoint=api_base_url where api_endpoint='' and api_base_url<>''`,
 
     q`create table if not exists ats_agent_roster (
@@ -292,7 +293,9 @@ async function initializeCrmDb(url: string): Promise<NeonQueryFn> {
     q`alter table ats_agent_roster add column if not exists languages jsonb not null default '["English","Hindi"]'::jsonb`,
     q`alter table ats_agent_roster add column if not exists availability text not null default 'online'`,
     q`alter table ats_agent_roster add column if not exists daily_call_target integer not null default 50`,
+    q`alter table ats_agent_roster add column if not exists updated_at timestamptz not null default now()`,
     q`update ats_agent_roster set agent_name=coalesce(nullif(agent_name,''),nullif(name,''),nullif(agent_code,''),'Agent-'||id::text) where agent_name=''`,
+    q`update ats_agent_roster a set agent_name=a.agent_name || ' (' || coalesce(nullif(a.agent_code,''),a.id::text) || ')' where exists (select 1 from ats_agent_roster b where b.owner_id=a.owner_id and b.agent_name=a.agent_name and b.id<a.id)`,
     q`update ats_agent_roster set agent_phone=phone where agent_phone='' and phone<>''`,
     q`create unique index if not exists ats_agent_roster_owner_name_unique on ats_agent_roster(owner_id,agent_name)`,
 
@@ -331,7 +334,7 @@ async function initializeCrmDb(url: string): Promise<NeonQueryFn> {
     q`alter table ats_call_logs add column if not exists conversion_readiness text not null default ''`,
     q`update ats_call_logs set customer_phone=phone where customer_phone='' and phone<>''`,
     q`update ats_call_logs set phone=customer_phone where phone='' and customer_phone<>''`,
-    q`create unique index if not exists ats_call_logs_owner_external_unique on ats_call_logs(owner_id, external_call_id) where external_call_id <> ''`,
+    q`DO $ BEGIN IF NOT EXISTS (SELECT 1 FROM (SELECT owner_id, external_call_id FROM ats_call_logs WHERE external_call_id <> '' GROUP BY owner_id, external_call_id HAVING COUNT(*) > 1) duplicates) THEN CREATE UNIQUE INDEX IF NOT EXISTS ats_call_logs_owner_external_unique ON ats_call_logs(owner_id, external_call_id) WHERE external_call_id <> ''; END IF; END $`,
     q`create index if not exists ats_call_logs_owner_product_created_idx on ats_call_logs(owner_id, product, created_at desc)`,
 
     q`create table if not exists ats_knowledge_base (
