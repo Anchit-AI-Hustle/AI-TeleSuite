@@ -194,6 +194,7 @@ export function TelecallingWorkspace() {
     setActiveLead(item);
     setCallTimerSec(0);
     setInCall(false);
+    setActiveCallExternalId('');
     setNotes('');
     setRecordingUrl('');
 
@@ -233,7 +234,8 @@ export function TelecallingWorkspace() {
         setActiveLead(null);
       }
     } catch {
-      toast({ variant: 'destructive', title: 'Dialer Unreachable' });
+      setActiveLead(null);
+      toast({ variant: 'destructive', title: 'Dialer Unreachable', description: 'No call attempt was confirmed.' });
     }
   };
 
@@ -373,6 +375,11 @@ export function TelecallingWorkspace() {
                   <SelectItem value="predictive">Predictive</SelectItem>
                 </SelectContent>
               </Select>
+              {['progressive', 'power', 'predictive'].includes(dialingMode) && (
+                <p className="max-w-36 text-[10px] leading-tight text-muted-foreground">
+                  Requires a connected provider adapter. This mode is never simulated.
+                </p>
+              )}
             </div>
             <div className="space-y-1">
               <Label className="text-xs">Connected Dialer</Label>
