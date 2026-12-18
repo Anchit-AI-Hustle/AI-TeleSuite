@@ -89,6 +89,10 @@ const PREVIEW_TEXTS: Record<string, string> = {
 };
 
 export function getVoiceLocale(profile: string): string {
+  if (profile.startsWith('maya2:')) {
+    const language = profile.split(':')[1] || 'hi';
+    return language.toLowerCase().replace(/_/g, '-');
+  }
   return (profile.replace(/^(?:browser|locale):/, '').match(/^[a-z]{2,3}(?:[-_][a-z]{2,4})?/i)?.[0] || 'en-IN').replace(/_/g, '-');
 }
 
