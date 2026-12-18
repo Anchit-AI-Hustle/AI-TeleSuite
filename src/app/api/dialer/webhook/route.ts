@@ -102,6 +102,15 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Invalid dialer webhook authentication' }, { status: 401 });
     }
 
+    const clientCallId = stringValue(body.clientCallId, body.client_call_id, customClientCallId);
+    const localCallRows = clientCallId ? await q`
+      select agent_name, product, lead_id
+      from ats_call_logs
+      where owner_id=${String(dialer.owner_id)} and external_call_id=${clientCallId}
+      limit 1
+    ` : [];
+    const localCall = localCallRows[0] as { agent_name?: string; product?: string; lead_id?: string | null } | undefined;
+
     const rawDirection = stringValue(body.direction, body.Direction, body.callDirection, body.CallDirection).toLowerCase();
     const direction = rawDirection === 'in' || rawDirection.includes('inbound') || rawDirection.includes('incoming') ? 'inbound' : 'outbound';
     const explicitCustomerPhone = stringValue(
@@ -122,7 +131,7 @@ export async function POST(req: NextRequest) {
       (configuredCallerId && toCanonical === configuredCallerId ? fromPhone : '') ||
       (direction === 'inbound' ? fromPhone || toPhone : toPhone || fromPhone);
     const canonicalPhone = normalizeCrmPhone(rawPhone);
-    const agentName = stringValue(body.agentName, body.agent_name, body.AgentName, body.agent) || 'Dialer Agent';
+    const agentName = stringValue(body.agentName, body.agent_name, body.AgentName, body.agent) || String(localCall?.agent_name || 'Dialer Agent');
     const callStatus = normaliseStatus(stringValue(body.callStatus, body.status, body.CallStatus));
     const disposition = stringValue(body.disposition, body.Disposition, body.hangupCause, body.HangupCause) || 'Completed';
     const durationSeconds = Math.max(0, Math.min(86400, Number(body.durationSeconds || body.duration_seconds || body.duration || body.DialCallDuration || body.Duration || body.ConversationDuration || 0) || 0));
@@ -151,7 +160,6 @@ export async function POST(req: NextRequest) {
       : undefined) || leadCandidates[0];
     const resolvedProduct = matchedLead?.product || productHint || 'General';
 
-    const clientCallId = stringValue(body.clientCallId, body.client_call_id, customClientCallId);
     const providerCallId = stringValue(body.callId, body.CallSid, body.call_id, body.call_sid, body.uuid, body.id);
     const stableCallId = clientCallId || providerCallId || crypto.createHash('sha256')
       .update([dialer.id, canonicalPhone, agentName, startedAt.toISOString()].join('|'))
