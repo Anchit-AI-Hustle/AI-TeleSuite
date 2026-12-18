@@ -13,9 +13,15 @@ import {
 
 const VOICE_STORAGE_KEY = 'ai-telesuite:agent-voice-id';
 const MAYA2_LANGUAGES: Array<[string, string]> = [
-  ['as', 'Assamese'], ['bn', 'Bengali'], ['en', 'English'], ['gu', 'Gujarati'],
-  ['hi', 'Hindi'], ['kn', 'Kannada'], ['ml', 'Malayalam'], ['mr', 'Marathi'],
-  ['or', 'Odia'], ['pa', 'Punjabi'], ['ta', 'Tamil'], ['te', 'Telugu'],
+  ['hi', 'Hindi'], ['en', 'Indian English'], ['bn', 'Bengali'], ['ta', 'Tamil'],
+  ['te', 'Telugu'], ['kn', 'Kannada'], ['ml', 'Malayalam'], ['mr', 'Marathi'],
+  ['gu', 'Gujarati'], ['pa', 'Punjabi'], ['or', 'Odia'], ['as', 'Assamese · cross-lingual'],
+];
+const MAYA2_VOICES: Array<[string, string]> = [
+  ['Ahana', 'Ahana · bright female'],
+  ['Vaidehi', 'Vaidehi · calm female'],
+  ['Anirban', 'Anirban · steady male'],
+  ['Siddhant', 'Siddhant · professional male'],
 ];
 const RELEVANT_LANGS = new Set(['en', 'hi', 'ta', 'te', 'bn', 'mr', 'kn', 'gu', 'ml', 'pa', 'or', 'ur', 'as']);
 const NOVELTY_VOICE_RE = /\b(albert|bad news|bahh|bells|boing|bubbles|cellos|eddy|flo|fred|good news|grandma|grandpa|jester|junior|kathy|organ|ralph|reed|rocko|sandy|shelley|superstar|trinoids|whisper|wobble|zarvox)\b/i;
@@ -135,7 +141,10 @@ export function useAgentVoiceOptions() {
   const otherPortable = portableOptions.filter(p => !p.id.startsWith('locale:en-IN'));
 
   const maya2Options = maya2Native
-    ? MAYA2_LANGUAGES.map(([language, label]) => ({ id: `maya2:${language}`, name: `Maya 2 Native · ${label} · Self-hosted` }))
+    ? MAYA2_LANGUAGES.flatMap(([language, label]) => MAYA2_VOICES.map(([voice, voiceLabel]) => ({
+        id: `maya2:${language}:${voice}`,
+        name: `Maya 2 Native · ${label} · ${voiceLabel}`,
+      })))
     : [];
 
   const options = [
