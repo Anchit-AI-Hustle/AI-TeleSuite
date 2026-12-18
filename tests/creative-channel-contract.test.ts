@@ -33,6 +33,12 @@ test('email contract blocks an unapproved HTML CTA destination',()=>{
  assert.ok(r.blocking.some(message=>message.includes('destination not supplied')));
 });
 
+
+test('email contract rejects unsafe CTA protocols',()=>{
+ const r=reviewChannelAsset({channel:'email',subject:'Your information',preheader:'The details you requested',body:'A useful plain text message.',html:'<table role="presentation"><tr><td><a href="javascript:alert(1)">Continue</a></td></tr></table>',destination:'https://approved.example',allowedUrls:['https://approved.example']});
+ assert.ok(r.blocking.some(message=>message.includes('destination not supplied or approved')));
+});
+
 test('WhatsApp review distinguishes internal approval from provider template approval',()=>{
  const r=reviewChannelAsset({channel:'whatsapp',body:'Here is the information you requested about the product and the next step. Please review the verified benefits and reply if you would like assistance.',destination:'https://example.com',allowedUrls:['https://example.com']});
  assert.ok(r.warnings.some(message=>message.includes('template has been approved')));
