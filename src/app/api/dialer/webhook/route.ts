@@ -101,24 +101,51 @@ export async function POST(req: NextRequest) {
       | undefined;
     const resolvedProduct = productHint || matchedLead?.product || 'General';
 
-    const providerCallId = stringValue(body.clientCallId, body.client_call_id, body.callId, body.CallSid, body.call_id, body.uuid, body.id);
-    const stableCallId = providerCallId || crypto.createHash('sha256')
-      .update([dialer.id, canonicalPhone, agentName, startedAt.toISOString(), durationSeconds, recordingUrl].join('|'))
+    const clientCallId = stringValue(body.clientCallId, body.client_call_id);
+    const providerCallId = stringValue(body.callId, body.CallSid, body.call_id, body.uuid, body.id);
+    const stableCallId = clientCallId || providerCallId || crypto.createHash('sha256')
+      .update([dialer.id, canonicalPhone, agentName, startedAt.toISOString()].join('|'))
       .digest('hex');
-    const externalCallId = stableCallId.slice(0, 160);
+    let externalCallId = stableCallId.slice(0, 160);
 
     const existingRows = await q`
-      select id, automation_job_id
+      select id, external_call_id, automation_job_id
       from ats_call_logs
-      where owner_id = ${String(dialer.owner_id)} and external_call_id = ${externalCallId}
+      where owner_id = ${String(dialer.owner_id)}
+        and (
+          external_call_id = ${externalCallId}
+          or (${providerCallId} <> '' and provider_call_id = ${providerCallId})
+        )
       order by created_at asc limit 1
     `;
-    const existing = existingRows[0] as { id: string; automation_job_id: string | null } | undefined;
+    let existing = existingRows[0] as { id: string; external_call_id: string; automation_job_id: string | null } | undefined;
+
+    // Some providers do not echo the clientCallId. Correlate their first
+    // webhook to the recent pending attempt using the phone and agent while
+    // preserving our local ID for the agent's eventual wrap-up.
+    if (!existing && providerCallId && !clientCallId) {
+      const pendingRows = await q`
+        select id, external_call_id, automation_job_id
+        from ats_call_logs
+        where owner_id = ${String(dialer.owner_id)}
+          and customer_phone = ${canonicalPhone}
+          and agent_name = ${agentName}
+          and call_status in ('ringing','connected')
+          and created_at >= now() - interval '15 minutes'
+        order by created_at desc limit 1
+      `;
+      const pending = pendingRows[0] as { id: string; external_call_id: string; automation_job_id: string | null } | undefined;
+      if (pending) {
+        existing = pending;
+        externalCallId = pending.external_call_id;
+      }
+    }
 
     let callLogId: string;
     if (existing) {
       const updated = await q`
         update ats_call_logs set
+          provider_call_id = case when ${providerCallId} <> '' then ${providerCallId} else provider_call_id end,
           lead_id = coalesce(${matchedLead?.id ?? null}, lead_id),
           dialer_config_id = ${dialer.id},
           product = ${resolvedProduct},
@@ -139,11 +166,11 @@ export async function POST(req: NextRequest) {
     } else {
       const inserted = await q`
         insert into ats_call_logs (
-          owner_id, external_call_id, lead_id, dialer_config_id, product, agent_name,
+          owner_id, external_call_id, provider_call_id, lead_id, dialer_config_id, product, agent_name,
           customer_phone, phone, direction, call_status, disposition, duration_seconds,
           recording_url, notes, started_at
         ) values (
-          ${String(dialer.owner_id)}, ${externalCallId}, ${matchedLead?.id ?? null},
+          ${String(dialer.owner_id)}, ${externalCallId}, ${providerCallId}, ${matchedLead?.id ?? null},
           ${dialer.id}, ${resolvedProduct}, ${agentName}, ${canonicalPhone}, ${canonicalPhone},
           ${direction}, ${callStatus}, ${disposition}, ${durationSeconds},
           ${recordingUrl}, ${notes}, ${startedAt.toISOString()}
@@ -247,6 +274,7 @@ export async function POST(req: NextRequest) {
       ok: true,
       callLogId,
       externalCallId,
+      providerCallId: providerCallId || null,
       matchedLeadId: matchedLead?.id || null,
       queuedJobId,
       intelligenceStatus,
