@@ -73,6 +73,7 @@ interface CallLogRow {
   created_at: string;
   call_intelligence_status?: string;
   call_intelligence_error?: string;
+  automation_job_id?: string | null;
   overall_score?: number | null;
   transcript?: string;
 }
@@ -136,6 +137,7 @@ export function TelecallingWorkspace() {
   const [recordingUrl, setRecordingUrl] = useState('');
   const [callbackAt, setCallbackAt] = useState('');
   const [savingCall, setSavingCall] = useState(false);
+  const [retryingCallId, setRetryingCallId] = useState<string | null>(null);
 
   // Dialer config form
   const [dialerName, setDialerName] = useState('');
@@ -236,6 +238,32 @@ export function TelecallingWorkspace() {
     } catch {
       setActiveLead(null);
       toast({ variant: 'destructive', title: 'Dialer Unreachable', description: 'No call attempt was confirmed.' });
+    }
+  };
+
+  const handleRetryCallScoring = async (call: CallLogRow) => {
+    if (!call.automation_job_id) {
+      toast({ variant: 'destructive', title: 'No scoring job linked', description: 'Re-ingest the recording before retrying this call.' });
+      return;
+    }
+    setRetryingCallId(call.id);
+    try {
+      const response = await fetch('/api/call-automation', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'retry_job', jobId: call.automation_job_id }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || 'Could not retry call scoring.');
+      await loadDialerData();
+      toast({
+        title: data.status === 'completed' ? 'Call rescored successfully' : 'Scoring retry started',
+        description: data.status === 'completed' ? 'The call record now contains the latest transcript and score.' : 'The call record will show the scoring result when processing finishes.',
+      });
+    } catch (error) {
+      toast({ variant: 'destructive', title: 'Scoring retry failed', description: error instanceof Error ? error.message : 'Try again after checking the recording.' });
+    } finally {
+      setRetryingCallId(null);
     }
   };
 
@@ -650,6 +678,16 @@ export function TelecallingWorkspace() {
                         <TableCell className="text-xs">{c.product}</TableCell>
                         <TableCell className="text-xs">{c.call_status}</TableCell>
                         <TableCell className="text-xs">{c.disposition}</TableCell>
+                        <TableCell className="text-xs">
+                          <div className="flex items-center gap-2">
+                            <span>{c.call_intelligence_status === 'completed' ? `Scored${typeof c.overall_score === 'number' ? ` · ${c.overall_score}/5` : ''}` : c.call_intelligence_status === 'failed' ? 'Scoring failed' : c.call_intelligence_status === 'not_scoreable' ? 'Not scoreable' : c.call_intelligence_status === 'scoring' ? 'Scoring…' : 'Awaiting recording'}</span>
+                            {c.call_intelligence_status === 'failed' && c.automation_job_id && (
+                              <Button type="button" size="sm" variant="outline" className="h-6 px-2 text-[10px]" disabled={retryingCallId === c.id} onClick={() => handleRetryCallScoring(c)}>
+                                {retryingCallId === c.id ? 'Retrying…' : 'Retry'}
+                              </Button>
+                            )}
+                          </div>
+                        </TableCell>
                         <TableCell className="text-xs">{formatTimer(c.duration_seconds)}</TableCell>
                         <TableCell className="text-xs max-w-xs truncate">{c.notes || c.call_intelligence_error || '—'}</TableCell>
                       </TableRow>
