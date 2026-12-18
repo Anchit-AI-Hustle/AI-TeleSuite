@@ -252,7 +252,7 @@ export async function processSingleRecordingJob(params: {
 
     const rubricVersion = 'v2.1-vertical-calibrated';
     const needsQaReview =
-      scoreResult.overallScore < 6 ||
+      scoreResult.overallScore < 3.5 ||
       (scoreResult.redFlags?.length ?? 0) > 0 ||
       (scoreResult.transcript?.trim().length ?? 0) < 60;
 
