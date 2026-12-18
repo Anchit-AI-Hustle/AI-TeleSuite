@@ -42,8 +42,8 @@ export const DEFAULT_KNOWLEDGE_BASE: KnowledgeFile[] = [
     'default-et-pricing',
     'ET',
     'Pricing',
-    'ET - Pricing & Plan Tiers',
-    'ET Prime offers 1-Year, 2-Year, and 3-Year plans with multi-year renewal savings. Special enterprise and executive configurations (1, 3, and 5 year or 1, 3, and 7 year plans) are available for corporate and wealth cohorts. Every plan includes full access to Stock Reports Plus, ET ePaper, and curated newsletters.'
+    'ET Prime - Official Pricing & Plan Tiers',
+    'Use the live official plan page https://buy.indiatimes.com/ET/plans as the source of truth for available durations, prices, discounts, billing totals, and inclusions. Offers can vary by campaign and eligibility. Never quote a cached or assumed price/duration. Current plan-page benefits include Harvard Business Review exclusives, exclusive insights, investment ideas, ET & TOI ePaper, Wealth Edition, Alpha Trades, Stock Reports Plus, complimentary TOI+ and Docubay, and a TimesHealth+ Yoga offer where shown. Confirm the exact inclusion and eligibility on the live page before quoting.'
   ),
   makeEntry(
     'default-et-rebuttals',
@@ -79,8 +79,8 @@ export const DEFAULT_KNOWLEDGE_BASE: KnowledgeFile[] = [
     'default-toi-pricing',
     'TOI',
     'Pricing',
-    'TOI - Pricing & Plan Tiers',
-    'TOI+ offers Monthly, Quarterly, and 1-Year plans (plus 1, 2, and 3 year configurations). The Annual plan delivers the lowest effective monthly rate and uninterrupted ePaper + TOI+ access.'
+    'TOI+ - Official Pricing & Plan Tiers',
+    'Use the live official plan page https://buy.indiatimes.com/TOI/plans as the source of truth for current offer names, durations, prices, discounts, billing totals, and inclusions. Offers vary by campaign and acquisition source; never quote a cached or assumed price/duration. TOI+ membership includes 300+ exclusive stories each month, subscriber-exclusive events, six weekly newsletters, and eligible complimentary subscriptions. TOI ePaper and ET Prime access depend on the selected higher-tier plan; do not imply they are included in every TOI+ plan.'
   ),
   makeEntry(
     'default-toi-rebuttals',
