@@ -35,6 +35,11 @@ const MALE_VOICE_HINTS = /\b(male|man|rishi|prabhat|ravi|hemant|madhur|arjun|kab
 
 export function inferVoiceGender(nameOrId: string): VoiceGender | undefined {
   const lower = nameOrId.toLowerCase();
+  if (lower.startsWith('maya2:')) {
+    const voice = lower.split(':')[2] || '';
+    if (['ahana', 'vaidehi', 'malini', 'charvi', 'jahnavi', 'nivedita', 'ishwari', 'vrinda', 'kayal', 'tanushree'].includes(voice)) return 'female';
+    if (['anirban', 'nakul', 'vasant', 'siddhant', 'satvik', 'abhay', 'ritvik', 'sreekar', 'shaunak', 'akshat'].includes(voice)) return 'male';
+  }
   if (lower.endsWith(':female')) return 'female';
   if (lower.endsWith(':male')) return 'male';
   if (FEMALE_VOICE_HINTS.test(lower)) return 'female';
