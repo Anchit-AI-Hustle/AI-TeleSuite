@@ -19,7 +19,7 @@ if [[ ! -d .venv ]]; then
 fi
 source .venv/bin/activate
 python -m pip install --upgrade pip
-python -m pip install -U "mlx-audio[server]" soundfile
+python -m pip install -U "mlx-audio>=0.6.3" fastapi "uvicorn[standard]" soundfile numpy
 
 export MAYA_TTS_MODEL_ID="maya-research/maya2-native"
 export MAYA_TTS_DEFAULT_VOICE="${MAYA_TTS_DEFAULT_VOICE:-Ahana}"
