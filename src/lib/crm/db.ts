@@ -235,6 +235,8 @@ async function initializeCrmDb(url: string): Promise<NeonQueryFn> {
     created_at timestamptz not null default now(),
     updated_at timestamptz not null default now()
   )`,
+    q`alter table ats_engagement_drafts add column if not exists call_log_id uuid`,
+    q`create unique index if not exists ats_engagement_drafts_owner_call_log_unique on ats_engagement_drafts(owner_id,call_log_id) where call_log_id is not null`,
     q`alter table ats_engagement_drafts add column if not exists approved_url text not null default ''`,
     q`alter table ats_engagement_drafts add column if not exists cross_sell_product text not null default ''`,
     q`alter table ats_engagement_drafts add column if not exists cross_sell_name text not null default ''`,
@@ -333,6 +335,8 @@ async function initializeCrmDb(url: string): Promise<NeonQueryFn> {
     q`alter table ats_call_logs add column if not exists overall_score numeric(4,2)`,
     q`alter table ats_call_logs add column if not exists call_categorisation text not null default ''`,
     q`alter table ats_call_logs add column if not exists conversion_readiness text not null default ''`,
+    q`alter table ats_call_logs add column if not exists engagement_draft_status text not null default 'not_requested'`,
+    q`alter table ats_call_logs add column if not exists engagement_draft_error text not null default ''`,
     q`update ats_call_logs set customer_phone=phone where customer_phone='' and phone<>''`,
     q`update ats_call_logs set phone=customer_phone where phone='' and customer_phone<>''`,
     q`DO $ BEGIN IF NOT EXISTS (SELECT 1 FROM (SELECT owner_id, external_call_id FROM ats_call_logs WHERE external_call_id <> '' GROUP BY owner_id, external_call_id HAVING COUNT(*) > 1) duplicates) THEN CREATE UNIQUE INDEX IF NOT EXISTS ats_call_logs_owner_external_unique ON ats_call_logs(owner_id, external_call_id) WHERE external_call_id <> ''; END IF; END $`,
