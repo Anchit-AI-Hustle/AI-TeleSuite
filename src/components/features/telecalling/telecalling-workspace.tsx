@@ -123,6 +123,8 @@ export function TelecallingWorkspace() {
 
   const [activeAgent, setActiveAgent] = useState('Anchit');
   const [selectedDialerId, setSelectedDialerId] = useState<string>('');
+  const [dialingMode, setDialingMode] = useState<'manual' | 'preview' | 'progressive' | 'power' | 'predictive'>('preview');
+  const [activeCallExternalId, setActiveCallExternalId] = useState('');
   const [activeLead, setActiveLead] = useState<PrioritizedQueueItem | null>(null);
   const [callTimerSec, setCallTimerSec] = useState(0);
   const [inCall, setInCall] = useState(false);
@@ -206,9 +208,11 @@ export function TelecallingWorkspace() {
           agentName: activeAgent,
           customerPhone: item.lead.phone,
           product: item.lead.product,
+          dialingMode,
         }),
       });
-      const data = (await res.json()) as { mode?: string; telUri?: string; error?: string };
+      const data = (await res.json()) as { mode?: string; telUri?: string; externalCallId?: string; error?: string };
+      if (data.externalCallId) setActiveCallExternalId(data.externalCallId);
       if (!res.ok) {
         toast({ variant: 'destructive', title: 'Dialer Error', description: data.error || 'Call failed' });
         setActiveLead(null);
@@ -261,6 +265,7 @@ export function TelecallingWorkspace() {
       const data = (await res.json()) as { error?: string; intelligenceStatus?: string; overallScore?: number; queuedJobId?: string | null };
       if (!res.ok) throw new Error(data.error || 'Failed to log call');
       setActiveLead(null);
+      setActiveCallExternalId('');
       setCallTimerSec(0);
       setRecordingUrl('');
       await loadDialerData();
@@ -334,16 +339,16 @@ export function TelecallingWorkspace() {
 
   return (
     <div className="flex flex-col h-full">
-      <PageHeader title="Dialer & Telecalling Operations" />
+      <PageHeader title="Dialer Portal & Agent Desktop" />
       <main className="flex-1 overflow-y-auto p-4 md:p-6 space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
             <h1 className="text-2xl font-bold flex items-center gap-2">
               <Headset className="h-6 w-6 text-primary" />
-              Dialer + CRM Calling Console & Agent Syncup
+              Unified Dialer Portal · Agent Desktop
             </h1>
             <p className="text-sm text-muted-foreground">
-              Prioritized smart call queue, click-to-call dialer integration, live disposition wrap-up, and real-time agent productivity analytics.
+              Preview, progressive, power and predictive campaign modes; CRM screen-pop, consent-safe calling, recording-linked QA and agent productivity. Automatic modes require a connected provider adapter.
             </p>
           </div>
           <div className="flex items-center gap-3">
