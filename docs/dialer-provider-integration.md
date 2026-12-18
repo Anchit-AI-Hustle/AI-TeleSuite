@@ -10,7 +10,7 @@ The portal is modelled around capabilities found in mature contact-centre platfo
 - **Conversation intelligence:** transcript, rubric score, category, disposition, conversion readiness, QA flags and follow-up tasks linked to the same call record.
 - **Media plane:** real-time bidirectional audio, interruption/barge-in, codec conversion and stream health. This is separate from the HTTP call-control API.
 
-Amazon Connect's outbound campaign documentation describes agent-assisted and automated voice channels, dialing-capacity allocation and predictive pacing. Exotel's Connect Voice AI API places calls and reports status via callbacks; its AgentStream protocol sends and receives 20 ms media frames over a bidirectional WebSocket. These are separate control and media planes, not one generic HTTP endpoint.
+Amazon Connect's outbound campaign documentation describes agent-assisted and automated voice channels, dialing-capacity allocation and predictive pacing. Exotel's Connect Two Numbers API rings an agent and customer in sequence and reports status via callbacks. Its separate Connect Voice AI/AgentStream API streams 20 ms media frames over a bidirectional WebSocket. These are separate control and media planes, not one generic HTTP endpoint.
 
 ## Current TeleSuite implementation
 
@@ -34,12 +34,12 @@ Set these server-side secrets in the deployment environment:
 - `EXOTEL_API_KEY`
 - `EXOTEL_API_TOKEN`
 - `EXOTEL_CALLER_ID` (or configure caller ID on the dialer record)
-- `EXOTEL_FLOW_URL` (Exotel `my.exotel.com` App Bazaar flow URL; the adapter accepts only that host)
+- `EXOTEL_AGENT_PHONE` (optional fallback; preferably maintain each agent's phone in Agent Roster)
 - `EXOTEL_API_HOST` (defaults to `api.in.exotel.com`; only India and Singapore hosts are accepted)
 
-The adapter uses Exotel's `Calls/connect.json` endpoint, records dual-channel audio, sends ringing/answered/terminal callbacks, and passes the local attempt ID in `CustomField`. The webhook maps `CallSid`, `Status`, `To`, `From`, `RecordingUrl`, `ConversationDuration` and `Direction` back to the TeleSuite call record.
+The adapter uses Exotel's **Connect Two Numbers** API: it rings the selected agent first (`From`), then the customer (`To`), presents the ExoPhone caller ID, records dual-channel audio and sends answered/terminal callbacks. It passes the local attempt ID in `CustomField` and signs the callback with a per-call HMAC token. The webhook maps `CallSid`, `Status`, `To`, `From`, `RecordingUrl`, `ConversationDuration` and `Direction` back to the TeleSuite call record.
 
-The current Exotel adapter intentionally supports manual/preview calls through a configured App Bazaar flow. It rejects progressive/power/predictive mode selection because a single-call Connect request is not a campaign pacing engine. Configure a campaign-capable adapter before enabling those modes.
+The current Exotel adapter intentionally supports manual/preview two-leg calls. It rejects progressive/power/predictive mode selection because a single-call Connect request is not a campaign pacing engine. Configure a campaign-capable adapter before enabling those modes.
 
 ### Generic provider adapter
 
