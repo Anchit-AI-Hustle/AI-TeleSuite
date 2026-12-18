@@ -8,7 +8,7 @@ from typing import Literal
 import numpy as np
 import soundfile as sf
 from fastapi import FastAPI, Header, HTTPException
-from fastapi.responses import Response
+from fastapi.responses import Response, StreamingResponse
 from pydantic import BaseModel, Field
 from starlette.concurrency import run_in_threadpool
 
@@ -47,6 +47,48 @@ def require_auth(authorization: str | None):
     expected = "Bearer " + API_KEY
     if not authorization or not hmac.compare_digest(authorization, expected):
         raise HTTPException(status_code=401, detail="Unauthorized")
+
+@app.post("/v1/audio/speech/stream")
+async def speech_stream(request: SpeechRequest, authorization: str | None = Header(default=None)):
+    require_auth(authorization)
+    language = request.language.lower().split("-")[0]
+    voice = request.voice.strip()
+    if language not in LANGUAGES:
+        raise HTTPException(status_code=400, detail=f"Unsupported language: {language}")
+    if voice not in VOICES:
+        raise HTTPException(status_code=400, detail=f"Unknown built-in voice: {voice}")
+    if not request.input.strip():
+        raise HTTPException(status_code=400, detail="Speech text is empty.")
+    if not hasattr(app.state.tts, "astream"):
+        raise HTTPException(status_code=501, detail="This model runtime does not expose async streaming.")
+
+    async def pcm_chunks():
+        async with app.state.inference_lock:
+            async for chunk in app.state.tts.astream(
+                request.input,
+                lang=language,
+                voice=voice,
+                normalize=request.normalize,
+            ):
+                pcm = np.asarray(chunk)
+                if pcm.dtype != np.int16:
+                    pcm = np.clip(pcm.astype(np.float32), -1.0, 1.0)
+                    pcm = (pcm * 32767.0).astype(np.int16)
+                yield pcm.astype("<i2", copy=False).tobytes()
+
+    return StreamingResponse(
+        pcm_chunks(),
+        media_type="audio/pcm",
+        headers={
+            "Cache-Control": "no-store",
+            "X-TTS-Model": MODEL_ID,
+            "X-TTS-Language": language,
+            "X-TTS-Voice": voice,
+            "X-Audio-Sample-Rate": "24000",
+            "X-Audio-Channels": "1",
+            "X-Audio-Sample-Format": "s16le",
+        },
+    )
 
 @app.get("/health")
 async def health():
