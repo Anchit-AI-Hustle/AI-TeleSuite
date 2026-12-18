@@ -10,6 +10,7 @@ import {
   type ParsedDialerRecording,
 } from '@/lib/automation/drive-parser';
 import { normalizeCrmPhone } from '@/lib/crm-phone';
+import { normalizeProductIdentity } from '@/lib/products/catalog';
 import { scoreCall } from '@/ai/flows/call-scoring';
 
 export const runtime = 'nodejs';
@@ -59,7 +60,7 @@ async function syncCallLogFromRecording(params: {
       where owner_id=${ownerId}
         and customer_phone=${phone}
         and product=${product}
-        and (${agent} = 'Recording Ingestion' or agent_name=${agent})
+        and (${agent} in ('Recording Ingestion','Unknown','Dialer Agent') or agent_name=${agent})
         and coalesce(recording_url,'')=''
         and call_intelligence_status in ('awaiting_recording','queued','scoring','failed')
         and created_at >= now() - interval '14 days'
@@ -158,7 +159,7 @@ export async function processSingleRecordingJob(params: {
         `;
       } else {
         await syncCallLogFromRecording({
-          q, ownerId, product, recording, jobId: String(job.id),
+          q, ownerId, product: String(job.product || product), recording, jobId: String(job.id),
           matchedLeadId: (job.matched_lead_id as string | null) || null,
           status: String(job.status || 'queued'),
           error: String(job.error_message || ''),
@@ -177,22 +178,22 @@ export async function processSingleRecordingJob(params: {
 
   // Match CRM lead by normalized phone if available
   let matchedLeadId: string | null = null;
+  let resolvedProduct = product;
   const canonicalPhone = recording.callerPhone ? normalizeCrmPhone(recording.callerPhone) : null;
   if (canonicalPhone) {
     const leads = await q`
-      select id from ats_crm_leads
-      where owner_id=${ownerId} and phone=${canonicalPhone} and product=${product}
-      limit 1
+      select id, product from ats_crm_leads
+      where owner_id=${ownerId} and phone=${canonicalPhone} and archived_at is null
+      order by updated_at desc limit 25
     `;
-    if (leads.length > 0) {
-      matchedLeadId = leads[0].id as string;
-    } else {
-      const anyProductLead = await q`
-        select id from ats_crm_leads
-        where owner_id=${ownerId} and phone=${canonicalPhone}
-        limit 1
-      `;
-      if (anyProductLead.length > 0) matchedLeadId = anyProductLead[0].id as string;
+    const candidates = leads as Array<{ id: string; product: string }>;
+    const productKey = normalizeProductIdentity(product);
+    const matchedLead = (productKey
+      ? candidates.find((lead) => normalizeProductIdentity(lead.product) === productKey)
+      : undefined) || candidates[0];
+    if (matchedLead) {
+      matchedLeadId = matchedLead.id;
+      resolvedProduct = matchedLead.product || product;
     }
   }
 
@@ -214,7 +215,7 @@ export async function processSingleRecordingJob(params: {
         owner_id, source_id, external_file_id, file_name, audio_url, caller_phone, agent_name, product, status, matched_lead_id
       ) values (
         ${ownerId}, ${sourceId}, ${recording.externalFileId}, ${recording.fileName}, ${recording.audioUrl},
-        ${canonicalPhone || recording.callerPhone}, ${recording.agentName}, ${product},
+        ${canonicalPhone || recording.callerPhone}, ${recording.agentName}, ${resolvedProduct},
         ${autoScore ? 'scoring' : 'queued'}, ${matchedLeadId}
       )
       returning id
@@ -224,7 +225,7 @@ export async function processSingleRecordingJob(params: {
 
   if (!autoScore) {
     await syncCallLogFromRecording({
-      q, ownerId, product, recording, jobId, matchedLeadId, status: 'queued',
+      q, ownerId, product: resolvedProduct, recording, jobId, matchedLeadId, status: 'queued',
     });
     return { skipped: false, jobId, status: 'queued' };
   }
@@ -236,7 +237,7 @@ export async function processSingleRecordingJob(params: {
       where id=${jobId}
     `;
     await syncCallLogFromRecording({
-      q, ownerId, product, recording, jobId, matchedLeadId,
+      q, ownerId, product: resolvedProduct, recording, jobId, matchedLeadId,
       status: 'failed', error: 'GOOGLE_API_KEY not configured on server',
     });
     return { skipped: false, jobId, status: 'failed', error: 'GOOGLE_API_KEY not configured' };
@@ -341,7 +342,7 @@ export async function processSingleRecordingJob(params: {
     }
 
     await syncCallLogFromRecording({
-      q, ownerId, product, recording, jobId, matchedLeadId,
+      q, ownerId, product: resolvedProduct, recording, jobId, matchedLeadId,
       status: 'completed',
       score: {
         overallScore: scoreResult.overallScore,
