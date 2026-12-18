@@ -24,7 +24,7 @@ function normaliseStatus(value: string): string {
 }
 
 function parseStartedAt(body: Record<string, unknown>): Date {
-  const raw = stringValue(body.startedAt, body.startTime, body.start_time, body.StartTime, body.createdAt);
+  const raw = stringValue(body.startedAt, body.startTime, body.start_time, body.StartTime, body.DateCreated, body.createdAt, body.timestamp);
   const parsed = raw ? new Date(raw) : new Date();
   return Number.isNaN(parsed.getTime()) ? new Date() : parsed;
 }
@@ -49,25 +49,47 @@ export async function POST(req: NextRequest) {
     const dialerId = req.nextUrl.searchParams.get('dialerId')?.trim();
     const headerSecret = req.headers.get('x-webhook-secret')?.trim();
     const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
-    const bodySecret = typeof body?.secret === 'string' ? body.secret.trim() : '';
-    const secret = headerSecret || bodySecret;
-
-    if (!dialerId || !secret || !body) {
-      return NextResponse.json(
-        { error: 'dialerId, webhook secret, and JSON payload are required.' },
-        { status: 400 }
-      );
+    if (!dialerId || !body) {
+      return NextResponse.json({ error: 'dialerId and a JSON payload are required.' }, { status: 400 });
     }
+
+    const customField = stringValue(body.CustomField, body.customField);
+    let customMetadata: Record<string, unknown> = {};
+    try {
+      const parsed = JSON.parse(customField);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) customMetadata = parsed as Record<string, unknown>;
+    } catch {
+      // Non-JSON provider custom fields are allowed; they simply cannot carry
+      // the signed local call-attempt ID.
+    }
+    const customClientCallId = stringValue(customMetadata.c, customMetadata.clientCallId);
+    const bodySecret = typeof body.secret === 'string' ? body.secret.trim() : '';
+    const querySecret = req.nextUrl.searchParams.get('secret')?.trim() || '';
+    const callToken = req.nextUrl.searchParams.get('callToken')?.trim() || '';
+    const suppliedSecret = headerSecret || bodySecret || querySecret;
 
     const q = await getCrmDb();
     const dialers = await q`
       select * from ats_dialer_configs
-      where id = ${dialerId} and webhook_secret = ${secret}
+      where id = ${dialerId}
       limit 1
     `;
     const dialer = dialers[0];
     if (!dialer) {
-      return NextResponse.json({ error: 'Invalid dialerId or webhook secret' }, { status: 401 });
+      return NextResponse.json({ error: 'Unknown dialer configuration' }, { status: 401 });
+    }
+
+    const storedSecret = String(dialer.webhook_secret || '');
+    const validStaticSecret = Boolean(suppliedSecret && storedSecret && suppliedSecret === storedSecret);
+    let validCallToken = false;
+    if (!validStaticSecret && callToken && customClientCallId && storedSecret) {
+      const expectedToken = crypto.createHmac('sha256', storedSecret).update(customClientCallId).digest('hex');
+      const expectedBuffer = Buffer.from(expectedToken);
+      const suppliedBuffer = Buffer.from(callToken);
+      validCallToken = expectedBuffer.length === suppliedBuffer.length && crypto.timingSafeEqual(expectedBuffer, suppliedBuffer);
+    }
+    if (!validStaticSecret && !validCallToken) {
+      return NextResponse.json({ error: 'Invalid dialer webhook authentication' }, { status: 401 });
     }
 
     const rawDirection = stringValue(body.direction, body.Direction, body.callDirection, body.CallDirection).toLowerCase();
@@ -119,7 +141,7 @@ export async function POST(req: NextRequest) {
       : undefined) || leadCandidates[0];
     const resolvedProduct = matchedLead?.product || productHint || 'General';
 
-    const clientCallId = stringValue(body.clientCallId, body.client_call_id);
+    const clientCallId = stringValue(body.clientCallId, body.client_call_id, customClientCallId);
     const providerCallId = stringValue(body.callId, body.CallSid, body.call_id, body.call_sid, body.uuid, body.id);
     const stableCallId = clientCallId || providerCallId || crypto.createHash('sha256')
       .update([dialer.id, canonicalPhone, agentName, startedAt.toISOString()].join('|'))
