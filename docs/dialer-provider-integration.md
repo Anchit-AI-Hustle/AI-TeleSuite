@@ -34,7 +34,7 @@ Set these server-side secrets in the deployment environment:
 - `EXOTEL_API_KEY`
 - `EXOTEL_API_TOKEN`
 - `EXOTEL_CALLER_ID` (or configure caller ID on the dialer record)
-- `EXOTEL_FLOW_URL` (HTTPS App Bazaar flow URL)
+- `EXOTEL_FLOW_URL` (Exotel `my.exotel.com` App Bazaar flow URL; the adapter accepts only that host)
 - `EXOTEL_API_HOST` (defaults to `api.in.exotel.com`; only India and Singapore hosts are accepted)
 
 The adapter uses Exotel's `Calls/connect.json` endpoint, records dual-channel audio, sends ringing/answered/terminal callbacks, and passes the local attempt ID in `CustomField`. The webhook maps `CallSid`, `Status`, `To`, `From`, `RecordingUrl`, `ConversationDuration` and `Direction` back to the TeleSuite call record.
