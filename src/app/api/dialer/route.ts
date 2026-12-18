@@ -365,9 +365,9 @@ export async function POST(req: NextRequest) {
       try {
         const parsedUrl = new URL(recordingUrl);
         const host = parsedUrl.hostname.toLowerCase();
-        const privateHost = host === 'localhost' || host.endsWith('.local') || host === '::1' ||
-          /^127\./.test(host) || /^10\./.test(host) || /^192\.168\./.test(host) ||
-          /^172\.(1[6-9]|2\d|3[01])\./.test(host);
+        const privateHost = host === 'localhost' || host.endsWith('.local') || host === '::1' || host === '0.0.0.0' ||
+          /^127\./.test(host) || /^10\./.test(host) || /^192\.168\./.test(host) || /^169\.254\./.test(host) ||
+          /^172\.(1[6-9]|2\d|3[01])\./.test(host) || /^fc[0-9a-f]{2}:/i.test(host) || /^fe80:/i.test(host);
         if (parsedUrl.protocol !== 'https:' || parsedUrl.username || parsedUrl.password || privateHost) {
           return reply({ error: 'Recording URL must be a public HTTPS link without credentials or a private-network destination.' }, 400);
         }
