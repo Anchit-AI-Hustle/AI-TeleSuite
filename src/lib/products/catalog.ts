@@ -392,9 +392,11 @@ export const DEFAULT_PRODUCT_NAMES = DEFAULT_PRODUCTS.map((p) => p.name);
 const PRODUCT_IDENTITY_ALIASES: Record<string, string> = {
   et: 'et',
   etprime: 'et',
+  etetprime: 'et',
   theeconomictimes: 'et',
   toi: 'toi',
   toiplus: 'toi',
+  toitoi: 'toi',
   timesofindia: 'toi',
   timeshealth: 'timeshealth',
   timeshealthplus: 'timeshealth',
