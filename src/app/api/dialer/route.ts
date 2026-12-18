@@ -353,6 +353,7 @@ export async function POST(req: NextRequest) {
     const callLog = rows[0];
     let intelligenceStatus = String(callLog.call_intelligence_status || 'awaiting_recording');
     let queuedJobId: string | null = null;
+    let overallScore: number | null = null;
 
     if (safeRecordingUrl) {
       const result = await processSingleRecordingJob({
@@ -381,6 +382,7 @@ export async function POST(req: NextRequest) {
         const job = jobRows[0];
         if (job) {
           intelligenceStatus = String(job.status || intelligenceStatus);
+          overallScore = job.overall_score === null || job.overall_score === undefined ? null : Number(job.overall_score);
           await q`
             update ats_call_logs set
               automation_job_id=${queuedJobId},
@@ -443,7 +445,7 @@ export async function POST(req: NextRequest) {
       }
     }
 
-    return reply({ callLog, externalCallId, queuedJobId, intelligenceStatus }, 201);
+    return reply({ callLog, externalCallId, queuedJobId, intelligenceStatus, overallScore }, 201);
   } catch {
     return reply({ error: 'Dialer operation failed' }, 503);
   }
