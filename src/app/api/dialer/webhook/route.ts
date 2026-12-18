@@ -48,9 +48,18 @@ export async function POST(req: NextRequest) {
   try {
     const dialerId = req.nextUrl.searchParams.get('dialerId')?.trim();
     const headerSecret = req.headers.get('x-webhook-secret')?.trim();
-    const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
+    const rawBody = await req.text();
+    let body: Record<string, unknown> | null = null;
+    try {
+      const parsed = JSON.parse(rawBody);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) body = parsed as Record<string, unknown>;
+    } catch {
+      const form = new URLSearchParams(rawBody);
+      const values = Object.fromEntries(form.entries());
+      body = Object.keys(values).length ? values : null;
+    }
     if (!dialerId || !body) {
-      return NextResponse.json({ error: 'dialerId and a JSON payload are required.' }, { status: 400 });
+      return NextResponse.json({ error: 'dialerId and a JSON or form-encoded payload are required.' }, { status: 400 });
     }
 
     const customField = stringValue(body.CustomField, body.customField);
