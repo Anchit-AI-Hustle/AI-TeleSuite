@@ -371,20 +371,48 @@ export async function POST(req: NextRequest) {
         return reply({ error: 'Recording URL is invalid.' }, 400);
       }
     }
-    const rows = await q`
-      insert into ats_call_logs (
-        owner_id, external_call_id, lead_id, dialer_config_id, product, agent_name,
-        customer_phone, phone, direction, call_status, disposition, duration_seconds,
-        recording_url, notes, callback_at, call_intelligence_status
-      ) values (
-        ${owner}, ${externalCallId}, ${d.leadId ?? null}, ${d.dialerConfigId ?? null},
-        ${d.product}, ${d.agentName}, ${d.customerPhone}, ${d.customerPhone},
-        ${d.direction}, ${d.callStatus}, ${d.disposition}, ${d.durationSeconds},
-        ${safeRecordingUrl}, ${d.notes}, ${d.callbackAt || null},
-        ${safeRecordingUrl ? 'queued' : (['failed','no-answer','busy'].includes(d.callStatus) ? 'not_scoreable' : 'awaiting_recording')}
-      )
-      returning *
-    `;
+    const existingCallRows = d.externalCallId
+      ? await q`select id from ats_call_logs where owner_id=${owner} and external_call_id=${externalCallId} order by created_at asc limit 1`
+      : [];
+    const existingCall = existingCallRows[0] as { id: string } | undefined;
+    const rows = existingCall
+      ? await q`
+          update ats_call_logs set
+            lead_id=${d.leadId ?? null},
+            dialer_config_id=${d.dialerConfigId ?? null},
+            product=${d.product},
+            agent_name=${d.agentName},
+            customer_phone=${d.customerPhone},
+            phone=${d.customerPhone},
+            direction=${d.direction},
+            call_status=${d.callStatus},
+            disposition=${d.disposition},
+            duration_seconds=${d.durationSeconds},
+            recording_url=case when ${safeRecordingUrl} <> '' then ${safeRecordingUrl} else recording_url end,
+            notes=${d.notes},
+            callback_at=${d.callbackAt || null},
+            call_intelligence_status=case
+              when ${safeRecordingUrl} <> '' then 'queued'
+              when ${['failed','no-answer','busy'].includes(d.callStatus)} then 'not_scoreable'
+              else call_intelligence_status
+            end
+          where owner_id=${owner} and id=${existingCall.id}
+          returning *
+        `
+      : await q`
+          insert into ats_call_logs (
+            owner_id, external_call_id, lead_id, dialer_config_id, product, agent_name,
+            customer_phone, phone, direction, call_status, disposition, duration_seconds,
+            recording_url, notes, callback_at, call_intelligence_status
+          ) values (
+            ${owner}, ${externalCallId}, ${d.leadId ?? null}, ${d.dialerConfigId ?? null},
+            ${d.product}, ${d.agentName}, ${d.customerPhone}, ${d.customerPhone},
+            ${d.direction}, ${d.callStatus}, ${d.disposition}, ${d.durationSeconds},
+            ${safeRecordingUrl}, ${d.notes}, ${d.callbackAt || null},
+            ${safeRecordingUrl ? 'queued' : (['failed','no-answer','busy'].includes(d.callStatus) ? 'not_scoreable' : 'awaiting_recording')}
+          )
+          returning *
+        `;
     const callLog = rows[0];
     let intelligenceStatus = String(callLog.call_intelligence_status || 'awaiting_recording');
     let queuedJobId: string | null = null;
