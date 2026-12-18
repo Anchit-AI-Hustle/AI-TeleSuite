@@ -14,7 +14,7 @@ import { scoreCall } from '@/ai/flows/call-scoring';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
-export const maxDuration = 60;
+export const maxDuration = 180;
 
 async function access(req: NextRequest) {
   return verifySessionToken(req.cookies.get(SESSION_COOKIE)?.value, sessionSecret());
@@ -22,6 +22,99 @@ async function access(req: NextRequest) {
 
 function reply(data: unknown, status = 200) {
   return NextResponse.json(data, { status, headers: { 'Cache-Control': 'no-store' } });
+}
+
+async function syncCallLogFromRecording(params: {
+  q: NeonQueryFn;
+  ownerId: string;
+  product: string;
+  recording: ParsedDialerRecording;
+  jobId: string;
+  matchedLeadId: string | null;
+  status: string;
+  error?: string;
+  score?: {
+    overallScore?: number;
+    callCategorisation?: string;
+    callDisposition?: string;
+    conversionReadiness?: string;
+    transcript?: string;
+  };
+}) {
+  const { q, ownerId, product, recording, jobId, matchedLeadId, status, error, score } = params;
+  const phone = recording.callerPhone ? normalizeCrmPhone(recording.callerPhone) : '';
+  const externalId = (recording.externalFileId || jobId).slice(0, 160);
+  const agent = recording.agentName || 'Recording Ingestion';
+  const exactRows = await q`
+    select id from ats_call_logs
+    where owner_id=${ownerId}
+      and (external_call_id=${externalId} or (${recording.externalFileId || ''} <> '' and provider_call_id=${recording.externalFileId || ''}))
+    order by created_at asc limit 1
+  `;
+  let callLogId = exactRows[0]?.id as string | undefined;
+
+  if (!callLogId && phone) {
+    const pendingRows = await q`
+      select id from ats_call_logs
+      where owner_id=${ownerId}
+        and customer_phone=${phone}
+        and product=${product}
+        and (${agent} = 'Recording Ingestion' or agent_name=${agent})
+        and coalesce(recording_url,'')=''
+        and call_intelligence_status in ('awaiting_recording','queued','scoring','failed')
+        and created_at >= now() - interval '14 days'
+      order by created_at desc limit 1
+    `;
+    callLogId = pendingRows[0]?.id as string | undefined;
+  }
+
+  const scoreValue = score?.overallScore ?? null;
+  const category = score?.callCategorisation || '';
+  const disposition = score?.callDisposition || '';
+  const readiness = score?.conversionReadiness || '';
+  const transcript = score?.transcript || '';
+  const safeError = (error || '').slice(0, 500);
+
+  if (callLogId) {
+    await q`
+      update ats_call_logs set
+        lead_id=coalesce(${matchedLeadId}, lead_id),
+        product=${product},
+        agent_name=case when ${agent} <> 'Recording Ingestion' then ${agent} else agent_name end,
+        customer_phone=case when ${phone} <> '' then ${phone} else customer_phone end,
+        phone=case when ${phone} <> '' then ${phone} else phone end,
+        call_status=case when call_status in ('ringing','connected') then 'completed' else call_status end,
+        disposition=case when ${disposition} <> '' then ${disposition} else disposition end,
+        recording_url=${recording.audioUrl},
+        automation_job_id=${jobId},
+        call_intelligence_status=${status},
+        call_intelligence_error=${safeError},
+        transcript=case when ${transcript} <> '' then ${transcript} else transcript end,
+        overall_score=${scoreValue},
+        call_categorisation=${category},
+        conversion_readiness=${readiness},
+        notes=case when coalesce(notes,'')='' then ${'Recording ingested: ' + recording.fileName} else notes end
+      where owner_id=${ownerId} and id=${callLogId}
+    `;
+    return callLogId;
+  }
+
+  const inserted = await q`
+    insert into ats_call_logs (
+      owner_id, external_call_id, lead_id, product, agent_name, customer_phone, phone,
+      direction, call_status, disposition, duration_seconds, recording_url, notes,
+      automation_job_id, call_intelligence_status, call_intelligence_error, transcript,
+      overall_score, call_categorisation, conversion_readiness
+    ) values (
+      ${ownerId}, ${externalId}, ${matchedLeadId}, ${product}, ${agent},
+      ${phone}, ${phone}, 'outbound', 'completed',
+      ${disposition || 'Recording ingested'}, 0, ${recording.audioUrl},
+      ${'Recording ingested: ' + recording.fileName}, ${jobId}, ${status},
+      ${safeError}, ${transcript}, ${scoreValue}, ${category}, ${readiness}
+    )
+    returning id
+  `;
+  return String(inserted[0].id);
 }
 
 export async function processSingleRecordingJob(params: {
@@ -37,15 +130,32 @@ export async function processSingleRecordingJob(params: {
   const { q, ownerId, sourceId, product, recording, autoScore, autoCreateTask, productContext } =
     params;
 
-  // Deduplicate by external_file_id for this owner
+  // Deduplicate by external_file_id for this owner and keep the dialer
+  // call record synchronized with the already-existing scoring result.
   if (recording.externalFileId) {
     const existing = await q`
-      select id from ats_automation_jobs
+      select id, status, overall_score, call_categorisation, disposition,
+             conversion_readiness, transcript, error_message, matched_lead_id
+      from ats_automation_jobs
       where owner_id=${ownerId} and external_file_id=${recording.externalFileId}
       limit 1
     `;
     if (existing.length > 0) {
-      return { skipped: true, reason: 'duplicate', jobId: existing[0].id as string };
+      const job = existing[0];
+      await syncCallLogFromRecording({
+        q, ownerId, product, recording, jobId: String(job.id),
+        matchedLeadId: (job.matched_lead_id as string | null) || null,
+        status: String(job.status || 'queued'),
+        error: String(job.error_message || ''),
+        score: {
+          overallScore: job.overall_score == null ? undefined : Number(job.overall_score),
+          callCategorisation: String(job.call_categorisation || ''),
+          callDisposition: String(job.disposition || ''),
+          conversionReadiness: String(job.conversion_readiness || ''),
+          transcript: String(job.transcript || ''),
+        },
+      });
+      return { skipped: true, reason: 'duplicate', jobId: job.id as string, status: String(job.status || 'queued') };
     }
   }
 
@@ -83,6 +193,9 @@ export async function processSingleRecordingJob(params: {
   const jobId = inserted[0].id as string;
 
   if (!autoScore) {
+    await syncCallLogFromRecording({
+      q, ownerId, product, recording, jobId, matchedLeadId, status: 'queued',
+    });
     return { skipped: false, jobId, status: 'queued' };
   }
 
@@ -92,6 +205,10 @@ export async function processSingleRecordingJob(params: {
       set status='failed', error_message='GOOGLE_API_KEY not configured on server'
       where id=${jobId}
     `;
+    await syncCallLogFromRecording({
+      q, ownerId, product, recording, jobId, matchedLeadId,
+      status: 'failed', error: 'GOOGLE_API_KEY not configured on server',
+    });
     return { skipped: false, jobId, status: 'failed', error: 'GOOGLE_API_KEY not configured' };
   }
 
@@ -193,6 +310,17 @@ export async function processSingleRecordingJob(params: {
       `;
     }
 
+    await syncCallLogFromRecording({
+      q, ownerId, product, recording, jobId, matchedLeadId,
+      status: 'completed',
+      score: {
+        overallScore: scoreResult.overallScore,
+        callCategorisation: scoreResult.callCategorisation,
+        callDisposition: scoreResult.callDisposition,
+        conversionReadiness: scoreResult.conversionReadiness,
+        transcript: scoreResult.transcript,
+      },
+    });
     return {
       skipped: false,
       jobId,
@@ -212,6 +340,10 @@ export async function processSingleRecordingJob(params: {
     if (sourceId) {
       await q`update ats_ingestion_sources set last_error=${message.slice(0, 300)}, updated_at=now() where id=${sourceId}`;
     }
+    await syncCallLogFromRecording({
+      q, ownerId, product, recording, jobId, matchedLeadId,
+      status: 'failed', error: message,
+    });
     return { skipped: false, jobId, status: 'failed', error: message };
   }
 }
