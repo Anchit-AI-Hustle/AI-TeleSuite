@@ -183,6 +183,18 @@ export function TelecallingWorkspace() {
   }, [loadDialerData]);
 
   useEffect(() => {
+    const hasRecentPendingCall = callLogs.some((call) => {
+      const pendingStatus = ['ringing', 'connected'].includes(call.call_status || '') ||
+        ['awaiting_recording', 'queued', 'scoring'].includes(call.call_intelligence_status || '');
+      const ageMs = call.created_at ? Date.now() - new Date(call.created_at).getTime() : 0;
+      return pendingStatus && ageMs >= 0 && ageMs < 2 * 60 * 60 * 1000;
+    });
+    if (!hasRecentPendingCall) return;
+    const interval = setInterval(() => void loadDialerData(), 7000);
+    return () => clearInterval(interval);
+  }, [callLogs, loadDialerData]);
+
+  useEffect(() => {
     if (!inCall) return;
     const id = setInterval(() => setCallTimerSec((s) => s + 1), 1000);
     return () => clearInterval(id);
