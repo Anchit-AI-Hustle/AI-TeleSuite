@@ -422,8 +422,14 @@ const ingestSingleSchema = z.object({
   productContext: z.string().max(30000).optional(),
 });
 
+const retryJobSchema = z.object({
+  action: z.literal('retry_job'),
+  jobId: z.string().uuid(),
+});
+
 const postSchema = z.discriminatedUnion('action', [
   createSourceSchema,
+  retryJobSchema,
   syncSourceSchema,
   ingestSingleSchema,
 ]);
@@ -446,6 +452,39 @@ export async function POST(req: NextRequest) {
   const d = parsed.data;
   try {
     const q = await getCrmDb();
+
+    if (d.action === 'retry_job') {
+      const jobs = await q`
+        select id, source_id, external_file_id, file_name, audio_url, caller_phone, agent_name, product, status
+        from ats_automation_jobs
+        where owner_id=${owner} and id=${d.jobId}
+        limit 1
+      `;
+      const job = jobs[0];
+      if (!job) return reply({ error: 'Scoring job not found' }, 404);
+      if (String(job.status) !== 'failed') {
+        return reply({ error: 'Only failed scoring jobs can be retried.', status: String(job.status) }, 409);
+      }
+      if (!String(job.audio_url || '').startsWith('https://')) {
+        return reply({ error: 'This job has no valid HTTPS recording URL to retry.' }, 400);
+      }
+      const result = await processSingleRecordingJob({
+        q,
+        ownerId: owner,
+        sourceId: job.source_id ? String(job.source_id) : null,
+        product: String(job.product),
+        recording: {
+          externalFileId: String(job.external_file_id || ''),
+          fileName: String(job.file_name || 'call-recording.audio'),
+          audioUrl: String(job.audio_url),
+          callerPhone: String(job.caller_phone || ''),
+          agentName: String(job.agent_name || ''),
+        },
+        autoScore: true,
+        autoCreateTask: true,
+      });
+      return reply(result, result.status === 'failed' ? 502 : 200);
+    }
 
     if (d.action === 'create_source') {
       let folderId = '';
