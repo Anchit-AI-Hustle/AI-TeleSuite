@@ -47,7 +47,19 @@ Set these server-side environment variables only after the local service is heal
 - `MAYA_TTS_API_KEY=<same secret as the local service>`
 - Optional: `MAYA_TTS_DEFAULT_VOICE=Ahana`
 
-The UI will then expose Maya 2 Native language profiles. The app will not silently switch a selected Maya voice to Google or browser speech if this provider fails.
+The UI will then expose Maya 2 Native language profiles. The app will not silently switch a selected Maya voice to Google or browser speech if this provider fails. The same endpoint supports full WAV synthesis and an authenticated PCM stream proxy at `/api/tts/stream`; the current agent playback path still uses completed WAV synthesis, so the streaming route is available for the next real-time playback integration but is not yet the active playback path.
+
+
+## What to learn from Gnani — without copying its proprietary model
+
+Gnani's published Timbre v3.0 materials are useful as a product and evaluation benchmark, not as downloadable weights. Their public material describes a proprietary in-house speech model and hosted APIs. The features worth benchmarking in our own stack are:
+- Indian-format number and currency reading (lakh/crore, dates, phone numbers and IDs).
+- Natural code-switching between English and an Indic language inside one utterance.
+- Prosody and expressive controls (warm, empathetic, urgent, pause, whisper) without changing the factual words.
+- Low time-to-first-audio, streaming chunks, interruption handling and telephony-codec quality.
+- Language-specific voice review rather than treating one accent as universal.
+
+These are targets for our own evaluation suite; they are not claims that Maya2 Native currently matches Gnani's published latency or 8 kHz telephony scores. Timbre's published metrics are vendor-reported and must be reproduced on the same scripts and codecs before comparing models.
 
 ## Quality gates before production calling
 
