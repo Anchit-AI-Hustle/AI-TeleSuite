@@ -147,6 +147,18 @@ export async function generateTrainingDeck(input: GenerateTrainingDeckInput): Pr
       };
     }
     
+    const hasReadableSource = (input.knowledgeBaseItems || []).some((item) => (item.textContent || '').trim().length > 0);
+    if (!hasReadableSource) {
+      return {
+        deckTitle: 'Input Error - No Readable Source Text',
+        sections: [
+          { title: 'Source text required', content: 'The selected files are present, but this request contains no extracted text. The generator will not infer product facts from filenames or file types.' },
+          { title: 'Supported direct uploads', content: 'Upload DOCX, XLSX, XLS, TXT, CSV, Markdown, JSON or HTML. Convert PDFs to DOCX or TXT before uploading.' },
+          { title: 'Knowledge Base', content: 'For a Knowledge Base item, make sure extracted textContent is available before generating a training deliverable.' },
+        ],
+      };
+    }
+
     // Keep useful source text while enforcing a predictable prompt budget.
     const maxItems = 40;
     const perItemLimit = 8000;
