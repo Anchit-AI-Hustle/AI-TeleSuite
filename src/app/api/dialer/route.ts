@@ -27,7 +27,7 @@ export async function GET(req: NextRequest) {
     const [dialers, agents, callLogs, leads, scoredJobs] = await Promise.all([
       q`select * from ats_dialer_configs where owner_id=${owner} order by created_at desc limit 20`,
       q`select * from ats_agent_roster where owner_id=${owner} order by agent_name asc limit 100`,
-      q`select * from ats_call_logs where owner_id=${owner} order by created_at desc limit 200`,
+      q`select c.*, d.id as engagement_draft_id from ats_call_logs c left join ats_engagement_drafts d on d.owner_id=c.owner_id and d.call_log_id=c.id where c.owner_id=${owner} order by c.created_at desc limit 200`,
       q`select id, name, phone, product, source, consent, stage, notes, details, archived_at, created_at, updated_at from ats_crm_leads where owner_id=${owner} and archived_at is null order by updated_at desc limit 500`,
       q`select agent_name, overall_score, disposition, status from ats_automation_jobs where owner_id=${owner} order by created_at desc limit 300`,
     ]);
