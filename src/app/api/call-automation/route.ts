@@ -201,6 +201,7 @@ export async function processSingleRecordingJob(params: {
     await q`
       update ats_automation_jobs set
         caller_phone=${canonicalPhone || recording.callerPhone},
+        product=${resolvedProduct},
         matched_lead_id=coalesce(${matchedLeadId}, matched_lead_id)
       where owner_id=${ownerId} and id=${retryJobId}
     `;
