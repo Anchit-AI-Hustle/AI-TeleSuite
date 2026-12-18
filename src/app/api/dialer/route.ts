@@ -437,20 +437,51 @@ export async function POST(req: NextRequest) {
           agentName: d.agentName,
         },
         autoScore: true,
-        autoCreateTask: true,
+        autoCreateTask: false,
       });
       queuedJobId = result.jobId || null;
       intelligenceStatus = result.status || 'queued';
       if (queuedJobId) {
         const jobRows = await q`
           select status, overall_score, call_categorisation, disposition, conversion_readiness,
-                 transcript, error_message
+                 transcript, error_message, analysis_json
           from ats_automation_jobs where owner_id=${owner} and id=${queuedJobId} limit 1
         `;
         const job = jobRows[0];
         if (job) {
           intelligenceStatus = String(job.status || intelligenceStatus);
           overallScore = job.overall_score === null || job.overall_score === undefined ? null : Number(job.overall_score);
+          const analysis = job.analysis_json && typeof job.analysis_json === 'object'
+            ? job.analysis_json as Record<string, unknown>
+            : {};
+          const qaAreas = Array.isArray(analysis.areasForImprovement) ? analysis.areasForImprovement : [];
+          const redFlags = Array.isArray(analysis.redFlags) ? analysis.redFlags : [];
+          if (analysis.needsQaReview === true || qaAreas.length > 0 || redFlags.length > 0) {
+            await q`
+              insert into ats_crm_tasks (owner_id, lead_id, product, title, description, priority, assigned_agent, source)
+              values (
+                ${owner}, ${d.leadId ?? null}, ${d.product},
+                ${'QA Coaching: ' + d.agentName + ' · ' + externalCallId.slice(0, 12)},
+                ${String(analysis.summary || 'Review the scored call and address the coaching actions.') + ' ' + [...qaAreas, ...redFlags].slice(0, 5).join(' · ')},
+                ${analysis.needsQaReview === true || redFlags.length > 0 ? 'high' : 'medium'},
+                ${d.agentName}, 'qa_coaching'
+              )
+            `;
+          }
+          const aiFollowUp = ['Callback Requested','Follow-up Required','Wants More Information','Interested','Busy'].includes(String(job.disposition || ''));
+          const agentFollowUp = ['Callback Requested','Follow-up Required','Interested'].includes(d.disposition);
+          if (d.leadId && aiFollowUp && !agentFollowUp) {
+            await q`
+              insert into ats_crm_tasks (owner_id, lead_id, product, title, description, priority, assigned_agent, source)
+              values (
+                ${owner}, ${d.leadId}, ${d.product},
+                ${'AI follow-up: ' + String(job.disposition)},
+                ${String(analysis.summary || 'AI call analysis identified a follow-up opportunity.')},
+                ${String(job.conversion_readiness) === 'High' ? 'high' : 'medium'},
+                ${d.agentName}, 'call_automation'
+              )
+            `;
+          }
           await q`
             update ats_call_logs set
               automation_job_id=${queuedJobId},
