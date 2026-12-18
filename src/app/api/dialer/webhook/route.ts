@@ -70,18 +70,19 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Invalid dialerId or webhook secret' }, { status: 401 });
     }
 
-    const direction = stringValue(body.direction).toLowerCase() === 'inbound' ? 'inbound' : 'outbound';
+    const rawDirection = stringValue(body.direction, body.Direction, body.callDirection, body.CallDirection).toLowerCase();
+    const direction = rawDirection === 'in' || rawDirection.includes('inbound') || rawDirection.includes('incoming') ? 'inbound' : 'outbound';
     // For outbound provider payloads, To is normally the customer and From
     // may be the agent/virtual number. Inbound callbacks use From as customer.
     const rawPhone = direction === 'inbound'
-      ? stringValue(body.customerPhone, body.customer_phone, body.From, body.from, body.phone, body.customer, body.To, body.to)
-      : stringValue(body.customerPhone, body.customer_phone, body.To, body.to, body.phone, body.customer, body.From, body.from);
+      ? stringValue(body.customerPhone, body.customer_phone, body.customerNumber, body.CustomerNumber, body.From, body.from, body.phone, body.customer, body.To, body.to)
+      : stringValue(body.customerPhone, body.customer_phone, body.customerNumber, body.CustomerNumber, body.To, body.to, body.phone, body.customer, body.From, body.from);
     const canonicalPhone = normalizeCrmPhone(rawPhone);
     const agentName = stringValue(body.agentName, body.agent_name, body.AgentName, body.agent) || 'Dialer Agent';
     const callStatus = normaliseStatus(stringValue(body.callStatus, body.status, body.CallStatus));
     const disposition = stringValue(body.disposition, body.Disposition, body.hangupCause, body.HangupCause) || 'Completed';
-    const durationSeconds = Math.max(0, Math.min(86400, Number(body.durationSeconds || body.duration || body.DialCallDuration || 0) || 0));
-    const recordingUrl = safeRecordingUrl(stringValue(body.recordingUrl, body.recording_url, body.RecordingUrl, body.recording));
+    const durationSeconds = Math.max(0, Math.min(86400, Number(body.durationSeconds || body.duration_seconds || body.duration || body.DialCallDuration || body.Duration || 0) || 0));
+    const recordingUrl = safeRecordingUrl(stringValue(body.recordingUrl, body.recording_url, body.RecordingUrl, body.RecordingURL, body.recording));
     const notes = stringValue(body.notes, body.summary).slice(0, 2000);
     const productHint = stringValue(body.product, body.productName);
     const startedAt = parseStartedAt(body);
@@ -107,7 +108,7 @@ export async function POST(req: NextRequest) {
     const resolvedProduct = matchedLead?.product || productHint || 'General';
 
     const clientCallId = stringValue(body.clientCallId, body.client_call_id);
-    const providerCallId = stringValue(body.callId, body.CallSid, body.call_id, body.uuid, body.id);
+    const providerCallId = stringValue(body.callId, body.CallSid, body.call_id, body.call_sid, body.uuid, body.id);
     const stableCallId = clientCallId || providerCallId || crypto.createHash('sha256')
       .update([dialer.id, canonicalPhone, agentName, startedAt.toISOString()].join('|'))
       .digest('hex');
