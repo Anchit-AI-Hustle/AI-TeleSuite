@@ -303,7 +303,12 @@ export async function POST(req: NextRequest) {
           if (!activeResponse.ok) {
             return reply({ error: 'Exotel could not return active call legs.', detail: activeData }, 502);
           }
-          const activeLegs = activeData?.ActiveLegs || activeData?.Legs || [];
+          const rawActiveLegs = activeData?.ActiveLegs || activeData?.Legs || [];
+          const activeLegs = Array.isArray(rawActiveLegs)
+            ? rawActiveLegs
+            : Array.isArray((rawActiveLegs as { ActiveLeg?: Array<{ Sid?: string; LegSid?: string; sid?: string }> }).ActiveLeg)
+              ? (rawActiveLegs as { ActiveLeg: Array<{ Sid?: string; LegSid?: string; sid?: string }> }).ActiveLeg
+              : [];
           const legIds = activeLegs.map((leg) => String(leg.Sid || leg.LegSid || leg.sid || '')).filter(Boolean);
           if (!legIds.length) {
             return reply({ error: 'Exotel returned no active leg IDs. The call may already have ended; wait for the terminal callback.' }, 409);
