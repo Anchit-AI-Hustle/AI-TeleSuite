@@ -274,9 +274,13 @@ export async function POST(req: NextRequest) {
 
       const automatedModes = ['progressive', 'power', 'predictive'];
       const endpoint = typeof dialer?.api_endpoint === 'string' ? dialer.api_endpoint : '';
-      if (automatedModes.includes(d.dialingMode) && !endpoint) {
+      const provider = String(dialer?.provider || '').toLowerCase();
+      const isExotel = provider.includes('exotel');
+      if (automatedModes.includes(d.dialingMode) && (isExotel || !endpoint)) {
         return reply({
-          error: `${d.dialingMode} dialing requires a connected provider adapter. Manual/preview handoff remains available.`,
+          error: isExotel
+            ? 'Exotel single-call Connect API is configured for manual/preview calls. Progressive, power and predictive pacing require a campaign adapter with capacity controls.'
+            : `${d.dialingMode} dialing requires a connected campaign-capable provider adapter. Manual/preview handoff remains available.`,
           code: 'DIALER_MODE_NOT_CONFIGURED',
         }, 409);
       }
@@ -298,6 +302,105 @@ export async function POST(req: NextRequest) {
         return String(rows[0].id);
       };
 
+      if (isExotel) {
+        const accountSid = process.env.EXOTEL_ACCOUNT_SID || '';
+        const apiKey = process.env.EXOTEL_API_KEY || '';
+        const apiToken = process.env.EXOTEL_API_TOKEN || '';
+        const callerId = String(dialer?.caller_id || process.env.EXOTEL_CALLER_ID || '');
+        const flowUrl = process.env.EXOTEL_FLOW_URL || '';
+        const host = (process.env.EXOTEL_API_HOST || 'api.in.exotel.com').toLowerCase();
+        if (!accountSid || !apiKey || !apiToken || !callerId || !flowUrl) {
+          return reply({
+            error: 'Exotel is selected but its server-side credentials, caller ID or App Bazaar Flow URL are not configured.',
+            required: ['EXOTEL_ACCOUNT_SID', 'EXOTEL_API_KEY', 'EXOTEL_API_TOKEN', 'EXOTEL_CALLER_ID or dialer caller ID', 'EXOTEL_FLOW_URL'],
+          }, 503);
+        }
+        if (!['api.in.exotel.com', 'api.exotel.com'].includes(host)) {
+          return reply({ error: 'EXOTEL_API_HOST must be api.in.exotel.com or api.exotel.com.' }, 400);
+        }
+        let flow: URL;
+        try {
+          flow = new URL(flowUrl);
+          if (flow.protocol !== 'https:' || flow.username || flow.password) throw new Error('unsafe flow URL');
+        } catch {
+          return reply({ error: 'EXOTEL_FLOW_URL must be a valid HTTPS App Bazaar Flow URL.' }, 400);
+        }
+
+        const callLogId = await saveAttempt('ringing', 'Exotel request initiated', 'Waiting for Exotel call acceptance and status callbacks.');
+        try {
+          let webhookSecret = String(dialer?.webhook_secret || '');
+          if (!webhookSecret) {
+            webhookSecret = crypto.randomUUID() + crypto.randomUUID().replace(/-/g, '');
+            await q`
+              update ats_dialer_configs set webhook_secret=${webhookSecret}, updated_at=now()
+              where owner_id=${owner} and id=${d.dialerConfigId}
+            `;
+          }
+          const callToken = crypto.createHmac('sha256', webhookSecret).update(externalCallId).digest('hex');
+          const callback = new URL('/api/dialer/webhook', req.nextUrl.origin);
+          callback.searchParams.set('dialerId', String(d.dialerConfigId));
+          callback.searchParams.set('callToken', callToken);
+          const form = new URLSearchParams();
+          form.set('From', d.customerPhone);
+          form.set('CallerId', callerId);
+          form.set('Url', flow.toString());
+          form.set('Record', 'true');
+          form.set('RecordingChannels', 'dual');
+          form.set('TimeLimit', '14400');
+          form.set('StatusCallback', callback.toString());
+          form.append('StatusCallbackEvents[]', 'ringing');
+          form.append('StatusCallbackEvents[]', 'answered');
+          form.append('StatusCallbackEvents[]', 'terminal');
+          form.set('CustomField', JSON.stringify({ c: externalCallId, l: d.leadId }));
+
+          const auth = Buffer.from(apiKey + ':' + apiToken).toString('base64');
+          const response = await fetch(`https://${host}/v1/Accounts/${encodeURIComponent(accountSid)}/Calls/connect.json`, {
+            method: 'POST',
+            headers: { Authorization: 'Basic ' + auth, 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: form,
+            signal: AbortSignal.timeout(20000),
+            redirect: 'error',
+          });
+          const responseData = await response.json().catch(() => null) as {
+            Call?: { Sid?: string; Status?: string };
+            RestException?: { Message?: string };
+          } | null;
+          if (!response.ok || !responseData?.Call?.Sid) {
+            const message = responseData?.RestException?.Message || `Exotel returned HTTP ${response.status} without a call SID.`;
+            await q`
+              update ats_call_logs set call_status='failed', disposition='Exotel request failed',
+                call_intelligence_status='not_scoreable', call_intelligence_error=${message.slice(0, 500)},
+                notes=${message.slice(0, 500)}
+              where owner_id=${owner} and id=${callLogId}
+            `;
+            return reply({ mode: 'dialer_error', callLogId, externalCallId, error: message }, 502);
+          }
+          const providerCallId = responseData.Call.Sid;
+          const providerStatus = String(responseData.Call.Status || 'queued').toLowerCase();
+          const callStatus = providerStatus === 'in-progress' ? 'connected'
+            : ['completed', 'failed', 'busy'].includes(providerStatus) ? providerStatus
+            : providerStatus === 'no-answer' ? 'missed' : 'ringing';
+          await q`
+            update ats_call_logs set
+              provider_call_id=${providerCallId},
+              call_status=${callStatus},
+              disposition=${'Exotel ' + providerStatus},
+              notes=${'Exotel call accepted. Provider SID: ' + providerCallId}
+            where owner_id=${owner} and id=${callLogId}
+          `;
+          await q`update ats_dialer_configs set last_heartbeat_at=now(), updated_at=now() where owner_id=${owner} and id=${d.dialerConfigId}`;
+          return reply({ mode: 'exotel_connected', ok: true, externalCallId, providerCallId, callLogId, status: callStatus });
+        } catch (error) {
+          const message = error instanceof Error ? error.message : 'Exotel API request failed';
+          await q`
+            update ats_call_logs set call_status='failed', disposition='Exotel request failed',
+              call_intelligence_status='not_scoreable', call_intelligence_error=${message.slice(0, 500)}
+            where owner_id=${owner} and id=${callLogId}
+          `;
+          return reply({ mode: 'dialer_error', callLogId, externalCallId, error: message }, 502);
+        }
+      }
+
       if (endpoint) {
         let target: URL;
         try { target = new URL(endpoint); } catch { return reply({ error: 'Invalid dialer endpoint' }, 400); }
@@ -305,6 +408,7 @@ export async function POST(req: NextRequest) {
         if (target.protocol !== 'https:' || target.username || target.password || target.port || !allowed.includes(target.hostname.toLowerCase())) {
           return reply({ error: 'Dialer endpoint is not on the server-approved HTTPS host list.' }, 403);
         }
+        const callLogId = await saveAttempt('ringing', 'Dialer request initiated', `Dialing mode: ${d.dialingMode}`);
         try {
           const res = await fetch(endpoint, {
             method: 'POST',
@@ -321,21 +425,33 @@ export async function POST(req: NextRequest) {
               dialingMode: d.dialingMode,
             }),
           });
+          const responseData = await res.json().catch(() => null) as Record<string, unknown> | null;
           if (!res.ok) {
-            const callLogId = await saveAttempt('failed', 'Dialer request failed', `Provider returned HTTP ${res.status}`);
-            return reply({
-              mode: 'dialer_error',
-              callLogId,
-              externalCallId,
-              error: `Dialer API returned HTTP ${res.status}`,
-            }, 502);
+            const message = typeof responseData?.error === 'string' ? responseData.error : `Provider returned HTTP ${res.status}`;
+            await q`
+              update ats_call_logs set call_status='failed', disposition='Dialer request failed',
+                call_intelligence_status='not_scoreable', call_intelligence_error=${message.slice(0, 500)}
+              where owner_id=${owner} and id=${callLogId}
+            `;
+            return reply({ mode: 'dialer_error', callLogId, externalCallId, error: message }, 502);
           }
-          await saveAttempt('ringing', 'Dialer accepted', `Dialing mode: ${d.dialingMode}`);
+          const providerCallId = String(responseData?.providerCallId || responseData?.callId || responseData?.id || '');
+          await q`
+            update ats_call_logs set
+              provider_call_id=${providerCallId},
+              disposition='Dialer accepted',
+              notes=${`Dialing mode: ${d.dialingMode}. Provider acknowledged the attempt.`}
+            where owner_id=${owner} and id=${callLogId}
+          `;
           await q`update ats_dialer_configs set last_heartbeat_at=now(), updated_at=now() where owner_id=${owner} and id=${d.dialerConfigId}`;
-          return reply({ mode: 'dialer_api_connected', ok: true, externalCallId });
+          return reply({ mode: 'dialer_api_connected', ok: true, externalCallId, providerCallId: providerCallId || null, callLogId });
         } catch (err) {
           const message = err instanceof Error ? err.message : 'Dialer endpoint unreachable';
-          const callLogId = await saveAttempt('failed', 'Dialer request failed', message.slice(0, 500));
+          await q`
+            update ats_call_logs set call_status='failed', disposition='Dialer request failed',
+              call_intelligence_status='not_scoreable', call_intelligence_error=${message.slice(0, 500)}
+            where owner_id=${owner} and id=${callLogId}
+          `;
           return reply({ mode: 'dialer_error', callLogId, externalCallId, error: message }, 502);
         }
       }
