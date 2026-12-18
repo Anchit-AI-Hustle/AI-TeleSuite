@@ -184,7 +184,7 @@ export function TelecallingWorkspace() {
 
   useEffect(() => {
     const hasRecentPendingCall = callLogs.some((call) => {
-      const pendingStatus = ['ringing', 'connected'].includes(call.call_status || '') ||
+      const pendingStatus = ['ringing', 'connected', 'ending'].includes(call.call_status || '') ||
         ['awaiting_recording', 'queued', 'scoring'].includes(call.call_intelligence_status || '');
       const ageMs = call.created_at ? Date.now() - new Date(call.created_at).getTime() : 0;
       return pendingStatus && ageMs >= 0 && ageMs < 2 * 60 * 60 * 1000;
