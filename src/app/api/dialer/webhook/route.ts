@@ -1,144 +1,382 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { after, NextRequest, NextResponse } from 'next/server';
+import crypto from 'node:crypto';
 import { getCrmDb } from '@/lib/crm/db';
 import { normalizeCrmPhone } from '@/lib/crm-phone';
+import { normalizeProductIdentity } from '@/lib/products/catalog';
+import { processSingleRecordingJob } from '@/app/api/call-automation/route';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
+export const maxDuration = 180;
 
-/**
- * Public webhook receiver for cloud dialer CDR events (Exotel, Knowlarity, Ozonetel,
- * Tata Tele, Ameyo, Twilio, or custom REST dialers).
- * Authenticates via dialerId + webhook_secret.
- */
+function stringValue(...values: unknown[]): string {
+  const value = values.find((item) => typeof item === 'string' && item.trim());
+  return typeof value === 'string' ? value.trim() : '';
+}
+
+function normaliseStatus(value: string): string {
+  const status = value.toLowerCase().replace(/[ _-]+/g, '');
+  if (['ringing', 'initiated', 'queued', 'dialing'].includes(status)) return 'ringing';
+  if (['connected', 'answered', 'inprogress', 'incall'].includes(status)) return 'connected';
+  if (['missed', 'noanswer', 'unanswered'].includes(status)) return 'missed';
+  if (status === 'busy') return 'busy';
+  if (['failed', 'cancelled', 'canceled', 'rejected'].includes(status)) return 'failed';
+  return 'completed';
+}
+
+function parseStartedAt(body: Record<string, unknown>): Date {
+  const raw = stringValue(body.startedAt, body.startTime, body.start_time, body.StartTime, body.DateCreated, body.createdAt, body.timestamp);
+  const parsed = raw ? new Date(raw) : new Date();
+  return Number.isNaN(parsed.getTime()) ? new Date() : parsed;
+}
+
+function safeRecordingUrl(value: string): string {
+  if (!value) return '';
+  try {
+    const url = new URL(value);
+    if (url.protocol !== 'https:' || url.username || url.password) return '';
+    const host = url.hostname.toLowerCase();
+    if (host === 'localhost' || host.endsWith('.local') || host === '::1' || host === '0.0.0.0' ||
+        /^127\./.test(host) || /^10\./.test(host) || /^192\.168\./.test(host) || /^169\.254\./.test(host) ||
+        /^172\.(1[6-9]|2\d|3[01])\./.test(host) || /^fc[0-9a-f]{2}:/i.test(host) || /^fe80:/i.test(host)) return '';
+    return url.toString();
+  } catch {
+    return '';
+  }
+}
+
 export async function POST(req: NextRequest) {
   try {
     const dialerId = req.nextUrl.searchParams.get('dialerId')?.trim();
     const headerSecret = req.headers.get('x-webhook-secret')?.trim();
-    const body = (await req.json().catch(() => null)) as Record<string, unknown> | null;
-    const bodySecret = typeof body?.secret === 'string' ? body.secret.trim() : '';
-    const secret = headerSecret || bodySecret;
-
-    if (!dialerId || !secret || !body) {
-      return NextResponse.json(
-        { error: 'dialerId, webhook secret, and JSON payload are required.' },
-        { status: 400 }
-      );
+    const rawBody = await req.text();
+    let body: Record<string, unknown> | null = null;
+    try {
+      const parsed = JSON.parse(rawBody);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) body = parsed as Record<string, unknown>;
+    } catch {
+      const form = new URLSearchParams(rawBody);
+      const values = Object.fromEntries(form.entries());
+      body = Object.keys(values).length ? values : null;
     }
+    if (!dialerId || !body) {
+      return NextResponse.json({ error: 'dialerId and a JSON or form-encoded payload are required.' }, { status: 400 });
+    }
+
+    const customField = stringValue(body.CustomField, body.customField);
+    let customMetadata: Record<string, unknown> = {};
+    try {
+      const parsed = JSON.parse(customField);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) customMetadata = parsed as Record<string, unknown>;
+    } catch {
+      // Non-JSON provider custom fields are allowed; they simply cannot carry
+      // the signed local call-attempt ID.
+    }
+    const customClientCallId = stringValue(customMetadata.c, customMetadata.clientCallId);
+    const bodySecret = typeof body.secret === 'string' ? body.secret.trim() : '';
+    const querySecret = req.nextUrl.searchParams.get('secret')?.trim() || '';
+    const callToken = req.nextUrl.searchParams.get('callToken')?.trim() || '';
+    const suppliedSecret = headerSecret || bodySecret || querySecret;
 
     const q = await getCrmDb();
     const dialers = await q`
       select * from ats_dialer_configs
-      where id = ${dialerId} and webhook_secret = ${secret}
+      where id = ${dialerId}
       limit 1
     `;
     const dialer = dialers[0];
     if (!dialer) {
-      return NextResponse.json({ error: 'Invalid dialerId or webhook secret' }, { status: 401 });
+      return NextResponse.json({ error: 'Unknown dialer configuration' }, { status: 401 });
     }
 
-    const ownerId = String(dialer.owner_id);
-    const rawPhone = String(
-      body.customerPhone || body.customer_phone || body.From || body.To || body.phone || ''
-    ).trim();
-    const canonicalPhone = normalizeCrmPhone(rawPhone) || rawPhone;
-    const agentName = String(
-      body.agentName || body.agent_name || body.AgentName || body.agent || 'Dialer Agent'
-    ).trim();
-    const direction = String(body.direction || 'outbound').toLowerCase() === 'inbound' ? 'inbound' : 'outbound';
-    const callStatus = String(body.callStatus || body.status || 'completed').toLowerCase();
-    const disposition = String(body.disposition || body.Disposition || 'Completed').trim();
-    const durationSeconds = Math.max(0, Number(body.durationSeconds || body.duration || body.DialCallDuration || 0) || 0);
-    const recordingUrl = String(body.recordingUrl || body.recording_url || body.RecordingUrl || '').trim();
-    const notes = String(body.notes || '').trim();
-    const productHint = String(body.product || '').trim();
+    const storedSecret = String(dialer.webhook_secret || '');
+    const validStaticSecret = Boolean(suppliedSecret && storedSecret && suppliedSecret === storedSecret);
+    let validCallToken = false;
+    if (!validStaticSecret && callToken && customClientCallId && storedSecret) {
+      const expectedToken = crypto.createHmac('sha256', storedSecret).update(customClientCallId).digest('hex');
+      const expectedBuffer = Buffer.from(expectedToken);
+      const suppliedBuffer = Buffer.from(callToken);
+      validCallToken = expectedBuffer.length === suppliedBuffer.length && crypto.timingSafeEqual(expectedBuffer, suppliedBuffer);
+    }
+    if (!validStaticSecret && !validCallToken) {
+      return NextResponse.json({ error: 'Invalid dialer webhook authentication' }, { status: 401 });
+    }
+
+    const clientCallId = stringValue(body.clientCallId, body.client_call_id, customClientCallId);
+    const localCallRows = clientCallId ? await q`
+      select agent_name, product, lead_id
+      from ats_call_logs
+      where owner_id=${String(dialer.owner_id)} and external_call_id=${clientCallId}
+      limit 1
+    ` : [];
+    const localCall = localCallRows[0] as { agent_name?: string; product?: string; lead_id?: string | null } | undefined;
+
+    const rawDirection = stringValue(body.direction, body.Direction, body.callDirection, body.CallDirection).toLowerCase();
+    const direction = rawDirection === 'in' || rawDirection.includes('inbound') || rawDirection.includes('incoming') ? 'inbound' : 'outbound';
+    const explicitCustomerPhone = stringValue(
+      body.customerPhone, body.customer_phone, body.customerNumber, body.CustomerNumber, body.phone, body.customer
+    );
+    const fromPhone = stringValue(body.From, body.from);
+    const toPhone = stringValue(body.To, body.to);
+    const fromCanonical = fromPhone ? normalizeCrmPhone(fromPhone) : '';
+    const toCanonical = toPhone ? normalizeCrmPhone(toPhone) : '';
+    const configuredCallerId = normalizeCrmPhone(stringValue(
+      dialer.caller_id, body.CallerId, body.callerId, body.virtual_number, body.virtualNumber
+    ));
+    // Providers disagree on whether From or To is the customer leg. Prefer
+    // explicit customer fields, then compare the provider's caller ID, and
+    // only then fall back to direction-specific conventions.
+    const rawPhone = explicitCustomerPhone ||
+      (configuredCallerId && fromCanonical === configuredCallerId ? toPhone : '') ||
+      (configuredCallerId && toCanonical === configuredCallerId ? fromPhone : '') ||
+      (direction === 'inbound' ? fromPhone || toPhone : toPhone || fromPhone);
+    const canonicalPhone = normalizeCrmPhone(rawPhone);
+    const agentName = stringValue(body.agentName, body.agent_name, body.AgentName, body.agent) || String(localCall?.agent_name || 'Dialer Agent');
+    const callStatus = normaliseStatus(stringValue(body.callStatus, body.status, body.CallStatus));
+    const disposition = stringValue(body.disposition, body.Disposition, body.hangupCause, body.HangupCause) || 'Completed';
+    const durationSeconds = Math.max(0, Math.min(86400, Number(body.durationSeconds || body.duration_seconds || body.duration || body.DialCallDuration || body.Duration || body.ConversationDuration || 0) || 0));
+    const recordingUrl = safeRecordingUrl(stringValue(body.recordingUrl, body.recording_url, body.RecordingUrl, body.RecordingURL, body.recording));
+    const notes = stringValue(body.notes, body.summary).slice(0, 2000);
+    const productHint = stringValue(body.product, body.productName);
+    const startedAt = parseStartedAt(body);
 
     if (!canonicalPhone) {
-      return NextResponse.json({ error: 'Customer phone is missing from CDR payload' }, { status: 400 });
+      return NextResponse.json({ error: 'A valid customer phone number is required in the CDR payload.' }, { status: 400 });
     }
 
-    // Match CRM lead by canonical phone
     const matchedLeads = await q`
       select id, product, consent, stage
       from ats_crm_leads
-      where owner_id = ${ownerId} and phone = ${canonicalPhone} and archived_at is null
+      where owner_id = ${String(dialer.owner_id)}
+        and phone = ${canonicalPhone}
+        and archived_at is null
       order by updated_at desc
-      limit 1
+      limit 25
     `;
-    const matchedLead = matchedLeads[0] as
-      | { id: string; product: string; consent: boolean; stage: string }
-      | undefined;
+    const leadCandidates = matchedLeads as Array<{ id: string; product: string; consent: boolean; stage: string }>;
+    const productKey = normalizeProductIdentity(productHint);
+    const matchedLead = (productKey
+      ? leadCandidates.find((lead) => normalizeProductIdentity(lead.product) === productKey)
+      : undefined) || leadCandidates[0];
+    const resolvedProduct = matchedLead?.product || productHint || 'General';
 
-    const resolvedProduct = productHint || matchedLead?.product || 'General';
+    const providerCallId = stringValue(body.callId, body.CallSid, body.call_id, body.call_sid, body.uuid, body.id);
+    const stableCallId = clientCallId || providerCallId || crypto.createHash('sha256')
+      .update([dialer.id, canonicalPhone, agentName, startedAt.toISOString()].join('|'))
+      .digest('hex');
+    let externalCallId = stableCallId.slice(0, 160);
 
-    const insertedLogs = await q`
-      insert into ats_call_logs (
-        owner_id, lead_id, dialer_config_id, product, agent_name, customer_phone,
-        direction, call_status, disposition, duration_seconds, recording_url, notes
-      ) values (
-        ${ownerId}, ${matchedLead?.id ?? null}, ${dialer.id}, ${resolvedProduct}, ${agentName},
-        ${canonicalPhone}, ${direction}, ${callStatus}, ${disposition}, ${durationSeconds},
-        ${recordingUrl}, ${notes}
-      )
-      returning id
+    const existingRows = await q`
+      select id, external_call_id, automation_job_id
+      from ats_call_logs
+      where owner_id = ${String(dialer.owner_id)}
+        and (
+          external_call_id = ${externalCallId}
+          or (${providerCallId} <> '' and provider_call_id = ${providerCallId})
+        )
+      order by created_at asc limit 1
     `;
+    let existing = existingRows[0] as { id: string; external_call_id: string; automation_job_id: string | null } | undefined;
+
+    // Some providers do not echo the clientCallId. Correlate their first
+    // webhook to the recent pending attempt using the phone and agent while
+    // preserving our local ID for the agent's eventual wrap-up.
+    if (!existing && providerCallId && !clientCallId) {
+      const pendingRows = await q`
+        select id, external_call_id, automation_job_id
+        from ats_call_logs
+        where owner_id = ${String(dialer.owner_id)}
+          and customer_phone = ${canonicalPhone}
+          and (${agentName} = 'Dialer Agent' or agent_name = ${agentName})
+          and call_status in ('ringing','connected')
+          and created_at >= now() - interval '15 minutes'
+        order by created_at desc limit 1
+      `;
+      const pending = pendingRows[0] as { id: string; external_call_id: string; automation_job_id: string | null } | undefined;
+      if (pending) {
+        existing = pending;
+        externalCallId = pending.external_call_id;
+      }
+    }
+
+    let callLogId: string;
+    if (existing) {
+      const updated = await q`
+        update ats_call_logs set
+          provider_call_id = case when ${providerCallId} <> '' then ${providerCallId} else provider_call_id end,
+          lead_id = coalesce(${matchedLead?.id ?? null}, lead_id),
+          dialer_config_id = ${dialer.id},
+          product = ${resolvedProduct},
+          agent_name = ${agentName},
+          customer_phone = ${canonicalPhone},
+          phone = ${canonicalPhone},
+          direction = ${direction},
+          call_status = ${callStatus},
+          disposition = ${disposition},
+          duration_seconds = greatest(duration_seconds, ${durationSeconds}),
+          recording_url = case when ${recordingUrl} <> '' then ${recordingUrl} else recording_url end,
+          notes = case when ${notes} <> '' then ${notes} else notes end,
+          started_at = least(started_at, ${startedAt.toISOString()}::timestamptz)
+        where owner_id = ${String(dialer.owner_id)} and id = ${existing.id}
+        returning id
+      `;
+      callLogId = String(updated[0]?.id || existing.id);
+    } else {
+      const inserted = await q`
+        insert into ats_call_logs (
+          owner_id, external_call_id, provider_call_id, lead_id, dialer_config_id, product, agent_name,
+          customer_phone, phone, direction, call_status, disposition, duration_seconds,
+          recording_url, notes, started_at
+        ) values (
+          ${String(dialer.owner_id)}, ${externalCallId}, ${providerCallId}, ${matchedLead?.id ?? null},
+          ${dialer.id}, ${resolvedProduct}, ${agentName}, ${canonicalPhone}, ${canonicalPhone},
+          ${direction}, ${callStatus}, ${disposition}, ${durationSeconds},
+          ${recordingUrl}, ${notes}, ${startedAt.toISOString()}
+        )
+        returning id
+      `;
+      callLogId = String(inserted[0].id);
+    }
 
     await q`update ats_dialer_configs set last_heartbeat_at = now(), updated_at = now() where id = ${dialer.id}`;
 
-    if (matchedLead) {
+    if (matchedLead && !existing) {
       await q`
         insert into ats_crm_events (owner_id, lead_id, kind, detail)
         values (
-          ${ownerId}, ${matchedLead.id}, 'dialer_webhook_cdr',
-          ${JSON.stringify({
-            agentName,
-            disposition,
-            durationSeconds,
-            callStatus,
-            recordingUrl: recordingUrl || undefined,
-          })}::jsonb
+          ${String(dialer.owner_id)}, ${matchedLead.id}, 'dialer_webhook_cdr',
+          ${JSON.stringify({externalCallId, agentName, disposition, durationSeconds, callStatus, recordingAvailable: !!recordingUrl})}::jsonb
         )
       `;
 
       if (disposition.toLowerCase().includes('dnc') || disposition.toLowerCase().includes('do not call')) {
         await q`
           update ats_crm_leads set consent = false, stage = 'opted-out', updated_at = now()
-          where owner_id = ${ownerId} and id = ${matchedLead.id}
+          where owner_id = ${String(dialer.owner_id)} and id = ${matchedLead.id}
         `;
-      } else if (disposition === 'Sale Completed') {
-        await q`
-          update ats_crm_leads set stage = 'won', updated_at = now()
-          where owner_id = ${ownerId} and id = ${matchedLead.id} and consent
-        `;
-      } else if (['Callback Requested', 'Follow-up Required', 'Interested'].includes(disposition)) {
+      } else if (disposition.toLowerCase().includes('sale completed')) {
+        // A dialer disposition is not payment confirmation; revenue is reconciled separately.
+      } else if (['callback requested', 'follow-up required', 'interested'].includes(disposition.toLowerCase())) {
         await q`
           update ats_crm_leads set stage = 'follow-up', updated_at = now()
-          where owner_id = ${ownerId} and id = ${matchedLead.id} and consent
+          where owner_id = ${String(dialer.owner_id)} and id = ${matchedLead.id} and consent
         `;
       }
     }
 
-    // If a recording URL was pushed, queue an automation job for Call Intelligence
-    let queuedJobId: string | null = null;
-    if (recordingUrl.startsWith('http://') || recordingUrl.startsWith('https://')) {
-      const extId = String(body.callId || body.CallSid || insertedLogs[0]?.id || recordingUrl);
+    let queuedJobId = existing?.automation_job_id ? String(existing.automation_job_id) : null;
+    let intelligenceStatus = 'awaiting_recording';
+    let intelligenceError = '';
+
+    if (recordingUrl && !queuedJobId) {
+      const jobResult = await processSingleRecordingJob({
+        q,
+        ownerId: String(dialer.owner_id),
+        sourceId: null,
+        product: resolvedProduct,
+        recording: {
+          externalFileId: externalCallId,
+          fileName: stringValue(body.fileName, body.recordingName) || `dialer_${externalCallId}.audio`,
+          audioUrl: recordingUrl,
+          callerPhone: canonicalPhone,
+          agentName,
+        },
+        autoScore: false,
+        autoCreateTask: true,
+      });
+      queuedJobId = jobResult.jobId || null;
+      intelligenceStatus = jobResult.status || (jobResult.skipped ? 'duplicate' : 'queued');
+      intelligenceError = jobResult.error || '';
+    }
+
+    // Always hydrate the call record from its linked intelligence job. This
+    // also makes duplicate webhook retries return the actual latest score.
+    if (queuedJobId) {
       const jobRows = await q`
-        insert into ats_automation_jobs (
-          owner_id, external_file_id, file_name, audio_url, caller_phone, agent_name,
-          product, status, matched_lead_id
-        ) values (
-          ${ownerId}, ${extId}, ${`dialer_${extId}.mp3`}, ${recordingUrl},
-          ${canonicalPhone}, ${agentName}, ${resolvedProduct}, 'queued', ${matchedLead?.id ?? null}
-        )
-        returning id
+        select status, overall_score, call_categorisation, disposition, conversion_readiness,
+               transcript, error_message
+        from ats_automation_jobs
+        where owner_id = ${String(dialer.owner_id)} and id = ${queuedJobId}
+        limit 1
       `;
-      queuedJobId = jobRows[0]?.id ? String(jobRows[0].id) : null;
+      const job = jobRows[0];
+      if (job) {
+        intelligenceStatus = String(job.status || intelligenceStatus);
+        intelligenceError = String(job.error_message || intelligenceError);
+        await q`
+          update ats_call_logs set
+            automation_job_id = ${queuedJobId},
+            call_intelligence_status = ${intelligenceStatus},
+            call_intelligence_error = ${intelligenceError.slice(0, 500)},
+            transcript = ${String(job.transcript || '')},
+            overall_score = ${job.overall_score ?? null},
+            call_categorisation = ${String(job.call_categorisation || '')},
+            disposition = case when ${String(job.disposition || '')} <> '' then ${String(job.disposition || '')} else disposition end,
+            conversion_readiness = ${String(job.conversion_readiness || '')}
+          where owner_id = ${String(dialer.owner_id)} and id = ${callLogId}
+        `;
+      }
+    } else if (recordingUrl) {
+      intelligenceStatus = 'failed';
+      await q`
+        update ats_call_logs set
+          call_intelligence_status = 'failed',
+          call_intelligence_error = ${intelligenceError || 'Recording was received but no scoring job was created.'}
+        where owner_id = ${String(dialer.owner_id)} and id = ${callLogId}
+      `;
+    } else if (['missed', 'busy', 'failed'].includes(callStatus)) {
+      intelligenceStatus = 'not_scoreable';
+      await q`
+        update ats_call_logs set call_intelligence_status = 'not_scoreable'
+        where owner_id = ${String(dialer.owner_id)} and id = ${callLogId}
+      `;
+    } else {
+      await q`
+        update ats_call_logs set call_intelligence_status = ${intelligenceStatus}
+        where owner_id = ${String(dialer.owner_id)} and id = ${callLogId}
+          and automation_job_id is null
+      `;
+    }
+
+    if (recordingUrl && queuedJobId && ['queued', 'failed'].includes(intelligenceStatus)) {
+      const backgroundJobId = queuedJobId;
+      const backgroundRecording = {
+        externalFileId: externalCallId,
+        fileName: stringValue(body.fileName, body.recordingName) || `dialer_${externalCallId}.audio`,
+        audioUrl: recordingUrl,
+        callerPhone: canonicalPhone,
+        agentName,
+      };
+      after(async () => {
+        try {
+          const backgroundQ = await getCrmDb();
+          await processSingleRecordingJob({
+            q: backgroundQ,
+            ownerId: String(dialer.owner_id),
+            sourceId: null,
+            product: resolvedProduct,
+            recording: backgroundRecording,
+            autoScore: true,
+            autoCreateTask: true,
+          });
+        } catch (error) {
+          console.error('Background call scoring failed:', {
+            jobId: backgroundJobId,
+            message: error instanceof Error ? error.message : 'Unknown background scoring error',
+          });
+        }
+      });
     }
 
     return NextResponse.json({
       ok: true,
-      callLogId: insertedLogs[0]?.id,
+      callLogId,
+      externalCallId,
+      providerCallId: providerCallId || null,
       matchedLeadId: matchedLead?.id || null,
       queuedJobId,
+      intelligenceStatus,
+      duplicateEvent: !!existing,
     });
   } catch (err) {
     console.error('POST /api/dialer/webhook failed:', err);

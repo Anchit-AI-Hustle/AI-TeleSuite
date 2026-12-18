@@ -1,7 +1,7 @@
 
 "use client";
 
-import React, { useState, useMemo, useEffect, ChangeEvent, useRef } from "react"; 
+import React, { useState, useMemo, useEffect, ChangeEvent, useRef } from "react";
 import { PageHeader } from "@/components/layout/page-header";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -15,24 +15,25 @@ import { useToast } from "@/hooks/use-toast";
 import { Product } from "@/types";
 import type { GenerateTrainingDeckInput, GenerateTrainingDeckOutput, TrainingDeckFlowKnowledgeBaseItem } from "@/types";
 import { useActivityLogger } from "@/hooks/use-activity-logger";
-import { exportTextContentToPdf } from "@/lib/pdf-utils";
-import { exportPlainTextFile } from "@/lib/export";
+
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { LoadingSpinner } from "@/components/common/loading-spinner";
 import { Alert as UiAlert, AlertDescription as UiAlertDescription, AlertTitle as UiAlertTitle } from "@/components/ui/alert";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription as DialogDesc, DialogFooter } from "@/components/ui/dialog"; 
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription as DialogDesc, DialogFooter } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
 import { Separator } from "@/components/ui/separator";
 import { format, parseISO } from 'date-fns';
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
 import { useProductContext } from "@/hooks/useProductContext";
+import { normalizeProductIdentity } from "@/lib/products/catalog";
+import { exportTrainingPdf, exportTrainingPowerPoint, exportTrainingWordDocument } from "@/lib/training-material-export";
 
 
 type DeckFormat = "PDF" | "Word Doc" | "PPT" | "Brochure";
 const DECK_FORMATS: DeckFormat[] = ["PDF", "Word Doc", "PPT", "Brochure"];
 
-const MAX_DIRECT_UPLOAD_SIZE_TEXT = 50000; 
-const MAX_TOTAL_UPLOAD_SIZE = 10 * 1024 * 1024; 
+const MAX_DIRECT_UPLOAD_SIZE_TEXT = 50000;
+const MAX_TOTAL_UPLOAD_SIZE = 10 * 1024 * 1024;
 
 export default function CreateTrainingDeckPage() {
   const { files: knowledgeBaseFiles } = useKnowledgeBase();
@@ -50,6 +51,16 @@ export default function CreateTrainingDeckPage() {
   const directUploadInputRef = useRef<HTMLInputElement>(null);
   const [isViewKbItemsDialogOpen, setIsViewKbItemsDialogOpen] = useState(false);
   const [directPrompt, setDirectPrompt] = useState<string>("");
+  const productKbFiles = useMemo(() => {
+    const selectedIdentity = normalizeProductIdentity(selectedProduct || '');
+    return knowledgeBaseFiles.filter((file) =>
+      selectedIdentity && normalizeProductIdentity(file.product || '') === selectedIdentity
+    );
+  }, [knowledgeBaseFiles, selectedProduct]);
+  const selectedProductDetails = useMemo(
+    () => getProductByName(selectedProduct || ''),
+    [getProductByName, selectedProduct]
+  );
 
 
   useEffect(() => {
@@ -66,7 +77,7 @@ export default function CreateTrainingDeckPage() {
     setSelectedKbFileIds(prev =>
       prev.filter(id => {
         const file = knowledgeBaseFiles.find(f => f.id === id);
-        return file && file.product === selectedProduct;
+        return file && normalizeProductIdentity(file.product || '') === normalizeProductIdentity(selectedProduct || '');
       })
     );
   }, [selectedProduct, knowledgeBaseFiles]);
@@ -79,7 +90,7 @@ export default function CreateTrainingDeckPage() {
   const mapKbFilesToFlowItems = (items: KnowledgeFile[]): TrainingDeckFlowKnowledgeBaseItem[] => {
     return items.map(item => ({
         name: item.name,
-        textContent: item.isTextEntry ? item.textContent : undefined, 
+        textContent: item.textContent,
         isTextEntry: !!item.isTextEntry,
         fileType: item.isTextEntry ? 'text/plain' : item.type,
     }));
@@ -88,20 +99,43 @@ export default function CreateTrainingDeckPage() {
   const mapDirectUploadsToFlowItems = async (uploads: File[]): Promise<TrainingDeckFlowKnowledgeBaseItem[]> => {
     const flowItems: TrainingDeckFlowKnowledgeBaseItem[] = [];
     for (const file of uploads) {
-        let textContent: string | undefined = undefined;
-        if (file.type.startsWith('text/') && file.size < MAX_DIRECT_UPLOAD_SIZE_TEXT) {
-            try {
-                textContent = await file.text();
-            } catch (e) {
-                console.warn(`Could not read text content for uploaded file ${file.name}`, e);
-            }
-        }
-        flowItems.push({
-            name: file.name,
-            textContent: textContent, 
-            isTextEntry: false, 
-            fileType: file.type,
-        });
+      const extension = file.name.split('.').pop()?.toLowerCase() || '';
+      let textContent: string | undefined;
+      if (file.size > MAX_DIRECT_UPLOAD_SIZE_TEXT && ['txt','csv','md','json','xml','html'].includes(extension)) {
+        throw new Error(`${file.name} is too large for direct text extraction. Keep each text source under 50 KB or add it to the Knowledge Base in smaller sections.`);
+      }
+      if (file.type.startsWith('text/') || ['txt','csv','md','json','xml','html'].includes(extension)) {
+        textContent = await file.text();
+      } else if (extension === 'docx') {
+        const JSZipModule = await import('jszip');
+        const JSZip = JSZipModule.default;
+        const archive = await JSZip.loadAsync(await file.arrayBuffer());
+        const documentXml = await archive.file('word/document.xml')?.async('text');
+        if (!documentXml) throw new Error(`Could not read the Word document body in ${file.name}.`);
+        textContent = documentXml
+          .replace(/<w:tab[^>]*\/>/g, '\t')
+          .replace(/<\/w:p>/g, '\n')
+          .replace(/<[^>]+>/g, ' ')
+          .replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+          .replace(/[ \t]+/g, ' ').replace(/\n[ \t]*/g, '\n').trim();
+      } else if (['xlsx','xls'].includes(extension)) {
+        const XLSX = await import('xlsx');
+        const workbook = XLSX.read(await file.arrayBuffer(), { type: 'array' });
+        textContent = workbook.SheetNames.map((sheetName) =>
+          'SHEET: ' + sheetName + '\n' + XLSX.utils.sheet_to_csv(workbook.Sheets[sheetName])
+        ).join('\n\n');
+      } else if (extension === 'pdf') {
+        throw new Error('PDF text extraction is not enabled in this build. Export the PDF text to DOCX, TXT or CSV and upload that file; the system will not pretend it has read a PDF it cannot parse.');
+      } else {
+        throw new Error(`Unsupported source format: ${file.name}. Use DOCX, XLSX, CSV, TXT, Markdown, JSON or HTML.`);
+      }
+      if (!textContent?.trim()) throw new Error(`${file.name} did not contain readable text.`);
+      flowItems.push({
+        name: file.name,
+        textContent: textContent.slice(0, MAX_DIRECT_UPLOAD_SIZE_TEXT),
+        isTextEntry: false,
+        fileType: file.type || extension,
+      });
     }
     return flowItems;
   };
@@ -136,7 +170,7 @@ export default function CreateTrainingDeckPage() {
     } else if (selectedKnowledgeBaseItems.length > 0) {
       actualSourceUsed = "selected_kb";
     }
-    
+
     if (actualSourceUsed === "none" && sourceOverride !== "entire_kb") {
         toast({ variant: "destructive", title: "No Context Provided", description: "Please provide a direct prompt, upload files, or select KB items to generate material." });
         setIsLoading(false);
@@ -153,13 +187,21 @@ export default function CreateTrainingDeckPage() {
         });
         sourceDescription = "context from a direct user-provided prompt";
     } else if (actualSourceUsed === "direct_uploads") {
-      itemsToProcessForFlow = await mapDirectUploadsToFlowItems(directUploadFiles);
+      try {
+        itemsToProcessForFlow = await mapDirectUploadsToFlowItems(directUploadFiles);
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'Could not read the uploaded files.';
+        setError(message);
+        toast({ variant: 'destructive', title: 'Source Extraction Failed', description: message });
+        setIsLoading(false);
+        return;
+      }
       sourceDescription = `context from ${directUploadFiles.length} directly uploaded file(s): ${directUploadFiles.map(f=>f.name).join(', ')}`;
     } else if (actualSourceUsed === "selected_kb") {
       itemsToProcessForFlow = mapKbFilesToFlowItems(selectedKnowledgeBaseItems);
       sourceDescription = `context from ${selectedKnowledgeBaseItems.length} selected Knowledge Base item(s): ${selectedKnowledgeBaseItems.map(f=>f.name).join(', ')}`;
     } else if (actualSourceUsed === "entire_kb") {
-      const kbForProduct = knowledgeBaseFiles.filter(f => f.product === selectedProduct);
+      const kbForProduct = productKbFiles;
       if (kbForProduct.length === 0) {
         toast({ variant: "destructive", title: "KB Empty for Product", description: `Knowledge Base is empty for ${selectedProduct}. Add files/text entries via 'Knowledge Base Management'.` });
         setIsLoading(false);
@@ -201,8 +243,8 @@ export default function CreateTrainingDeckPage() {
         module: "Create Training Material",
         product: selectedProduct,
         details: {
-          materialOutput: result, 
-          inputData: flowInput 
+          materialOutput: result,
+          inputData: flowInput
         }
       });
     } catch (e) {
@@ -223,7 +265,7 @@ export default function CreateTrainingDeckPage() {
       setIsLoading(false);
     }
   };
-  
+
   const handleDirectFileChange = (event: ChangeEvent<HTMLInputElement>) => {
     const files = event.target.files;
     if (files) {
@@ -297,23 +339,30 @@ export default function CreateTrainingDeckPage() {
   const handleExportMaterial = (material: GenerateTrainingDeckOutput | null, format: DeckFormat | undefined) => {
     if (!material || !format || !selectedProduct) return;
 
-    const materialTypeName = format === "Brochure" ? "Brochure" : (format === "PDF" ? "Document" : "Outline");
+    const materialTypeName = format === "Brochure" ? "Brochure" : format === "PPT" ? "Presentation" : format === "Word Doc" ? "Guide" : "Document";
     const filenameBase = `Training_${materialTypeName}_${selectedProduct.replace(/\s+/g, '_')}_${new Date().toISOString().split('T')[0]}`;
-    const textContent = formatMaterialForTextExport(material, format);
+    const brand = {
+      primaryColor: selectedProductDetails?.brandIdentity?.primaryColor,
+      accentColor: selectedProductDetails?.brandIdentity?.accentColor,
+      displayName: selectedProductDetails?.displayName,
+    };
 
-    if (format === "PDF" || format === "Brochure") {
-      const pdfFilename = `${filenameBase}.pdf`;
-      exportTextContentToPdf(textContent, pdfFilename);
-      toast({ title: `${format} Content Exported as PDF`, description: `${pdfFilename} has been downloaded. This PDF contains the structured text and any AI-suggested placements for visuals.` });
-    } else if (format === "Word Doc") { 
-      const docFilename = `${filenameBase}.doc`;
-      exportPlainTextFile(docFilename, textContent);
-      toast({ title: `Word Doc Text Outline Downloaded`, description: `${docFilename} is a text file. Open it in Word (you may need to rename to .txt if it doesn't open easily) and copy the content to apply styling.` });
-    } else if (format === "PPT") {
-      const pptFilename = `${filenameBase}.doc`;
-      exportPlainTextFile(pptFilename, textContent);
-      toast({ title: `PPT Text Outline Downloaded`, description: `${pptFilename} is a text file. Open it in PowerPoint and copy the content to apply styling.` });
-    }
+    void (async () => {
+      try {
+        if (format === 'PDF' || format === 'Brochure') {
+          await exportTrainingPdf(material, selectedProduct, `${filenameBase}.pdf`, brand);
+          toast({ title: `${format} Exported`, description: 'A designed PDF with a visual-layout page for each section has been downloaded.' });
+        } else if (format === 'Word Doc') {
+          await exportTrainingWordDocument(material, selectedProduct, `${filenameBase}.docx`);
+          toast({ title: 'Word Document Exported', description: 'A real, editable DOCX file has been downloaded.' });
+        } else if (format === 'PPT') {
+          await exportTrainingPowerPoint(material, selectedProduct, `${filenameBase}.pptx`, brand);
+          toast({ title: 'PowerPoint Exported', description: 'A real 16:9 PPTX with editable vector layouts, slide copy and presenter cues has been downloaded.' });
+        }
+      } catch (error) {
+        toast({ variant: 'destructive', title: 'Export Failed', description: error instanceof Error ? error.message : 'Could not create the requested file.' });
+      }
+    })();
   };
 
   const handleCopyToClipboard = (material: GenerateTrainingDeckOutput | null) => {
@@ -325,10 +374,10 @@ export default function CreateTrainingDeckPage() {
   };
 
   const materialTypeDisplay = selectedFormat === "Brochure" ? "Brochure" : "Deck";
-  
-  const canGenerateFromAnyContext = isClient && selectedProduct && selectedFormat && 
+
+  const canGenerateFromAnyContext = isClient && selectedProduct && selectedFormat &&
     ( (directPrompt.trim().length >= 10) || (directUploadFiles.length > 0) || (selectedKbFileIds.length > 0) );
-  const canGenerateFromEntireKb = isClient && selectedProduct && selectedFormat && knowledgeBaseFiles.filter(f => f.product === selectedProduct).length > 0;
+  const canGenerateFromEntireKb = isClient && selectedProduct && selectedFormat && productKbFiles.length > 0;
 
 
   return (
@@ -404,19 +453,20 @@ export default function CreateTrainingDeckPage() {
                 disabled={isLoading}
               />
             </div>
-            
+
             <div className="relative my-3">
               <div className="absolute inset-0 flex items-center"><span className="w-full border-t" /></div>
               <div className="relative flex justify-center text-xs uppercase">
                 <span className="bg-card px-2 text-muted-foreground">Or</span>
               </div>
             </div>
-            
+
             <div>
               <Label htmlFor="direct-upload-files" className="mb-1.5 block flex items-center"><FileUp className="h-4 w-4 mr-2" />Directly Upload File(s)</Label>
               <Input
                 id="direct-upload-files"
                 type="file"
+                accept=".docx,.xlsx,.xls,.txt,.csv,.md,.markdown,.json,.html,.htm"
                 multiple
                 ref={directUploadInputRef}
                 onChange={handleDirectFileChange}
@@ -426,9 +476,9 @@ export default function CreateTrainingDeckPage() {
                {directUploadFiles.length > 0 && (
                 <p className="text-xs text-muted-foreground mt-1">{directUploadFiles.length} file(s) selected for direct upload. Total size: {(directUploadFiles.reduce((acc, file) => acc + file.size, 0) / (1024*1024)).toFixed(2)} MB.</p>
               )}
-               <p className="text-xs text-muted-foreground mt-1">Max total upload size: {MAX_TOTAL_UPLOAD_SIZE / (1024*1024)}MB. PDF, DOCX, TXT, CSV etc.</p>
+               <p className="text-xs text-muted-foreground mt-1">Max total upload size: {MAX_TOTAL_UPLOAD_SIZE / (1024*1024)}MB. Text extraction: DOCX, XLSX, XLS, TXT, CSV, Markdown, JSON and HTML. Convert PDF to DOCX/TXT before upload.</p>
             </div>
-            
+
             <div className="relative my-3">
               <div className="absolute inset-0 flex items-center"><span className="w-full border-t" /></div>
               <div className="relative flex justify-center text-xs uppercase">
@@ -594,10 +644,10 @@ export default function CreateTrainingDeckPage() {
                                     <CardHeader className="pb-3 pt-4 px-4">
                                         <CardTitle className="text-md">{item.name}</CardTitle>
                                         <CardDescription className="text-xs">
-                                            Type: {item.isTextEntry ? "Text Entry" : item.type} | 
-                                            Size: {item.isTextEntry ? `${item.size} chars` : item.size /* formatBytes can be used here */} | 
-                                            Product: {item.product || "N/A"} | 
-                                            Persona: {item.persona || "N/A"} | 
+                                            Type: {item.isTextEntry ? "Text Entry" : item.type} |
+                                            Size: {item.isTextEntry ? `${item.size} chars` : item.size /* formatBytes can be used here */} |
+                                            Product: {item.product || "N/A"} |
+                                            Persona: {item.persona || "N/A"} |
                                             Uploaded: {format(parseISO(item.uploadDate), 'PPp')}
                                         </CardDescription>
                                     </CardHeader>

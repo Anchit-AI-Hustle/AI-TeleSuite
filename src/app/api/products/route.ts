@@ -3,7 +3,7 @@ import { neon } from '@neondatabase/serverless';
 import { z } from 'zod';
 import { SESSION_COOKIE, sessionSecret, verifySessionToken } from '@/lib/auth/session';
 import { databaseUrl } from '@/lib/auth/users';
-import { DEFAULT_PRODUCT_NAMES, mergeWithDefaultProducts } from '@/lib/products/catalog';
+import { DEFAULT_PRODUCT_NAMES, DEFAULT_PRODUCTS, mergeWithDefaultProducts, productIdentityKey } from '@/lib/products/catalog';
 import type { ProductObject } from '@/types';
 
 export const runtime = 'nodejs';
@@ -79,7 +79,44 @@ export async function GET(req: NextRequest) {
 
   try {
     const q = await db();
-    const rows = await q`select data from ats_products where owner_id=${owner} order by created_at asc`;
+    const rows = await q`select name, data from ats_products where owner_id=${owner} order by created_at asc`;
+    const grouped = new Map<string, Array<{ name: string; data: ProductObject }>>();
+    for (const row of rows) {
+      const data = row.data as ProductObject;
+      const key = productIdentityKey(data);
+      if (!key) continue;
+      const group = grouped.get(key) || [];
+      group.push({ name: String(row.name), data });
+      grouped.set(key, group);
+    }
+
+    // One-time, owner-scoped repair: merge legacy duplicate rows into a single
+    // canonical record before returning the catalogue.
+    for (const [key, group] of grouped) {
+      if (group.length < 2) continue;
+      const canonical = DEFAULT_PRODUCTS.find((item) => productIdentityKey(item) === key);
+      const mergedProduct = mergeWithDefaultProducts(group.map((item) => item.data))
+        .find((item) => productIdentityKey(item) === key);
+      if (!mergedProduct) continue;
+      const canonicalName = canonical?.name || group[0].name;
+      const saved = {
+        ...mergedProduct,
+        name: canonicalName,
+        displayName: canonical?.displayName || mergedProduct.displayName,
+      };
+      const canonicalRow = group.find((item) => item.name === canonicalName);
+      if (canonicalRow) {
+        await q`update ats_products set data=${JSON.stringify(saved)}::jsonb, updated_at=now() where owner_id=${owner} and name=${canonicalName}`;
+      } else {
+        await q`update ats_products set name=${canonicalName}, data=${JSON.stringify(saved)}::jsonb, updated_at=now() where owner_id=${owner} and name=${group[0].name}`;
+      }
+      for (const duplicate of group) {
+        if (duplicate.name !== canonicalName && !( !canonicalRow && duplicate.name === group[0].name)) {
+          await q`delete from ats_products where owner_id=${owner} and name=${duplicate.name}`;
+        }
+      }
+    }
+
     const stored = rows.map((r) => r.data as ProductObject);
     const merged = mergeWithDefaultProducts(stored);
     return reply({ products: merged, syncedFromDb: true });
@@ -106,6 +143,16 @@ export async function POST(req: NextRequest) {
   const product = parsed.data;
   try {
     const q = await db();
+    const existingRows = await q`select name, data from ats_products where owner_id=${owner}`;
+    const identity = productIdentityKey(product);
+    const duplicate = existingRows.find((row) => productIdentityKey(row.data as ProductObject) === identity);
+    if (duplicate && String(duplicate.name) !== product.name) {
+      return reply({
+        error: 'A product with the same name or brand already exists. Edit the existing catalogue record instead of creating a duplicate.',
+        existingName: String(duplicate.name),
+        existingProduct: (duplicate.data as ProductObject).displayName,
+      }, 409);
+    }
     await q`
       insert into ats_products (owner_id, name, data)
       values (${owner}, ${product.name}, ${JSON.stringify(product)}::jsonb)

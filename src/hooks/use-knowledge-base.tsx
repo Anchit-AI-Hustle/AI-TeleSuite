@@ -145,7 +145,7 @@ export const KnowledgeBaseProvider = ({ children }: { children: ReactNode }) => 
     async (entryData: RawTextKnowledgeEntry): Promise<KnowledgeFile> => {
       const textFile = new File(
         [entryData.textContent],
-        `${(entryData.name || 'text-entry').replace(/[^a-z0-9_\-]/gi, '_')}.txt`,
+        `${(entryData.name || 'text-entry').replace(/[^a-z0-9_-]/gi, '_')}.txt`,
         { type: 'text/plain' }
       );
 

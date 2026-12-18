@@ -387,60 +387,89 @@ export const DEFAULT_PRODUCTS: ProductObject[] = [
 
 export const DEFAULT_PRODUCT_NAMES = DEFAULT_PRODUCTS.map((p) => p.name);
 
+// Product identity must not depend on a display label or legacy slug. The
+// aliases below collapse historical naming variants to one canonical record.
+const PRODUCT_IDENTITY_ALIASES: Record<string, string> = {
+  et: 'et',
+  etprime: 'et',
+  etetprime: 'et',
+  theeconomictimes: 'et',
+  toi: 'toi',
+  toiplus: 'toi',
+  toitoi: 'toi',
+  timesofindia: 'toi',
+  timeshealth: 'timeshealth',
+  timeshealthplus: 'timeshealth',
+  th: 'timeshealth',
+  timesmarathon: 'timesmarathon',
+  marathon: 'timesmarathon',
+  timeshealthyoga: 'timeshealthyoga',
+  timeshealthplusyoga: 'timeshealthyoga',
+  yogabytimeshealth: 'timeshealthyoga',
+  yoga: 'timeshealthyoga',
+  parwah: 'parwah',
+  loosenup: 'loosenup',
+  general: 'general',
+};
+
+export function normalizeProductIdentity(value: string): string {
+  const compact = value.normalize('NFKC').toLocaleLowerCase().replace(/[^a-z0-9]/g, '');
+  return PRODUCT_IDENTITY_ALIASES[compact] || compact;
+}
+
+export function productIdentityKey(product: Pick<ProductObject, 'name' | 'displayName'>): string {
+  const nameKey = normalizeProductIdentity(product.name || '');
+  const displayKey = normalizeProductIdentity(product.displayName || '');
+  const known = new Set(Object.values(PRODUCT_IDENTITY_ALIASES));
+  if (known.has(nameKey)) return nameKey;
+  if (known.has(displayKey)) return displayKey;
+  return nameKey || displayKey;
+}
+
+function mergeProductRecords(base: ProductObject, incoming: ProductObject, mergeCollections = false): ProductObject {
+  const unique = <T,>(values: T[] | undefined) => Array.from(new Set(values || []));
+  return {
+    ...base,
+    ...incoming,
+    // Keep the canonical key and its stable display label for known products.
+    name: base.name,
+    displayName: incoming.displayName?.trim() || base.displayName,
+    description: incoming.description?.trim() || base.description,
+    vertical: incoming.vertical?.trim() || base.vertical,
+    brandName: incoming.brandName?.trim() || base.brandName,
+    brandUrl: incoming.brandUrl?.trim() || base.brandUrl,
+    brandIdentity: { ...(base.brandIdentity || {}), ...(incoming.brandIdentity || {}) } as NonNullable<ProductObject['brandIdentity']>,
+    customerCohorts: mergeCollections ? unique([...(base.customerCohorts || []), ...(incoming.customerCohorts || [])]) : incoming.customerCohorts?.length ? unique(incoming.customerCohorts) : unique(base.customerCohorts),
+    salesPlans: mergeCollections ? unique([...(base.salesPlans || []), ...(incoming.salesPlans || [])]) : incoming.salesPlans?.length ? unique(incoming.salesPlans) : unique(base.salesPlans),
+    specialPlanConfigurations: mergeCollections ? unique([...(base.specialPlanConfigurations || []), ...(incoming.specialPlanConfigurations || [])]) : incoming.specialPlanConfigurations?.length ? unique(incoming.specialPlanConfigurations) : unique(base.specialPlanConfigurations),
+    approvedBenefits: mergeCollections ? unique([...(base.approvedBenefits || []), ...(incoming.approvedBenefits || [])]) : incoming.approvedBenefits?.length ? unique(incoming.approvedBenefits) : unique(base.approvedBenefits),
+    eligibleOffers: mergeCollections ? unique([...(base.eligibleOffers || []), ...(incoming.eligibleOffers || [])]) : incoming.eligibleOffers?.length ? unique(incoming.eligibleOffers) : unique(base.eligibleOffers),
+    crossSellTargets: mergeCollections ? unique([...(base.crossSellTargets || []), ...(incoming.crossSellTargets || [])]) : incoming.crossSellTargets?.length ? unique(incoming.crossSellTargets) : unique(base.crossSellTargets),
+  };
+}
+
 export function mergeWithDefaultProducts(stored: ProductObject[]): ProductObject[] {
-  // Canonicalise by the stable product key, not display labels. This collapses
-  // duplicate rows caused by casing/whitespace differences while preserving
-  // the richer saved record and all default catalogue products.
   const productMap = new Map<string, ProductObject>();
-  for (const raw of stored) {
-    const key = String(raw?.name || '').trim().toLocaleLowerCase('en-IN');
-    if (!key) continue;
-    const previous = productMap.get(key);
-    if (!previous) {
-      productMap.set(key, { ...raw, name: String(raw.name).trim() });
-      continue;
-    }
-    // Prefer the newest row's populated fields, without dropping fields that
-    // exist only on an earlier duplicate.
-    productMap.set(key, {
-      ...previous,
-      ...raw,
-      name: String(previous.name || raw.name).trim(),
-      displayName: raw.displayName || previous.displayName,
-      brandIdentity: raw.brandIdentity || previous.brandIdentity,
-      customerCohorts: raw.customerCohorts?.length ? raw.customerCohorts : previous.customerCohorts,
-      salesPlans: raw.salesPlans?.length ? raw.salesPlans : previous.salesPlans,
-      specialPlanConfigurations: raw.specialPlanConfigurations?.length ? raw.specialPlanConfigurations : previous.specialPlanConfigurations,
-      approvedBenefits: raw.approvedBenefits?.length ? raw.approvedBenefits : previous.approvedBenefits,
-      eligibleOffers: raw.eligibleOffers?.length ? raw.eligibleOffers : previous.eligibleOffers,
-      crossSellTargets: raw.crossSellTargets?.length ? raw.crossSellTargets : previous.crossSellTargets,
-    });
+  const storedKeys = new Set<string>();
+
+  // Defaults establish canonical IDs and labels first.
+  for (const product of DEFAULT_PRODUCTS) {
+    productMap.set(productIdentityKey(product), { ...product });
   }
 
-  for (const def of DEFAULT_PRODUCTS) {
-    const key = def.name.trim().toLocaleLowerCase('en-IN');
+  // Merge persisted products by canonical identity, not raw name. This also
+  // collapses legacy IDs such as "Times Marathon" and "times-marathon".
+  for (const product of stored || []) {
+    if (!product || typeof product.name !== 'string' || typeof product.displayName !== 'string') continue;
+    const key = productIdentityKey(product);
+    if (!key) continue;
     const existing = productMap.get(key);
-    if (!existing) {
-      productMap.set(key, { ...def });
-      continue;
+    if (existing) {
+      productMap.set(key, mergeProductRecords(existing, product, storedKeys.has(key)));
+    } else {
+      productMap.set(key, { ...product });
     }
-    productMap.set(key, {
-      ...def,
-      ...existing,
-      name: def.name,
-      displayName: existing.displayName || def.displayName,
-      description: existing.description || def.description,
-      vertical: existing.vertical || def.vertical,
-      brandName: existing.brandName ?? def.brandName,
-      brandUrl: existing.brandUrl ?? def.brandUrl,
-      brandIdentity: existing.brandIdentity || def.brandIdentity,
-      customerCohorts: existing.customerCohorts?.length ? existing.customerCohorts : [...(def.customerCohorts || GENERAL_COHORTS)],
-      salesPlans: existing.salesPlans?.length ? existing.salesPlans : [...(def.salesPlans || [])],
-      specialPlanConfigurations: existing.specialPlanConfigurations?.length ? existing.specialPlanConfigurations : [...(def.specialPlanConfigurations || [])],
-      approvedBenefits: existing.approvedBenefits?.length ? existing.approvedBenefits : [...(def.approvedBenefits || [])],
-      eligibleOffers: existing.eligibleOffers?.length ? existing.eligibleOffers : [...(def.eligibleOffers || [])],
-      crossSellTargets: existing.crossSellTargets?.length ? existing.crossSellTargets : [...(def.crossSellTargets || [])],
-    });
+    storedKeys.add(key);
   }
 
   return Array.from(productMap.values());

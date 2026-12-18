@@ -61,7 +61,7 @@ export default function PitchGeneratorPage() {
     let usedDirectFileContext = false;
     
     let liveEntries = [];
-    try { const response = await fetch("/api/product-knowledge?product="+encodeURIComponent(productToUse), {cache:"no-store"}); if(response.ok) liveEntries = (await response.json()).files || []; } catch {}
+    try { const response = await fetch("/api/product-knowledge?product="+encodeURIComponent(productToUse), {cache:"no-store"}); if(response.ok) liveEntries = (await response.json()).files || []; } catch (error) { console.warn("[Pitch Generator] Live product knowledge unavailable; continuing with cached context.", error); }
     const generalKbContent = buildProductKnowledgeBaseContext([...liveEntries,...knowledgeBaseFiles.filter(f=>!f.id.startsWith("official-live:"))], productObject, {
       customerCohort: formData.customerCohort,
     });

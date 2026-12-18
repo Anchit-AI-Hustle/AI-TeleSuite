@@ -40,19 +40,18 @@ export function resolveCreativeDestination(input: CrossSellDestinationInput): {
   }
 
   const secondary = safeHttpsUrl(input.crossSellUrl);
-  if (!secondary) {
-    return {
-      ok: false,
-      url: '',
-      error: 'Add the verified official destination URL for the selected cross-sell product.',
-    };
-  }
+  const supplied = input.approvedUrl?.trim() || '';
+  const candidate = supplied ? safeHttpsUrl(supplied) : secondary;
 
-  const candidate = input.approvedUrl?.trim() ? safeHttpsUrl(input.approvedUrl) : secondary;
+  // Destination URLs are optional at draft-generation time. When neither a
+  // user-approved URL nor an official product URL exists, generate the copy
+  // without a link and surface the missing destination as a review item.
   if (!candidate) {
-    return { ok: false, url: '', error: 'The cross-sell destination must be a valid HTTPS URL.' };
+    return supplied
+      ? { ok: false, url: '', error: 'Use a valid HTTPS destination without credentials.' }
+      : { ok: true, url: '' };
   }
-  if (candidate.origin !== secondary.origin) {
+  if (secondary && candidate.origin !== secondary.origin) {
     return {
       ok: false,
       url: '',

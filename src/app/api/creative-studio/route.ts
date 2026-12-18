@@ -73,7 +73,7 @@ const generateSchema = z.object({
   crossSellFacts: z.string().max(20000).default(''),
   crossSellBenefits: z.array(z.string().trim().min(1).max(200)).max(30).default([]),
   primaryBenefits: z.array(z.string().trim().min(1).max(200)).max(30).default([]),
-  crossSellUrl: z.string().max(500).optional(),
+  crossSellUrl: z.string().trim().max(2048).optional(),
   purpose: z.enum([
     'recap','payment','benefits','renewal','callback','comparison','support','cross_sell',
     'awareness','acquisition','consideration','conversion','onboarding','activation',
@@ -86,7 +86,7 @@ const generateSchema = z.object({
   platform: z.string().trim().max(100).default(''),
   conversation: z.string().max(12000).default(''),
   language: z.enum(['English','Hindi','Hinglish']).default('English'),
-  approvedUrl: z.string().trim().max(2048).optional().default(''),
+  approvedUrl: z.string().trim().max(2048).default(''),
 });
 
 const ASSET_INSTRUCTIONS: Record<string,string> = {

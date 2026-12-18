@@ -13,6 +13,33 @@ const fail = (message: string, status: number) =>
 
 const GOOGLE_CLOUD_VOICE_RE = /^[a-z]{2,3}-[A-Z]{2}-(?:Wavenet|Neural2|Standard|Chirp3-HD|Polyglot)-[A-Za-z0-9-]+$/;
 const BCP47_RE = /^[a-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$/i;
+const MAYA2_LANGUAGES = new Set(['as', 'bn', 'en', 'gu', 'hi', 'kn', 'ml', 'mr', 'or', 'pa', 'ta', 'te']);
+
+function getMaya2Endpoint(): URL | null {
+  if (process.env.MAYA_TTS_ENABLED !== 'true' || !process.env.MAYA_TTS_API_KEY || !process.env.MAYA_TTS_API_URL) return null;
+  try {
+    const endpoint = new URL(process.env.MAYA_TTS_API_URL);
+    if (endpoint.protocol !== 'https:' || endpoint.username || endpoint.password || (endpoint.port && endpoint.port !== '443')) return null;
+    return endpoint;
+  } catch {
+    return null;
+  }
+}
+
+async function checkMaya2Health(): Promise<boolean> {
+  const endpoint = getMaya2Endpoint();
+  if (!endpoint) return false;
+  try {
+    const healthPath = endpoint.pathname.replace(/\/v1\/audio\/speech\/?$/, '/health') || '/health';
+    const healthUrl = new URL(healthPath, endpoint.origin);
+    const response = await fetch(healthUrl, { cache: 'no-store', signal: AbortSignal.timeout(2500) });
+    if (!response.ok) return false;
+    const data = (await response.json().catch(() => null)) as { ok?: boolean; model?: string } | null;
+    return data?.ok === true && data.model === 'maya-research/maya2-native';
+  } catch {
+    return false;
+  }
+}
 
 function resolveLocaleFromVoice(voice: string, explicitLanguageCode?: unknown): string | null {
   if (typeof explicitLanguageCode === 'string' && BCP47_RE.test(explicitLanguageCode.trim())) {
@@ -51,8 +78,11 @@ export async function POST(req: NextRequest) {
   }
 
   const voice = typeof body?.voiceName === 'string' ? body.voiceName : 'en-IN-Wavenet-A';
-  const languageCode = resolveLocaleFromVoice(voice, body?.languageCode);
-  if (!languageCode) return fail('Unsupported voice profile', 400);
+  const isMaya2Voice = voice.startsWith('maya2:');
+  const languageCode = isMaya2Voice
+    ? (voice.split(':')[1] || '').toLowerCase()
+    : resolveLocaleFromVoice(voice, body?.languageCode);
+  if (!languageCode || (isMaya2Voice && !MAYA2_LANGUAGES.has(languageCode))) return fail('Unsupported voice profile', 400);
 
   const speakingRate = Number(body?.speakingRate ?? 1);
   const pitch = Number(body?.pitch ?? 0);
@@ -67,10 +97,49 @@ export async function POST(req: NextRequest) {
   });
   if (!quota.allowed) return fail('Speech generation rate limit reached', 429);
 
-  // Browser and portable locale profiles are spoken by the exact selected
-  // browser voice in device-speech.ts. Only named Google Cloud profiles reach
-  // this endpoint, so a failed cloud request must never silently substitute a
-  // different generic voice.
+  if (isMaya2Voice) {
+    const endpoint = getMaya2Endpoint();
+    if (!endpoint) return fail('Maya 2 Native is not configured. Start the self-hosted GPU service and configure MAYA_TTS_API_URL and MAYA_TTS_API_KEY.', 503);
+    try {
+      const response = await fetch(endpoint, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: 'Bearer ' + process.env.MAYA_TTS_API_KEY!,
+        },
+        body: JSON.stringify({
+          input: text,
+          language: languageCode,
+          voice: voice.split(':')[2] || process.env.MAYA_TTS_DEFAULT_VOICE || 'Ahana',
+          response_format: 'wav',
+          normalize: true,
+        }),
+        signal: AbortSignal.timeout(45000),
+        redirect: 'error',
+      });
+      if (!response.ok) {
+        console.error('Maya 2 Native TTS failed:', { status: response.status, languageCode });
+        return fail('The self-hosted Maya 2 Native model could not synthesize this request. Check model health, GPU memory and voice-language quality.', 502);
+      }
+      const contentType = response.headers.get('content-type') || '';
+      if (!contentType.startsWith('audio/')) return fail('Maya 2 Native returned a non-audio response.', 502);
+      const audioBytes = new Uint8Array(await response.arrayBuffer());
+      if (!audioBytes.byteLength) return fail('Maya 2 Native returned empty audio.', 502);
+      return new Response(audioBytes, {
+        headers: {
+          'Content-Type': contentType,
+          'Cache-Control': 'no-store',
+          'X-TTS-Provider': 'maya2-native',
+          'X-TTS-Language': languageCode,
+        },
+      });
+    } catch {
+      return fail('Maya 2 Native is unreachable or timed out. Check the private model endpoint and GPU service.', 503);
+    }
+  }
+
+  // Browser and portable locale profiles are spoken on-device. Named Google
+  // Cloud profiles reach this endpoint only when that provider is configured.
   const configured =
     process.env.TTS_GOOGLE_ENABLED === 'true' &&
     !!process.env.GOOGLE_TTS_API_KEY &&
@@ -122,12 +191,17 @@ export async function GET(req: NextRequest) {
   const configured =
     process.env.TTS_GOOGLE_ENABLED === 'true' &&
     !!process.env.GOOGLE_TTS_API_KEY;
+  const maya2NativeConfigured = await checkMaya2Health();
 
   return Response.json({
     configured,
-    recordableFallbackAvailable: configured,
+    maya2NativeConfigured,
+    recordableFallbackAvailable: configured || maya2NativeConfigured,
     deviceSpeechFallbackAvailable: true,
-    mode: configured ? 'google-cloud-http' : 'browser-device',
-    inferenceVerified: false,
+    mode: maya2NativeConfigured && configured ? 'hybrid-local-and-cloud'
+      : maya2NativeConfigured ? 'maya2-native-local'
+      : configured ? 'google-cloud-http'
+      : 'browser-device',
+    inferenceVerified: maya2NativeConfigured,
   });
 }

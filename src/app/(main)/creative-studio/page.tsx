@@ -246,7 +246,7 @@ export default function CreativeStudioPage() {
     ctx.font=font(700,Math.min(30,30*(ctaWidth-48)/Math.max(1,ctx.measureText(copy.ctaText).width)));ctx.fillStyle='#FFFFFF';ctx.fillText(copy.ctaText,88,947);
     ctx.font=font(400,20);ctx.fillStyle='#475569';
     const destination=copy.destinationUrl ?? prod?.brandUrl ?? '';
-    if(destination){let label=destination;try{label=new URL(destination).hostname}catch{}ctx.fillText(label,64,1024);}
+    if(destination){let label=destination;try{label=new URL(destination).hostname}catch{label=destination;}ctx.fillText(label,64,1024);}
     ctx.fillStyle=accentColor;ctx.fillRect(64,1060,952,4);
 
   }, [selectedAsset, activeProduct, getProductByName]);
@@ -436,7 +436,7 @@ export default function CreativeStudioPage() {
                   <div className="grid gap-3 sm:grid-cols-3">
                     <div><Label>Language</Label><Select value={language} onValueChange={setLanguage}><SelectTrigger><SelectValue/></SelectTrigger><SelectContent>{['English','Hindi','Hinglish'].map(l=><SelectItem key={l} value={l}>{l}</SelectItem>)}</SelectContent></Select></div>
                     <div><Label>Platform / placement (optional)</Label><Input value={platform} onChange={e=>setPlatform(e.target.value)} placeholder="e.g. Instagram Reels, Google Search"/></div>
-                    <div><Label>Destination URL (optional)</Label><Input type="url" maxLength={2048} value={approvedUrl} onChange={e=>setApprovedUrl(e.target.value)} placeholder="Add a destination only when this asset needs one"/></div>
+                    <div><Label>Destination URL (optional)</Label><Input type="url" maxLength={2048} value={approvedUrl} onChange={e=>setApprovedUrl(e.target.value)} placeholder="Leave blank to use the product link when available"/><p className="text-xs text-muted-foreground">You can generate and review a draft without a link. Add a verified URL before publishing or sending.</p></div>
                   </div>
                 </div>
                 <div className="grid gap-3 sm:grid-cols-2">

@@ -62,7 +62,7 @@ export class FeatureLogger {
     featureName: string;
     moduleType: FeatureUsageMetrics['moduleType'];
     action: FeatureUsageMetrics['action'];
-    details?: Record<string, any>;
+    details?: Record<string, unknown>;
     error?: Error;
     performanceMarks?: { start: number; end: number };
   }): void {
@@ -141,7 +141,7 @@ export class FeatureLogger {
   /**
    * Log component interactions
    */
-  logComponentInteraction(componentName: string, interactionType: string, details?: Record<string, any>): void {
+  logComponentInteraction(componentName: string, interactionType: string, details?: Record<string, unknown>): void {
     this.logFeatureUsage({
       featureName: componentName,
       moduleType: 'component',
@@ -208,8 +208,8 @@ export class FeatureLogger {
     /**
    * Get current metrics
    */
-  getMetrics(): Record<string, any> {
-    return { ...this.metrics };
+  getMetrics(): FeatureUsageMetrics[] {
+    return [...this.metrics];
   }
 
   /**
@@ -247,7 +247,7 @@ export class FeatureLogger {
     this.healthChecks.set(featureName, healthCheck);
   }
 
-  private sanitizeDetails(details?: Record<string, any>): Record<string, any> | undefined {
+  private sanitizeDetails(details?: Record<string, unknown>): Record<string, unknown> | undefined {
     if (!details) return undefined;
     
     // Remove sensitive data and large payloads
@@ -335,7 +335,7 @@ export function useFeatureLogger() {
     featureLogger.logApiCall(endpoint, method, status, responseTime, error);
   };
 
-  const logComponent = (componentName: string, interactionType: string, details?: Record<string, any>) => {
+  const logComponent = (componentName: string, interactionType: string, details?: Record<string, unknown>) => {
     featureLogger.logComponentInteraction(componentName, interactionType, details);
   };
 

@@ -33,6 +33,12 @@ test('email contract blocks an unapproved HTML CTA destination',()=>{
  assert.ok(r.blocking.some(message=>message.includes('destination not supplied')));
 });
 
+
+test('email contract rejects unsafe CTA protocols',()=>{
+ const r=reviewChannelAsset({channel:'email',subject:'Your information',preheader:'The details you requested',body:'A useful plain text message.',html:'<table role="presentation"><tr><td><a href="javascript:alert(1)">Continue</a></td></tr></table>',destination:'https://approved.example',allowedUrls:['https://approved.example']});
+ assert.ok(r.blocking.some(message=>message.includes('destination not supplied or approved')));
+});
+
 test('WhatsApp review distinguishes internal approval from provider template approval',()=>{
  const r=reviewChannelAsset({channel:'whatsapp',body:'Here is the information you requested about the product and the next step. Please review the verified benefits and reply if you would like assistance.',destination:'https://example.com',allowedUrls:['https://example.com']});
  assert.ok(r.warnings.some(message=>message.includes('template has been approved')));
@@ -50,4 +56,17 @@ test('platform copy checks flag overlong social, search ad and push assets',()=>
  assert.ok(reviewChannelAsset({channel:'x',body:'x'.repeat(281)}).warnings.some(x=>x.includes('280 characters')));
  assert.ok(reviewChannelAsset({channel:'google_ads',body:'A short description',subject:'H'.repeat(31)}).warnings.some(x=>x.includes('30-character')));
  assert.ok(reviewChannelAsset({channel:'push',body:'P'.repeat(181)}).warnings.some(x=>x.includes('Push notification body')));
+});
+
+test('email drafts without a destination URL remain generatable but carry a review warning', () => {
+  const review = reviewChannelAsset({
+    channel: 'email',
+    subject: 'Your next step',
+    preheader: 'A useful update',
+    body: 'Here is the information you asked for.',
+    html: '<html><body><table role="presentation"><tr><td>Here is the information you asked for.</td></tr></table></body></html>',
+    destination: '',
+  });
+  assert.equal(review.blocking.length, 0);
+  assert.ok(review.warnings.some((warning) => warning.toLowerCase().includes('destination')));
 });
