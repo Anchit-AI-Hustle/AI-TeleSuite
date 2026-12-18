@@ -339,12 +339,12 @@ export async function POST(req: NextRequest) {
 
         await q`
           update ats_call_logs set
-            call_status='completed',
-            disposition='Call ended by agent',
+            call_status='ending',
+            disposition='Hangup requested by agent',
             notes=case when coalesce(notes,'')='' then 'Hangup requested through provider API' else notes || E'\nHangup requested through provider API' end
           where owner_id=${owner} and id=${call.id}
         `;
-        return reply({ ok: true, status: 'completed', externalCallId: d.externalCallId, providerCallId });
+        return reply({ ok: true, status: 'ending', externalCallId: d.externalCallId, providerCallId });
       } catch (error) {
         const message = error instanceof Error ? error.message : 'Provider hangup request failed';
         return reply({ error: message }, 502);
