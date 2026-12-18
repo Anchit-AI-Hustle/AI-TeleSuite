@@ -911,14 +911,7 @@ export default function VoiceSupportAgentPage() {
                     <div>
                         <Label htmlFor="final-transcript-support">Full Transcript</Label>
                         <div className="mt-2 border rounded-lg p-4 bg-muted/30 max-h-96 overflow-y-auto">
-                          {React.useMemo(() => {
-                            const transcriptDoc = normalizeTranscript(finalCallArtifacts.transcript, {
-                              source: 'voice-support-agent',
-                              defaultAgentName: agentName,
-                              defaultUserName: userName,
-                            });
-                            return <TranscriptViewer transcript={transcriptDoc} showTimestamps={true} agentPosition="left" />;
-                          }, [finalCallArtifacts.transcript, agentName, userName])}
+                          <TranscriptViewer transcript={normalizeTranscript(finalCallArtifacts.transcript, { source: 'voice-support-agent', defaultAgentName: agentName, defaultUserName: userName })} showTimestamps={true} agentPosition="left" />
                         </div>
                          <div className="mt-2 flex gap-2">
                             <Button variant="outline" size="xs" onClick={() => exportPlainTextFile(`SupportInteraction_${userName || 'User'}_transcript.txt`, finalCallArtifacts.transcript)}><Download className="mr-1 h-3"/>Download .txt</Button>

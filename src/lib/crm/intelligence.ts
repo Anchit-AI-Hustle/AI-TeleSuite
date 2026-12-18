@@ -350,7 +350,7 @@ export function redactSensitiveData(input: string): string {
   out = out.replace(/\b[A-Z]{5}\d{4}[A-Z]\b/g, '[REDACTED: PAN]');
   // OTP / CVV / PIN mentions
   out = out.replace(
-    /\b(otp|cvv|pin|password|passcode)\s*[:=\-]?\s*\d{3,8}\b/gi,
+    /\b(otp|cvv|pin|password|passcode)\s*[:=-]?\s*\d{3,8}\b/gi,
     '$1: [REDACTED]'
   );
   return out;

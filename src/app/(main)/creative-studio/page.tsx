@@ -246,7 +246,7 @@ export default function CreativeStudioPage() {
     ctx.font=font(700,Math.min(30,30*(ctaWidth-48)/Math.max(1,ctx.measureText(copy.ctaText).width)));ctx.fillStyle='#FFFFFF';ctx.fillText(copy.ctaText,88,947);
     ctx.font=font(400,20);ctx.fillStyle='#475569';
     const destination=copy.destinationUrl ?? prod?.brandUrl ?? '';
-    if(destination){let label=destination;try{label=new URL(destination).hostname}catch{}ctx.fillText(label,64,1024);}
+    if(destination){let label=destination;try{label=new URL(destination).hostname}catch{label=destination;}ctx.fillText(label,64,1024);}
     ctx.fillStyle=accentColor;ctx.fillRect(64,1060,952,4);
 
   }, [selectedAsset, activeProduct, getProductByName]);

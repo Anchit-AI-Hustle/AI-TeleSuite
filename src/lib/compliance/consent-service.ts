@@ -52,7 +52,7 @@ export function computeChannelContract(params: {
   const characterCount = body.length;
 
   if (channel === 'sms') {
-    const isAsciiGsm = /^[\x00-\x7F]*$/.test(body);
+    const isAsciiGsm = Array.from(body).every((character) => character.charCodeAt(0) <= 0x7f);
     const singleLimit = isAsciiGsm ? 160 : 70;
     const multiLimit = isAsciiGsm ? 153 : 67;
     const smsSegments =
