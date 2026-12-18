@@ -10,33 +10,46 @@ let activeCancel: (() => void) | null = null;
 let activeUtterance: SpeechSynthesisUtterance | null = null;
 let speechGeneration = 0;
 
-// Memoized cloud TTS availability so calls don't waste a 503 roundtrip on every turn
-let cloudTtsAvailability: { available: boolean; checkedAt: number } | null = null;
+// Cache provider availability so unavailable engines do not create a failing
+// network roundtrip on every voice turn.
+type TtsAvailability = {
+  googleCloud: boolean;
+  maya2Native: boolean;
+  checkedAt: number;
+};
+let ttsAvailability: TtsAvailability | null = null;
 const CLOUD_TTS_CACHE_TTL_MS = 5 * 60 * 1000;
 
 export function resetCloudTtsCache(): void {
-  cloudTtsAvailability = null;
+  ttsAvailability = null;
+}
+
+export async function getTtsAvailability(): Promise<{ googleCloud: boolean; maya2Native: boolean }> {
+  const now = Date.now();
+  if (ttsAvailability && now - ttsAvailability.checkedAt < CLOUD_TTS_CACHE_TTL_MS) {
+    return { googleCloud: ttsAvailability.googleCloud, maya2Native: ttsAvailability.maya2Native };
+  }
+  try {
+    const res = await fetch('/api/tts', { method: 'GET', cache: 'no-store', signal: AbortSignal.timeout(7000) });
+    if (!res.ok) {
+      ttsAvailability = { googleCloud: false, maya2Native: false, checkedAt: now };
+      return { googleCloud: false, maya2Native: false };
+    }
+    const data = (await res.json().catch(() => null)) as { configured?: boolean; maya2NativeConfigured?: boolean } | null;
+    ttsAvailability = {
+      googleCloud: Boolean(data?.configured),
+      maya2Native: Boolean(data?.maya2NativeConfigured),
+      checkedAt: now,
+    };
+    return { googleCloud: ttsAvailability.googleCloud, maya2Native: ttsAvailability.maya2Native };
+  } catch {
+    ttsAvailability = { googleCloud: false, maya2Native: false, checkedAt: now };
+    return { googleCloud: false, maya2Native: false };
+  }
 }
 
 export async function isCloudTtsAvailable(): Promise<boolean> {
-  const now = Date.now();
-  if (cloudTtsAvailability && now - cloudTtsAvailability.checkedAt < CLOUD_TTS_CACHE_TTL_MS) {
-    return cloudTtsAvailability.available;
-  }
-  try {
-    const res = await fetch('/api/tts', { method: 'GET', cache: 'no-store', signal: AbortSignal.timeout(5000) });
-    if (!res.ok) {
-      cloudTtsAvailability = { available: false, checkedAt: now };
-      return false;
-    }
-    const data = (await res.json().catch(() => null)) as { configured?: boolean } | null;
-    const configured = Boolean(data?.configured);
-    cloudTtsAvailability = { available: configured, checkedAt: now };
-    return configured;
-  } catch {
-    cloudTtsAvailability = { available: false, checkedAt: now };
-    return false;
-  }
+  return (await getTtsAvailability()).googleCloud;
 }
 
 export function splitSpeechChunks(text: string, maxLen = 180): string[] {
