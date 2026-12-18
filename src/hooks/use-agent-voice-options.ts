@@ -2,7 +2,7 @@
 
 import { useCallback, useEffect, useState } from 'react';
 import { GOOGLE_PRESET_VOICES } from './use-voice-samples';
-import { ensureVoicesLoaded, isCloudTtsAvailable } from '@/lib/device-speech';
+import { ensureVoicesLoaded, getTtsAvailability } from '@/lib/device-speech';
 import {
   browserVoiceId,
   getVoiceLocale,
@@ -12,6 +12,17 @@ import {
 } from '@/lib/voice-profile';
 
 const VOICE_STORAGE_KEY = 'ai-telesuite:agent-voice-id';
+const MAYA2_LANGUAGES: Array<[string, string]> = [
+  ['hi', 'Hindi'], ['en', 'Indian English'], ['bn', 'Bengali'], ['ta', 'Tamil'],
+  ['te', 'Telugu'], ['kn', 'Kannada'], ['ml', 'Malayalam'], ['mr', 'Marathi'],
+  ['gu', 'Gujarati'], ['pa', 'Punjabi'], ['or', 'Odia'], ['as', 'Assamese · cross-lingual'],
+];
+const MAYA2_VOICES: Array<[string, string]> = [
+  ['Ahana', 'Ahana · bright female'],
+  ['Vaidehi', 'Vaidehi · calm female'],
+  ['Anirban', 'Anirban · steady male'],
+  ['Siddhant', 'Siddhant · professional male'],
+];
 const RELEVANT_LANGS = new Set(['en', 'hi', 'ta', 'te', 'bn', 'mr', 'kn', 'gu', 'ml', 'pa', 'or', 'ur', 'as']);
 const NOVELTY_VOICE_RE = /\b(albert|bad news|bahh|bells|boing|bubbles|cellos|eddy|flo|fred|good news|grandma|grandpa|jester|junior|kathy|organ|ralph|reed|rocko|sandy|shelley|superstar|trinoids|whisper|wobble|zarvox)\b/i;
 
@@ -35,6 +46,7 @@ function voiceSortRank(lang: string): number {
 export function useAgentVoiceOptions() {
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
   const [cloud, setCloud] = useState<boolean | null>(null);
+  const [maya2Native, setMaya2Native] = useState<boolean | null>(null);
   const [browserReady, setBrowserReady] = useState(false);
   const [deviceSpeechSupported, setDeviceSpeechSupported] = useState(false);
   const [choice, setChoice] = useState(() => {
@@ -61,7 +73,12 @@ export function useAgentVoiceOptions() {
     let active = true;
     const synth = window.speechSynthesis;
     const refresh = () => { if (active && synth) setVoices(synth.getVoices()); };
-    void isCloudTtsAvailable().then(available => { if (active) setCloud(available); });
+    void getTtsAvailability().then((availability) => {
+      if (active) {
+        setCloud(availability.googleCloud);
+        setMaya2Native(availability.maya2Native);
+      }
+    });
     if (synth) {
       setDeviceSpeechSupported(true);
       synth.addEventListener('voiceschanged', refresh);
@@ -123,14 +140,22 @@ export function useAgentVoiceOptions() {
   const indianEnglishPortable = portableOptions.filter(p => p.id.startsWith('locale:en-IN'));
   const otherPortable = portableOptions.filter(p => !p.id.startsWith('locale:en-IN'));
 
+  const maya2Options = maya2Native
+    ? MAYA2_LANGUAGES.flatMap(([language, label]) => MAYA2_VOICES.map(([voice, voiceLabel]) => ({
+        id: `maya2:${language}:${voice}`,
+        name: `Maya 2 Native · ${label} · ${voiceLabel}`,
+      })))
+    : [];
+
   const options = [
-    ...(cloud ? GOOGLE_PRESET_VOICES.map(voice => ({ ...voice, name: `${voice.name} · Cloud` })) : []),
+    ...(cloud ? GOOGLE_PRESET_VOICES.map(voice => ({ ...voice, name: `${voice.name} · Google Cloud` })) : []),
+    ...maya2Options,
     ...(deviceSpeechSupported ? indianEnglishPortable : []),
     ...deviceOptions,
     ...(deviceSpeechSupported ? otherPortable : []),
   ];
 
-  const loading = cloud === null || !browserReady;
+  const loading = cloud === null || maya2Native === null || !browserReady;
 
   // Cross-device resolution: if a saved voice ID came from another device, map it to
   // the matching downloaded/browser voice on this device or its portable locale profile.

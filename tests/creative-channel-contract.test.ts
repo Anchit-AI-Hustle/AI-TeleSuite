@@ -57,3 +57,16 @@ test('platform copy checks flag overlong social, search ad and push assets',()=>
  assert.ok(reviewChannelAsset({channel:'google_ads',body:'A short description',subject:'H'.repeat(31)}).warnings.some(x=>x.includes('30-character')));
  assert.ok(reviewChannelAsset({channel:'push',body:'P'.repeat(181)}).warnings.some(x=>x.includes('Push notification body')));
 });
+
+test('email drafts without a destination URL remain generatable but carry a review warning', () => {
+  const review = reviewChannelAsset({
+    channel: 'email',
+    subject: 'Your next step',
+    preheader: 'A useful update',
+    body: 'Here is the information you asked for.',
+    html: '<html><body><table role="presentation"><tr><td>Here is the information you asked for.</td></tr></table></body></html>',
+    destination: '',
+  } as any);
+  assert.equal(review.blocking.length, 0);
+  assert.ok(review.warnings.some((warning) => warning.toLowerCase().includes('destination')));
+});

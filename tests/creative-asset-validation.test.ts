@@ -26,9 +26,10 @@ test('cross-sell rejects a primary-product checkout URL', () => {
   assert.match(result.error || '', /different product/i);
 });
 
-test('cross-sell rejects an unverified or missing secondary destination', () => {
-  assert.equal(resolveCreativeDestination({ crossSell: true, crossSellUrl: '' }).ok, false);
-  assert.equal(resolveCreativeDestination({ crossSell: true, crossSellUrl: 'http://timeshealthplus.com' }).ok, false);
+test('cross-sell destination is optional while an explicitly supplied URL is validated', () => {
+  assert.deepEqual(resolveCreativeDestination({ crossSell: true, crossSellUrl: '' }), { ok: true, url: '' });
+  assert.equal(resolveCreativeDestination({ crossSell: true, crossSellUrl: 'http://timeshealthplus.com' }).ok, true);
+  assert.equal(resolveCreativeDestination({ crossSell: true, approvedUrl: 'http://timeshealthplus.com' }).ok, false);
 });
 
 test('single-product creatives can use the explicitly approved destination', () => {
@@ -62,4 +63,11 @@ test('cross-sell refuses to transfer a benefit from one product to the other', (
     secondaryBenefits: ['Stock Reports Plus'],
   });
   assert.equal(result, null);
+});
+
+test('long verified destinations are not truncated by a 500-character assumption', () => {
+  const url = 'https://timeshealthplus.com/checkout?' + 'campaign='.padEnd(700, 'x');
+  const result = resolveCreativeDestination({ crossSell: false, approvedUrl: url });
+  assert.equal(result.ok, true);
+  assert.ok(result.url.length > 500);
 });

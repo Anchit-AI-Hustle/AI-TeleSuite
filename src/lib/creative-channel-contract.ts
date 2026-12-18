@@ -70,7 +70,7 @@ export function reviewChannelAsset(input:{channel:CreativeChannel;body:string;su
  if(channel==='google_ads'&&subject.length>30)warnings.push('Google responsive search ad headlines generally have a 30-character limit; create shorter variants.');
  if(channel==='meta_ads'&&body.length>125)warnings.push('Meta primary text may truncate on some placements; keep the opening message meaningful.');
  if(channel==='email'){
-  if(!destination)blocking.push('Email CTA requires a verified destination URL.');
+  if(!destination)warnings.push('No destination URL was supplied. The email can still be generated; add and verify a link only if the CTA needs one.');
   if(!subject.trim())blocking.push('Email subject is missing.');
   if(subject.trim().toLowerCase()===preheader.trim().toLowerCase())warnings.push('Preheader repeats the subject.');
   if(subject.length>60)warnings.push('Subject exceeds the 60-character editorial target.');

@@ -70,7 +70,7 @@ export async function GET(req: NextRequest) {
   try {
     const q = await db();
     return json({
-      drafts: await q`select d.id,d.lead_id,d.product,d.channel,d.purpose,d.language,d.content,d.approved_url,d.cross_sell_product,d.cross_sell_name,d.primary_name,d.status,d.created_at,l.name,l.consent from ats_engagement_drafts d join ats_crm_leads l on l.id=d.lead_id and l.owner_id=d.owner_id where d.owner_id=${id} order by d.created_at desc limit 200`,
+      drafts: await q`select d.id,d.lead_id,d.call_log_id,d.product,d.channel,d.purpose,d.language,d.content,d.approved_url,d.cross_sell_product,d.cross_sell_name,d.primary_name,d.status,d.created_at,l.name,l.consent from ats_engagement_drafts d join ats_crm_leads l on l.id=d.lead_id and l.owner_id=d.owner_id where d.owner_id=${id} order by d.created_at desc limit 200`,
     });
   } catch {
     return json({ error: 'CRM or draft database unavailable. Open Revenue CRM first.' }, 503);
