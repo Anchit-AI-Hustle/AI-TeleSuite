@@ -6,6 +6,7 @@ import { ai } from '@/ai/genkit';
 import { AI_MODELS } from '@/ai/config/models';
 import { rateLimiter, RATE_LIMITS } from '@/lib/rate-limiter';
 import { CHANNEL_BRIEFS, reviewChannelAsset } from '@/lib/creative-channel-contract';
+import { resolveCanonicalProductName } from '@/lib/products/catalog';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -18,23 +19,65 @@ function reply(data: unknown, status = 200) {
   return NextResponse.json(data, { status, headers: { 'Cache-Control': 'no-store' } });
 }
 
+const clampString = (max: number) =>
+  z.preprocess(
+    (v) => (typeof v === 'string' ? v.trim().slice(0, max) : ''),
+    z.string().max(max)
+  );
+
 const copySchema = z.object({
-  headline: z.string().min(1).max(120),
-  subject: z.string().max(180).optional(),
-  subheadline: z.string().min(1).max(240),
-  bulletPoints: z.array(z.string().max(350)).min(1).max(5),
-  ctaText: z.string().min(1).max(150),
-  preheader: z.string().max(160),
-  emailBody: z.string().max(3000),
-  missingFacts: z.array(z.string().max(240)).max(10),
-  crossSellBenefit: z.string().max(100).optional(),
-  crossSellReason: z.string().max(160).optional(),
+  headline: z.preprocess(
+    (v) => (typeof v === 'string' ? v.trim().slice(0, 120) : ''),
+    z.string().min(1).max(120)
+  ),
+  subject: z.preprocess(
+    (v) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 180) : undefined),
+    z.string().max(180).optional()
+  ),
+  subheadline: z.preprocess(
+    (v) => (typeof v === 'string' ? v.trim().slice(0, 240) : ''),
+    z.string().min(1).max(240)
+  ),
+  bulletPoints: z.preprocess(
+    (v) =>
+      Array.isArray(v)
+        ? v
+            .filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+            .slice(0, 5)
+            .map((x) => x.trim().slice(0, 350))
+        : [],
+    z.array(z.string().max(350)).min(1).max(5)
+  ),
+  ctaText: z.preprocess(
+    (v) => (typeof v === 'string' ? v.trim().slice(0, 150) : ''),
+    z.string().min(1).max(150)
+  ),
+  preheader: clampString(160),
+  emailBody: clampString(3000),
+  missingFacts: z.preprocess(
+    (v) =>
+      Array.isArray(v)
+        ? v
+            .filter((x): x is string => typeof x === 'string' && x.trim().length > 0)
+            .slice(0, 10)
+            .map((x) => x.trim().slice(0, 240))
+        : [],
+    z.array(z.string().max(240)).max(10)
+  ),
+  crossSellBenefit: z.preprocess(
+    (v) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 140) : undefined),
+    z.string().max(140).optional()
+  ),
+  crossSellReason: z.preprocess(
+    (v) => (typeof v === 'string' && v.trim() ? v.trim().slice(0, 200) : undefined),
+    z.string().max(200).optional()
+  ),
 });
 
 const generateSchema = z.object({
   product: z.string().trim().min(1).max(100),
   brandName: z.string().trim().max(120).default(''),
-  brandUrl: z.string().trim().max(300).default(''),
+  brandUrl: z.string().trim().max(2048).default(''),
   primaryColor: z.string().trim().max(30).default('#0F766E'),
   accentColor: z.string().trim().max(30).default('#F59E0B'),
   tone: z.string().trim().max(200).default('Clear, trustworthy, helpful'),
@@ -47,17 +90,17 @@ const generateSchema = z.object({
   channel: z.enum(['whatsapp', 'email', 'sms']),
   leadId: z.string().uuid().optional().nullable(),
   goal: z.string().trim().min(3).max(500),
-  approvedFacts: z.string().max(20000).default(''),
+  approvedFacts: z.string().max(30000).default(''),
   crossSellProduct: z.string().max(100).optional(),
   crossSellName: z.string().max(120).optional(),
-  crossSellFacts: z.string().max(20000).default(''),
+  crossSellFacts: z.string().max(30000).default(''),
   crossSellBenefits: z.array(z.string().trim().min(1).max(200)).max(30).default([]),
   primaryBenefits: z.array(z.string().trim().min(1).max(200)).max(30).default([]),
-  crossSellUrl: z.string().max(500).optional(),
+  crossSellUrl: z.string().trim().max(2048).optional(),
   purpose: z.enum(['recap','payment','benefits','renewal','callback','comparison','support','cross_sell']).default('recap'),
   conversation: z.string().max(12000).default(''),
   language: z.enum(['English','Hindi','Hinglish']).default('English'),
-  approvedUrl: z.string().max(500).default(''),
+  approvedUrl: z.string().trim().max(2048).default(''),
 });
 
 function buildResponsiveEmailHtml(params: {
@@ -169,7 +212,7 @@ export async function POST(req: NextRequest) {
   const safeUrl = v.approvedUrl || (target ? v.crossSellUrl : v.brandUrl) || '';
   if (safeUrl) { try { const u = new URL(safeUrl); if(u.protocol !== 'https:' || u.username || u.password) throw Error(); } catch { return reply({error:'Use an approved HTTPS destination.'},400); } }
   if (!/^#[0-9a-f]{6}$/i.test(v.primaryColor) || !/^#[0-9a-f]{6}$/i.test(v.accentColor)) return reply({error:'Invalid brand colours'},400);
-  if (v.leadId) { try { const q=await getCrmDb(); const leads=await q`select id,product from ats_crm_leads where owner_id=${owner} and id=${v.leadId} and archived_at is null`; if(!leads.length || leads[0].product!==v.product)return reply({error:'Customer does not match selected product'},400); } catch { return reply({error:'Unable to verify customer'},503); } }
+  if (v.leadId) { try { const q=await getCrmDb(); const leads=await q`select id,product from ats_crm_leads where owner_id=${owner} and id=${v.leadId} and archived_at is null`; if(!leads.length || resolveCanonicalProductName(String(leads[0].product || ''))!==resolveCanonicalProductName(v.product))return reply({error:'Customer does not match selected product'},400); } catch { return reply({error:'Unable to verify customer'},503); } }
   const norm=(x:string)=>x.normalize('NFKC').toLocaleLowerCase().replace(/\s+/g,' ').trim();
   const targetBenefits=v.crossSellBenefits.filter(b=>norm(v.crossSellFacts).includes(norm(b)));
   const primaryBenefits=v.primaryBenefits.filter(b=>norm(v.approvedFacts).includes(norm(b)));

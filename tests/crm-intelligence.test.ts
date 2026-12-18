@@ -4,6 +4,7 @@ import assert from 'node:assert/strict';
 import {
   DEFAULT_PRODUCTS,
   mergeWithDefaultProducts,
+  findDuplicateProduct,
   getCrossSellRecommendations,
 } from '../src/lib/products/catalog.ts';
 import {
@@ -37,9 +38,58 @@ describe('Product Intelligence & Cross-Sell Catalog', () => {
     assert.ok(et);
     assert.equal(et.displayName, 'ET Prime Custom');
     assert.deepEqual(et.customerCohorts, ['Custom Cohort']);
-    assert.ok(merged.some((p) => p.name === 'timeshealth-yoga'));
+    assert.ok(merged.some((p) => p.name === 'timeshealth'));
+    assert.ok(!merged.some((p) => p.name === 'timeshealth-yoga'));
     assert.ok(merged.some((p) => p.name === 'parwah'));
     assert.ok(merged.some((p) => p.name === 'CustomVertical'));
+  });
+
+  it('enforces strictly unique products and migrates legacy Yoga by TimesHealth+ alias into Times Health+', () => {
+    const merged = mergeWithDefaultProducts([
+      {
+        name: 'timeshealth-yoga',
+        displayName: 'Yoga by TimesHealth+',
+        description: 'Legacy yoga record',
+        salesPlans: ['Legacy Yoga Plan'],
+      },
+      {
+        name: 'et',
+        displayName: 'ET (ET Prime)',
+        description: 'Case duplicate',
+      },
+      {
+        name: 'times-health+',
+        displayName: 'Times Health+',
+        description: 'Display name duplicate',
+      },
+      {
+        name: 'custom-one',
+        displayName: 'Custom Brand',
+        description: 'First custom',
+      },
+      {
+        name: 'custom-one-dup',
+        displayName: 'custom brand',
+        description: 'Duplicate displayName custom',
+      },
+    ]);
+
+    const names = merged.map((p) => p.name.toLowerCase());
+    assert.equal(new Set(names).size, names.length, 'Product names must be unique');
+    const displayNames = merged.map((p) => p.displayName.trim().toLowerCase());
+    assert.equal(new Set(displayNames).size, displayNames.length, 'Display names must be unique');
+    assert.ok(!merged.some((p) => p.name === 'timeshealth-yoga'));
+    const timesHealth = merged.find((p) => p.name === 'timeshealth');
+    assert.ok(timesHealth);
+    assert.ok(timesHealth.salesPlans?.includes('Legacy Yoga Plan'));
+    assert.equal(merged.filter((p) => p.displayName.toLowerCase() === 'custom brand').length, 1);
+
+    // Duplicate detection on add/edit
+    assert.ok(findDuplicateProduct(merged, { displayName: 'Times Health+' }));
+    assert.ok(findDuplicateProduct(merged, { displayName: 'Yoga by TimesHealth+' }));
+    assert.ok(findDuplicateProduct(merged, { displayName: 'et (et prime)' }));
+    assert.equal(findDuplicateProduct(merged, { displayName: 'Times Health+' }, 'timeshealth'), undefined);
+    assert.equal(findDuplicateProduct(merged, { displayName: 'Brand New Offering' }), undefined);
   });
 
   it('recommends cross-sells with trigger signal matching and enforces suppression rules', () => {
@@ -226,13 +276,13 @@ describe('Drive Folder & Dialer Feed Parser', () => {
     assert.equal(parsed[0].agentName, 'Riya');
   });
 
-  it('includes all configured verticals in DEFAULT_PRODUCTS', () => {
+  it('includes all unique configured verticals in DEFAULT_PRODUCTS', () => {
     const names = new Set(DEFAULT_PRODUCTS.map((p) => p.name));
+    assert.equal(names.size, DEFAULT_PRODUCTS.length);
     for (const expected of [
       'ET',
       'TOI',
       'timeshealth',
-      'timeshealth-yoga',
       'times-marathon',
       'parwah',
       'loosenup',
@@ -240,6 +290,7 @@ describe('Drive Folder & Dialer Feed Parser', () => {
     ]) {
       assert.ok(names.has(expected), `Missing default product: ${expected}`);
     }
+    assert.ok(!names.has('timeshealth-yoga'), 'timeshealth-yoga should be consolidated into timeshealth');
   });
 });
 

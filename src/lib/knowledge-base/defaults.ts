@@ -1,4 +1,5 @@
 import type { KnowledgeFile } from '@/types';
+import { resolveCanonicalProductName } from '../products/catalog.ts';
 
 const DEFAULT_UPLOAD_DATE = '2026-12-01T00:00:00.000Z';
 
@@ -94,47 +95,47 @@ export const DEFAULT_KNOWLEDGE_BASE: KnowledgeFile[] = [
     'TOI',
     'Training Material',
     'TOI+ - Complete Agent Training Playbook',
-    "Module 1: Reader Segments — Paywall dropoffs, mobile app readers, students, and loyal print/ePaper families.\nModule 2: Hook — Contrast cluttered free feeds with TOI+ ad-lite depth and 200+ monthly exclusives.\nModule 3: Annual Upgrade Path — Convert Monthly/Paywall dropoffs to Annual with ePaper value.\nModule 4: Cross-Sell Triggers — Morning routine/wellness interest → Yoga by TimesHealth+; business/markets interest → ET Prime."
+    "Module 1: Reader Segments — Paywall dropoffs, mobile app readers, students, and loyal print/ePaper families.\nModule 2: Hook — Contrast cluttered free feeds with TOI+ ad-lite depth and 200+ monthly exclusives.\nModule 3: Annual Upgrade Path — Convert Monthly/Paywall dropoffs to Annual with ePaper value.\nModule 4: Cross-Sell Triggers — Morning routine/wellness interest → Times Health+; business/markets interest → ET Prime."
   ),
 
-  // --- Yoga by TimesHealth+ ---
+  // --- Times Health+ (Preventive Health, Nutrition & Guided Yoga) ---
   makeEntry(
     'default-yoga-desc',
-    'timeshealth-yoga',
+    'timeshealth',
     'Product Description',
-    'Yoga by TimesHealth+ - Product Overview',
-    "Yoga by TimesHealth+ is a guided wellness journey curated with TimesHealth+ coaching teams. Members get access to the TimesHealth+ dashboard (https://timeshealthplus.com/TH/dashboard), structured plans (https://timeshealthplus.com/TH/plans), and live 'Mindful Monday' classes (https://timeshealthplus.com/TH/mindful-monday-yoga) with 15-20 minute weekday flows."
+    'Times Health+ - Guided Yoga & Mindful Monday Overview',
+    "Times Health+ includes a guided yoga and mindfulness journey curated with TimesHealth+ coaching teams. Members get access to the TimesHealth+ dashboard (https://timeshealthplus.com/TH/dashboard), structured plans (https://timeshealthplus.com/TH/plans), and live 'Mindful Monday' classes (https://timeshealthplus.com/TH/mindful-monday-yoga) with 15-20 minute weekday flows."
   ),
   makeEntry(
     'default-yoga-pitch',
-    'timeshealth-yoga',
+    'timeshealth',
     'Pitch',
-    'Yoga by TimesHealth+ - Sales Pitch & Discovery',
-    "Hello {{userName}}, this is {{agentName}} from TimesHealth+. Our Yoga Journey pairs live Mindful Monday classes with short 15-minute guided flows on the TimesHealth+ portal so busy professionals stay consistent without needing 60 minutes a day. Are you looking for flexibility, stress relief, or a consistent morning routine?"
+    'Times Health+ - Guided Yoga Sales Pitch & Discovery',
+    "Hello {{userName}}, this is {{agentName}} from Times Health+. Our Yoga & Wellness Journey pairs live Mindful Monday classes with short 15-minute guided flows on the TimesHealth+ portal so busy professionals stay consistent without needing 60 minutes a day. Are you looking for flexibility, stress relief, or a consistent morning routine?"
   ),
   makeEntry(
     'default-yoga-pricing',
-    'timeshealth-yoga',
+    'timeshealth',
     'Pricing',
-    'Yoga by TimesHealth+ - Pricing & Bundles',
-    'Yoga by TimesHealth+ is available in 1 Month, 2+1 Months, and 6+6 Months continuity bundles (plus 1, 3, and 12 month corporate/individual plans). All plans include Mindful Monday live sessions and full dashboard tracking.'
+    'Times Health+ - Yoga Continuity Bundles & Pricing',
+    'Times Health+ guided yoga plans are available in 1 Month, 2+1 Months, and 6+6 Months continuity bundles (plus 1, 3, and 12 month corporate/individual plans). All plans include Mindful Monday live sessions and full dashboard tracking.'
   ),
   makeEntry(
     'default-yoga-rebuttal',
-    'timeshealth-yoga',
+    'timeshealth',
     'Rebuttals',
-    'Yoga by TimesHealth+ - Common Objections & Rebuttals',
-    "Objection: I already follow free YouTube yoga videos.\nRebuttal: Free videos don't adapt to your schedule or keep you accountable. TimesHealth+ gives you live cohort Mindful Monday sessions, streak tracking, and structured progressions.\n\nObjection: I don't have 60 minutes daily.\nRebuttal: Most guided flows are 15-20 minutes designed for work breaks, with on-demand replays if you miss a live session."
+    'Times Health+ - Yoga Objections & Rebuttals',
+    "Objection: I already follow free YouTube yoga videos.\nRebuttal: Free videos don't adapt to your schedule or keep you accountable. Times Health+ gives you live cohort Mindful Monday sessions, streak tracking, and structured progressions.\n\nObjection: I don't have 60 minutes daily.\nRebuttal: Most guided flows are 15-20 minutes designed for work breaks, with on-demand replays if you miss a live session."
   ),
   makeEntry(
     'default-yoga-training',
-    'timeshealth-yoga',
+    'timeshealth',
     'Training Material',
-    'Yoga by TimesHealth+ - Complete Agent Training Playbook',
-    "Module 1: Core Promise — Consistency in 15 minutes a day with live Mindful Monday accountability.\nModule 2: Discovery — Identify desk posture stiffness, morning routine goals, or dropoff at plan selection.\nModule 3: Bundle Framing — Highlight 2+1 and 6+6 bonus-month bundles for habit formation.\nModule 4: Cross-Sell & Sensitivity — Offer Times Health+ for holistic nutrition/preventive wellness; only mention LoosenUp if the caller explicitly asks for stress/sleep support."
+    'Times Health+ - Guided Yoga Training Playbook',
+    "Module 1: Core Promise — Consistency in 15 minutes a day with live Mindful Monday accountability.\nModule 2: Discovery — Identify desk posture stiffness, morning routine goals, or dropoff at plan selection.\nModule 3: Bundle Framing — Highlight 2+1 and 6+6 bonus-month bundles for habit formation.\nModule 4: Cross-Sell & Sensitivity — Combine with Times Health+ preventive nutrition plans; only mention LoosenUp if the caller explicitly asks for stress/sleep support."
   ),
 
-  // --- Times Health+ ---
+  // --- Times Health+ Preventive Wellness ---
   makeEntry(
     'default-timeshealth-desc',
     'timeshealth',
@@ -168,7 +169,7 @@ export const DEFAULT_KNOWLEDGE_BASE: KnowledgeFile[] = [
     'timeshealth',
     'Training Material',
     'Times Health+ - Complete Agent Training Playbook',
-    "Module 1: Positioning — Everyday preventive health and nutrition guidance backed by TimesHealth+ editorial & expert panels.\nModule 2: Compliance Guardrail — Never give medical diagnoses or clinical claims; position as preventive lifestyle & wellness education.\nModule 3: Conversion — Convert Plan Page and Payment Dropoffs with assisted checkout links.\nModule 4: Cross-Sell — Offer Yoga by TimesHealth+ for daily movement or Parwah for explicit family/elderly care coordination."
+    "Module 1: Positioning — Everyday preventive health, nutrition, and guided yoga backed by TimesHealth+ editorial & expert panels.\nModule 2: Compliance Guardrail — Never give medical diagnoses or clinical claims; position as preventive lifestyle & wellness education.\nModule 3: Conversion — Convert Plan Page and Payment Dropoffs with assisted checkout links.\nModule 4: Cross-Sell — Offer Parwah for explicit family/elderly care coordination or LoosenUp when stress/sleep support is requested."
   ),
 
   // --- Times Marathon ---
@@ -205,7 +206,7 @@ export const DEFAULT_KNOWLEDGE_BASE: KnowledgeFile[] = [
     'times-marathon',
     'Training Material',
     'Times Marathon - Complete Agent Training Playbook',
-    "Module 1: Energy & Tone — Keep calls energetic, motivating, and community-driven.\nModule 2: Category Matching — Recommend 5K for beginners/corporate teams, 10K for regular joggers, Half Marathon for seasoned runners.\nModule 3: Payment Dropoff Recovery — Walk through bib/kit inclusions and send direct checkout link.\nModule 4: Cross-Sell — Pitch Yoga by TimesHealth+ for runner mobility, breath control, and post-run recovery."
+    "Module 1: Energy & Tone — Keep calls energetic, motivating, and community-driven.\nModule 2: Category Matching — Recommend 5K for beginners/corporate teams, 10K for regular joggers, Half Marathon for seasoned runners.\nModule 3: Payment Dropoff Recovery — Walk through bib/kit inclusions and send direct checkout link.\nModule 4: Cross-Sell — Pitch Times Health+ guided yoga and preventive wellness for runner mobility, breath control, and post-run recovery."
   ),
 
   // --- Parwah (proposed) ---
@@ -279,7 +280,7 @@ export const DEFAULT_KNOWLEDGE_BASE: KnowledgeFile[] = [
     'loosenup',
     'Training Material',
     'LoosenUp - Complete Agent Training Playbook',
-    "Module 1: Tone & Ethics — Calm, non-judgmental, supportive; never make clinical or therapeutic claims.\nModule 2: Privacy — Respect mental well-being privacy strictly; never infer conditions.\nModule 3: Micro-Habit Framing — Position 5-10 minute decompression resets for workday balance.\nModule 4: Cross-Sell — Pair with Yoga by TimesHealth+ when callers ask for gentle physical movement."
+    "Module 1: Tone & Ethics — Calm, non-judgmental, supportive; never make clinical or therapeutic claims.\nModule 2: Privacy — Respect mental well-being privacy strictly; never infer conditions.\nModule 3: Micro-Habit Framing — Position 5-10 minute decompression resets for workday balance.\nModule 4: Cross-Sell — Pair with Times Health+ guided yoga when callers ask for gentle physical movement."
   ),
 
   // --- General ---
@@ -288,7 +289,7 @@ export const DEFAULT_KNOWLEDGE_BASE: KnowledgeFile[] = [
     'General',
     'Product Description',
     'General - Multi-Product TeleSuite Overview',
-    'Unified TeleSuite workspace covering ET Prime, TOI+, Yoga by TimesHealth+, Times Health+, Times Marathon, Parwah, and LoosenUp with synchronized CRM 360, Dialer Operations, and Lifecycle Engagement.'
+    'Unified TeleSuite workspace covering ET Prime, TOI+, Times Health+ (including Guided Yoga & Mindful Monday), Times Marathon, Parwah, and LoosenUp with synchronized CRM 360, Dialer Operations, and Lifecycle Engagement.'
   ),
   makeEntry(
     'default-general-training',
@@ -306,7 +307,10 @@ export function mergeWithDefaultKnowledgeBase(existing: KnowledgeFile[] | undefi
   }
   for (const item of existing || []) {
     if (item && item.id) {
-      map.set(item.id, item);
+      map.set(item.id, {
+        ...item,
+        product: item.product ? resolveCanonicalProductName(item.product) : item.product,
+      });
     }
   }
   return Array.from(map.values()).sort(

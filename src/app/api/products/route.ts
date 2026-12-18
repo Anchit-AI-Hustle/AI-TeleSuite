@@ -3,7 +3,12 @@ import { neon } from '@neondatabase/serverless';
 import { z } from 'zod';
 import { SESSION_COOKIE, sessionSecret, verifySessionToken } from '@/lib/auth/session';
 import { databaseUrl } from '@/lib/auth/users';
-import { DEFAULT_PRODUCT_NAMES, mergeWithDefaultProducts } from '@/lib/products/catalog';
+import {
+  DEFAULT_PRODUCT_NAMES,
+  findDuplicateProduct,
+  mergeWithDefaultProducts,
+  resolveCanonicalProductName,
+} from '@/lib/products/catalog';
 import type { ProductObject } from '@/types';
 
 export const runtime = 'nodejs';
@@ -103,9 +108,30 @@ export async function POST(req: NextRequest) {
     );
   }
 
-  const product = parsed.data;
+  const rawProduct = parsed.data;
+  const canonicalName = resolveCanonicalProductName(rawProduct.name);
+  const product: ProductObject = {
+    ...rawProduct,
+    name: canonicalName,
+    displayName: rawProduct.displayName.trim(),
+  };
+
   try {
     const q = await db();
+    const existingRows = await q`select data from ats_products where owner_id=${owner}`;
+    const existingMerged = mergeWithDefaultProducts(
+      existingRows.map((r) => r.data as ProductObject)
+    );
+    const duplicate = findDuplicateProduct(existingMerged, product, product.name);
+    if (duplicate) {
+      return reply(
+        {
+          error: `A product matching "${duplicate.displayName}" already exists. Product names must be unique.`,
+        },
+        409
+      );
+    }
+
     await q`
       insert into ats_products (owner_id, name, data)
       values (${owner}, ${product.name}, ${JSON.stringify(product)}::jsonb)
@@ -134,7 +160,11 @@ export async function DELETE(req: NextRequest) {
     .safeParse(await req.json().catch(() => null));
   if (!parsed.success) return reply({ error: 'Invalid product name' }, 400);
 
-  if (DEFAULT_PRODUCT_NAMES.includes(parsed.data.name)) {
+  const canonicalDeleteName = resolveCanonicalProductName(parsed.data.name);
+  if (
+    DEFAULT_PRODUCT_NAMES.includes(parsed.data.name) ||
+    DEFAULT_PRODUCT_NAMES.includes(canonicalDeleteName)
+  ) {
     return reply({ error: 'Default products cannot be deleted' }, 403);
   }
 

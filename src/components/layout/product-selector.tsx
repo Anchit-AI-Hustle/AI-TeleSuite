@@ -23,6 +23,7 @@ import {
   SelectLabel,
 } from '@/components/ui/select';
 import { PlusCircle, Layers } from 'lucide-react';
+import { slugifyProductName } from '@/lib/products/catalog';
 
 export function ProductSelector() {
   const { availableProducts, selectedProduct, setSelectedProduct, addProduct, getProductByName } =
@@ -35,14 +36,15 @@ export function ProductSelector() {
   const activeProduct = selectedProduct ? getProductByName(selectedProduct) : undefined;
 
   const handleAddNewProduct = () => {
+    const trimmedName = newProductName.trim();
     if (
       addProduct({
-        displayName: newProductName.trim(),
+        displayName: trimmedName,
         vertical: newProductVertical.trim() || 'Custom Vertical',
         description: newProductDescription.trim(),
       })
     ) {
-      const newKey = newProductName.trim().toLowerCase().replace(/\s+/g, '-');
+      const newKey = slugifyProductName(trimmedName);
       setSelectedProduct(newKey);
       setNewProductName('');
       setNewProductVertical('');
@@ -76,9 +78,11 @@ export function ProductSelector() {
         <Select value={selectedProduct} onValueChange={handleSelectChange}>
           <SelectTrigger
             aria-label="Select active brand or product"
-            className="h-8 text-xs bg-sidebar-background border-sidebar-border focus:border-primary focus:ring-primary"
+            className="h-8 text-xs bg-sidebar-background border-sidebar-border focus:border-primary focus:ring-primary [&>span]:truncate"
           >
-            <SelectValue placeholder="Select a Product" />
+            <SelectValue placeholder="Select a Product">
+              {activeProduct?.displayName || 'Select a Product'}
+            </SelectValue>
           </SelectTrigger>
           <SelectContent>
             <SelectGroup>

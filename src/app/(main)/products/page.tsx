@@ -45,9 +45,7 @@ import { useToast } from '@/hooks/use-toast';
 import { Skeleton } from '@/components/ui/skeleton';
 import { Badge } from '@/components/ui/badge';
 import { ProductDialogFields } from '@/components/features/products/product-dialog-fields';
-
-
-const DEFAULT_PRODUCT_NAMES = ["ET", "TOI", "General"];
+import { DEFAULT_PRODUCT_NAMES } from '@/lib/products/catalog';
 
 export default function ProductsPage() {
   const { availableProducts, addProduct, editProduct, deleteProduct } = useProductContext();

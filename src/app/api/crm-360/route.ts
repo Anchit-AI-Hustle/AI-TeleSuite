@@ -32,7 +32,7 @@ export async function GET(req: NextRequest) {
       const [contact] = await q`select id from ats_crm_leads where owner_id=${owner} and id=${leadId} and archived_at is null`;
       if (!contact) return reply({ error: 'Contact not found' }, 404);
     }
-    const [accounts, opportunities, subscriptions, tasks, events, leads, jobs] = await Promise.all([
+    const [accounts, opportunities, subscriptions, tasks, events, cases, leads, jobs] = await Promise.all([
       leadId ? Promise.resolve([]) : q`select * from ats_crm_accounts where owner_id=${owner} order by updated_at desc limit 200`,
       leadId
         ? q`select * from ats_crm_opportunities where owner_id=${owner} and lead_id=${leadId} order by updated_at desc limit 100`
@@ -46,6 +46,9 @@ export async function GET(req: NextRequest) {
       leadId
         ? q`select * from ats_crm_events where owner_id=${owner} and lead_id=${leadId} order by created_at desc limit 100`
         : q`select * from ats_crm_events where owner_id=${owner} order by created_at desc limit 200`,
+      leadId
+        ? q`select * from ats_crm_cases where owner_id=${owner} and lead_id=${leadId} order by created_at desc limit 100`.catch(() => [])
+        : q`select * from ats_crm_cases where owner_id=${owner} order by created_at desc limit 200`.catch(() => []),
       includeMetrics ? q`select id, name, phone, product, source, consent, stage, notes, archived_at, details from ats_crm_leads where owner_id=${owner} limit 500` : Promise.resolve([]),
       includeMetrics ? q`select overall_score, analysis_json from ats_automation_jobs where owner_id=${owner} order by created_at desc limit 200` : Promise.resolve([]),
     ]);
@@ -56,7 +59,7 @@ export async function GET(req: NextRequest) {
       jobs: jobs as ClosedLoopJobRecord[],
     }) : undefined;
 
-    return reply({ accounts, opportunities, subscriptions, tasks, events, closedLoopMetrics });
+    return reply({ accounts, opportunities, subscriptions, tasks, events, cases, closedLoopMetrics });
   } catch {
     return reply({ error: 'CRM 360 database unavailable' }, 503);
   }
@@ -145,6 +148,17 @@ const lifecycleEventInput = z.object({
   externalOrderId: z.string().trim().max(120).default(''),
 });
 
+const supportCaseInput = z.object({
+  kind: z.literal('case'),
+  leadId: z.string().uuid(),
+  product: z.string().trim().min(1).max(100),
+  subject: z.string().trim().min(2).max(200),
+  description: z.string().trim().max(2000).default(''),
+  severity: z.enum(['low', 'medium', 'high', 'critical']).default('medium'),
+  assignedAgent: z.string().trim().max(120).default(''),
+  slaDueAt: z.string().optional().nullable(),
+});
+
 const postSchema = z.discriminatedUnion('kind', [
   accountInput,
   opportunityInput,
@@ -152,6 +166,7 @@ const postSchema = z.discriminatedUnion('kind', [
   taskInput,
   bulkLeadsInput,
   lifecycleEventInput,
+  supportCaseInput,
 ]);
 
 export async function POST(req: NextRequest) {
@@ -172,6 +187,22 @@ export async function POST(req: NextRequest) {
   const d = parsed.data;
   try {
     const q = await getCrmDb();
+
+    if (d.kind === 'case') {
+      const rows = await q`
+        insert into ats_crm_cases (owner_id, lead_id, product, subject, description, severity, status, assigned_agent, sla_due_at)
+        select ${owner}, lead.id, lead.product, ${d.subject}, ${d.description}, ${d.severity}, 'open', ${d.assignedAgent}, ${d.slaDueAt || null}
+        from ats_crm_leads lead
+        where lead.owner_id=${owner} and lead.id=${d.leadId} and lead.archived_at is null
+        returning *
+      `;
+      if (!rows.length) return reply({ error: 'Contact not found' }, 404);
+      await q`
+        insert into ats_crm_events (owner_id, lead_id, kind, detail)
+        values (${owner}, ${d.leadId}, 'support_case_opened', ${JSON.stringify({ subject: d.subject, severity: d.severity })}::jsonb)
+      `;
+      return reply({ supportCase: rows[0] }, 201);
+    }
 
     if (d.kind === 'account') {
       const rows = await q`
@@ -335,6 +366,12 @@ const patchSchema = z.discriminatedUnion('kind', [
     id: z.string().uuid(),
     stage: z.enum(['new', 'contacted', 'qualified', 'follow-up', 'won', 'lost', 'opted-out']),
   }),
+  z.object({
+    kind: z.literal('case'),
+    id: z.string().uuid(),
+    status: z.enum(['open', 'in_progress', 'pending_customer', 'escalated', 'resolved', 'closed']),
+    resolutionNotes: z.string().trim().max(2000).optional(),
+  }),
 ]);
 
 export async function PATCH(req: NextRequest) {
@@ -350,6 +387,16 @@ export async function PATCH(req: NextRequest) {
   const d = parsed.data;
   try {
     const q = await getCrmDb();
+    if (d.kind === 'case') {
+      await q`
+        update ats_crm_cases
+        set status=${d.status},
+            resolution_notes=coalesce(${d.resolutionNotes ?? null}, resolution_notes),
+            updated_at=now()
+        where owner_id=${owner} and id=${d.id}
+      `;
+      return reply({ ok: true });
+    }
     if (d.kind === 'task') {
       await q`update ats_crm_tasks set status=${d.status}, updated_at=now() where owner_id=${owner} and id=${d.id}`;
       return reply({ ok: true });

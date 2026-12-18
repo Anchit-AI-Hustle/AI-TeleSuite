@@ -5,6 +5,9 @@ import type { GeneratePitchInput, GeneratePitchOutput } from '@/types';
 import { rateLimiter, RATE_LIMITS } from '@/lib/rate-limiter';
 import { AI_MODELS } from '@/ai/config/models';
 import { requireAuthSession } from '@/lib/auth/require-auth';
+import { retrieveServerRagContext } from '@/lib/knowledge-base/server-rag';
+import { loadVerifiedOffersContext } from '@/lib/crm/offers-server';
+import { resolveCanonicalProductName } from '@/lib/products/catalog';
 
 export const maxDuration = 300;
 
@@ -44,7 +47,41 @@ export async function POST(request: NextRequest) {
       );
     }
 
-    const body: GeneratePitchInput = parsed.data;
+    const body: GeneratePitchInput = {
+      ...parsed.data,
+      product: resolveCanonicalProductName(parsed.data.product),
+    };
+    const segment: 'B2B' | 'B2C' = /corporate|business owner|executive|institutional|b2b/i.test(
+      body.customerCohort || ''
+    )
+      ? 'B2B'
+      : 'B2C';
+    const [serverRag, offersCtx] = await Promise.all([
+      retrieveServerRagContext({
+        userId: auth.auth.userId,
+        product: body.product,
+        customerCohort: body.customerCohort,
+        query: `${body.salesPlan || ''} ${body.offer || ''} ${body.customerCohort || ''} pitch benefits`,
+        maxChars: 8000,
+      }).catch(() => ''),
+      loadVerifiedOffersContext({
+        userId: auth.auth.userId,
+        product: body.product,
+        segment,
+        cohort: body.customerCohort,
+      }).catch(() => ({ approvedOffers: [], promptBlock: '' })),
+    ]);
+    const kbParts = [
+      offersCtx.promptBlock ? `[VERIFIED ACTIVE ${segment} OFFERS & SCHEMES]\n${offersCtx.promptBlock}` : '',
+      serverRag,
+      body.knowledgeBaseContext && !body.knowledgeBaseContext.startsWith('No ')
+        ? body.knowledgeBaseContext
+        : '',
+    ].filter(Boolean);
+    if (kbParts.length > 0) {
+      body.knowledgeBaseContext = kbParts.join('\n\n');
+    }
+
     const responsePayload: GeneratePitchOutput = await generatePitch(body);
     return NextResponse.json(responsePayload);
   } catch (error) {

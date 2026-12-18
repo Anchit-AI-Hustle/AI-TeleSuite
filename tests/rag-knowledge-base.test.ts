@@ -13,7 +13,8 @@ test('SYSTEM_TRAINING_KB_ENTRIES includes all products and platform architecture
   const ids = new Set(SYSTEM_TRAINING_KB_ENTRIES.map((e) => e.id));
   assert.ok(ids.has('system-catalog:ET'));
   assert.ok(ids.has('system-catalog:TOI'));
-  assert.ok(ids.has('system-catalog:timeshealth-yoga'));
+  assert.ok(ids.has('system-catalog:timeshealth'));
+  assert.ok(!ids.has('system-catalog:timeshealth-yoga'));
   assert.ok(ids.has('system-platform:modules'));
   assert.ok(ids.has('system-platform:compliance-and-grounding'));
 });

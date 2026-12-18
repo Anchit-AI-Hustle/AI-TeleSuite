@@ -2,8 +2,7 @@
 export const PRODUCT_SOURCES: Record<string,string[]> = {
  ET:['https://economictimes.indiatimes.com/plans.cms','https://economictimes.indiatimes.com/prime/faq','https://economictimes.indiatimes.com/et_benefits.cms'],
  TOI:['https://timesofindia.indiatimes.com/toi-plus/faq'],
- timeshealth:['https://timeshealthplus.com/TH/plans','https://timeshealthplus.com/TH/diet-plans'],
- 'timeshealth-yoga':['https://timeshealthplus.com/TH/plans'],
+ timeshealth:['https://timeshealthplus.com/TH/plans','https://timeshealthplus.com/TH/diet-plans','https://timeshealthplus.com/TH/mindful-monday-yoga'],
  'times-marathon':['https://timeshealthplus.com/times-events/marathon'],
 };
 export const LIVE_KB_PREFIX='official-live:';

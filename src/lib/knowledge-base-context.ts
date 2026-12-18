@@ -4,6 +4,7 @@ import type { KnowledgeFile, ProductObject } from '@/types';
 import { DEFAULT_KNOWLEDGE_BASE } from '@/lib/knowledge-base/defaults';
 import { SYSTEM_TRAINING_KB_ENTRIES } from '@/lib/knowledge-base/system-training-kb';
 import { buildRagKnowledgeContext } from '@/lib/knowledge-base/rag';
+import { resolveCanonicalProductName } from '@/lib/products/catalog';
 
 interface BuildContextOptions {
   customerCohort?: string;
@@ -25,6 +26,7 @@ export function buildProductKnowledgeBaseContext(
     return "No product or knowledge base provided.";
   }
 
+  const canonicalProduct = resolveCanonicalProductName(productObject.name);
   const limit = Math.max(0, Math.floor(maxLength));
   const mergedMap = new Map<string, KnowledgeFile>();
   for (const entry of SYSTEM_TRAINING_KB_ENTRIES) {
@@ -35,13 +37,16 @@ export function buildProductKnowledgeBaseContext(
   }
   for (const entry of knowledgeBaseFiles) {
     if (entry && entry.id) {
-      mergedMap.set(entry.id, entry);
+      mergedMap.set(entry.id, {
+        ...entry,
+        product: entry.product ? resolveCanonicalProductName(entry.product) : entry.product,
+      });
     }
   }
   const allFiles = Array.from(mergedMap.values());
 
   return buildRagKnowledgeContext(allFiles, {
-    product: productObject.name,
+    product: canonicalProduct,
     productDisplayName: productObject.displayName,
     brandName: productObject.brandName,
     customerCohort,

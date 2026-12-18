@@ -3,6 +3,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { PageHeader } from '@/components/layout/page-header';
 import { useProductContext } from '@/hooks/useProductContext';
+import { resolveCanonicalProductName } from '@/lib/products/catalog';
 import { useKnowledgeBase } from '@/hooks/use-knowledge-base';
 import { buildProductKnowledgeBaseContext } from '@/lib/knowledge-base-context';
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from '@/components/ui/card';
@@ -68,9 +69,26 @@ export default function CreativeStudioPage() {
   useEffect(()=>{let active=true;fetch('/api/revenue-crm',{cache:'no-store'}).then(async r=>{if(r.ok){const b=await r.json();if(active)setLeads(Array.isArray(b.leads)?b.leads:[])}}).catch(()=>{});return()=>{active=false}},[]);
   const [crossSellProduct, setCrossSellProduct] = useState<string>('none');
   const [approvedFacts, setApprovedFacts] = useState('');
-  const targetProduct = availableProducts.find(p=>p.name===crossSellProduct);
-  const hasTargetFacts = !!targetProduct && (!!targetProduct.approvedBenefits?.some(b=>b.trim()) || kbFiles.some(f=>f.product===targetProduct.name && f.textContent?.trim()));
-  const targetFacts = targetProduct && hasTargetFacts ? [ ...(targetProduct.approvedBenefits||[]), buildProductKnowledgeBaseContext(kbFiles,targetProduct,{maxLength:10000}) ].filter(Boolean).join('\n') : '';
+  const targetProduct = availableProducts.find((p) => p.name === crossSellProduct);
+  const hasTargetFacts =
+    !!targetProduct &&
+    (!!targetProduct.approvedBenefits?.some((b) => b.trim()) ||
+      kbFiles.some(
+        (f) =>
+          resolveCanonicalProductName(f.product || '') === targetProduct.name &&
+          f.textContent?.trim()
+      ));
+  const targetFacts =
+    targetProduct && hasTargetFacts
+      ? [
+          targetProduct.approvedBenefits?.length
+            ? `Approved Benefits:\n- ${targetProduct.approvedBenefits.join('\n- ')}`
+            : '',
+          buildProductKnowledgeBaseContext(kbFiles, targetProduct, { maxLength: 10000 }),
+        ]
+          .filter(Boolean)
+          .join('\n\n')
+      : '';
   const [isGenerating, setIsGenerating] = useState(false);
   const [assets, setAssets] = useState<CreativeAsset[]>([]);
   const [selectedAsset, setSelectedAsset] = useState<CreativeAsset | null>(null);
@@ -193,10 +211,14 @@ export default function CreativeStudioPage() {
           templateType,
           channel,
           goal,
-          purpose, conversation, language, approvedUrl, leadId:leadId||undefined,
-          approvedFacts,
+          purpose,
+          conversation,
+          language,
+          approvedUrl: approvedUrl.trim(),
+          leadId: leadId || undefined,
+          approvedFacts: approvedFacts.slice(0, 30000),
           crossSellProduct: targetProduct?.name,
-          crossSellFacts: targetFacts,
+          crossSellFacts: targetFacts.slice(0, 30000),
           crossSellBenefits: (targetProduct?.approvedBenefits||[]).filter(b=>b.trim()&&b.length<=200).slice(0,30),
           primaryBenefits: (activeProduct.approvedBenefits||[]).filter(b=>b.trim()&&b.length<=200).slice(0,30),
           crossSellName: targetProduct?.displayName,
@@ -287,7 +309,7 @@ export default function CreativeStudioPage() {
           )}
         </div>
 
-        <div className="grid gap-6 lg:grid-cols-2">
+        <div className="grid gap-6 lg:grid-cols-2 lg:items-start">
           <Card>
             <CardHeader>
               <CardTitle>Configure Branded Creative</CardTitle>
@@ -302,7 +324,7 @@ export default function CreativeStudioPage() {
                   <Label>CRM customer (optional for reusable templates)</Label>
                   <Select value={leadId||'none'} onValueChange={v=>{setLeadId(v==='none'?'':v);const lead=leads.find(l=>l.id===v);setConversation(lead?.notes||'');}}>
                     <SelectTrigger><SelectValue placeholder="Select customer"/></SelectTrigger>
-                    <SelectContent><SelectItem value="none">Reusable template / no customer</SelectItem>{leads.filter(l=>l.product===activeProduct?.name).map(l=><SelectItem key={l.id} value={l.id}>{l.name}{l.consent?'':' · consent not granted'}</SelectItem>)}</SelectContent>
+                    <SelectContent><SelectItem value="none">Reusable template / no customer</SelectItem>{leads.filter(l=>resolveCanonicalProductName(l.product)===activeProduct?.name).map(l=><SelectItem key={l.id} value={l.id}>{l.name}{l.consent?'':' · consent not granted'}</SelectItem>)}</SelectContent>
                   </Select>
                   <Label>Follow-up purpose</Label>
                   <Select value={purpose} onValueChange={v=>{setPurpose(v);const goals:Record<string,string>={recap:'Summarize requested information and agreed next step',payment:'Help the customer complete checkout without pressure',benefits:'Explain benefits relevant to the customer’s stated needs',renewal:'Explain verified renewal options',callback:'Confirm the requested callback',comparison:'Clarify the relevant plan differences',support:'Follow up on the customer’s support question',cross_sell:'Explain the requested complementary product'};setGoal(goals[v]||goals.recap);if(v==='renewal')setTemplateType('renewal_reminder');if(v==='comparison')setTemplateType('product_comparison')}}>
@@ -310,7 +332,7 @@ export default function CreativeStudioPage() {
                   </Select>
                   <Label>Conversation summary / customer question</Label>
                   <Textarea rows={4} maxLength={12000} value={conversation} onChange={e=>setConversation(e.target.value)} placeholder="Customer’s stated requirements, objections and agreed next action. Review CRM notes and remove unnecessary personal details."/>
-                  <div className="grid gap-3 sm:grid-cols-2"><div><Label>Language</Label><Select value={language} onValueChange={setLanguage}><SelectTrigger><SelectValue/></SelectTrigger><SelectContent>{['English','Hindi','Hinglish'].map(l=><SelectItem key={l} value={l}>{l}</SelectItem>)}</SelectContent></Select></div><div><Label>Verified destination URL</Label><Input type="url" value={approvedUrl} onChange={e=>setApprovedUrl(e.target.value)} placeholder="https://…"/></div></div>
+                  <div className="grid gap-3 sm:grid-cols-2"><div><Label>Language</Label><Select value={language} onValueChange={setLanguage}><SelectTrigger><SelectValue/></SelectTrigger><SelectContent>{['English','Hindi','Hinglish'].map(l=><SelectItem key={l} value={l}>{l}</SelectItem>)}</SelectContent></Select></div><div><Label>Verified destination URL</Label><Input type="url" maxLength={2048} value={approvedUrl} onChange={e=>setApprovedUrl(e.target.value)} placeholder="https://…"/></div></div>
                 </div>
                 <div className="grid gap-3 sm:grid-cols-2">
                   <div className="space-y-1.5">
@@ -354,7 +376,7 @@ export default function CreativeStudioPage() {
                     <SelectContent>
                       <SelectItem value="none">None (Single Product)</SelectItem>
                       {availableProducts
-                        .filter((p) => p.name !== activeProduct?.name)
+                        .filter((p) => p.name !== activeProduct?.name && p.name !== 'General')
                         .map((p) => (
                           <SelectItem key={p.name} value={p.name}>
                             {p.displayName} {p.vertical ? `· ${p.vertical}` : ''}
@@ -400,7 +422,7 @@ export default function CreativeStudioPage() {
             </CardContent>
           </Card>
 
-          <Card>
+          <Card className="lg:sticky lg:top-6">
             <CardHeader>
               <div className="flex items-center justify-between">
                 <div>
@@ -467,13 +489,13 @@ export default function CreativeStudioPage() {
 
         <Card>
           <CardHeader>
-            <CardTitle>Saved Creative Library ({assets.filter(a=>a.product===activeProduct?.name).length})</CardTitle>
+            <CardTitle>Saved Creative Library ({assets.filter(a=>resolveCanonicalProductName(a.product)===activeProduct?.name).length})</CardTitle>
           </CardHeader>
           <CardContent className="space-y-2">
-            {!assets.some(a=>a.product===activeProduct?.name) ? (
+            {!assets.some(a=>resolveCanonicalProductName(a.product)===activeProduct?.name) ? (
               <p className="text-sm text-muted-foreground">No saved creatives yet.</p>
             ) : (
-              assets.filter(a=>a.product===activeProduct?.name).map((a) => (
+              assets.filter(a=>resolveCanonicalProductName(a.product)===activeProduct?.name).map((a) => (
                 <button
                   key={a.id}
                   onClick={() => setSelectedAsset(a)}

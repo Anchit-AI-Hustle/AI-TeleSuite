@@ -2,7 +2,7 @@ import type { KnowledgeFile } from '@/types';
 import { DEFAULT_KNOWLEDGE_BASE } from '@/lib/knowledge-base/defaults';
 import { SYSTEM_TRAINING_KB_ENTRIES } from '@/lib/knowledge-base/system-training-kb';
 import { buildRagKnowledgeContext } from '@/lib/knowledge-base/rag';
-import { DEFAULT_PRODUCTS } from '@/lib/products/catalog';
+import { DEFAULT_PRODUCTS, resolveCanonicalProductName } from '@/lib/products/catalog';
 import { LIVE_KB_PREFIX } from '@/lib/product-sources';
 import { getCrmDb } from '@/lib/crm/db';
 
@@ -43,7 +43,7 @@ export async function loadServerKnowledgeCorpus(userId?: string | null): Promise
           name: String(r.name || 'Knowledge Entry'),
           type: String(r.type || 'text/plain'),
           size: Number(r.size || 0),
-          product: String(r.product || 'General'),
+          product: resolveCanonicalProductName(String(r.product || 'General')),
           persona: r.persona ? String(r.persona) : undefined,
           category: String(r.category || 'General'),
           uploadDate: r.upload_date ? new Date(String(r.upload_date)).toISOString() : new Date().toISOString(),
@@ -59,7 +59,7 @@ export async function loadServerKnowledgeCorpus(userId?: string | null): Promise
     `.catch(() => [])) as Array<Record<string, unknown>>;
 
     for (const r of liveRows) {
-      const product = String(r.product || 'General');
+      const product = resolveCanonicalProductName(String(r.product || 'General'));
       const source = String(r.source_url || '');
       const content = String(r.content || '');
       if (!source || !content) continue;
