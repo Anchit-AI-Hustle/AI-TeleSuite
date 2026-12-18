@@ -21,7 +21,7 @@ function paragraphs(value: string, fontSize = 1600, fontColor = '243447', bold =
   return (lines.length ? lines : ['']).map((line) => {
     const bullet = /^[-•*]\s+/.test(line);
     const text = line.replace(/^[-•*]\s+/, '');
-    return `<a:p><a:pPr marL="${bullet ? '285750' : '0'}" indent="${bullet ? '-190500' : '0}" algn="${align}">${bullet ? '<a:buChar char="•"/>' : ''}</a:pPr><a:r><a:rPr lang="en-IN" sz="${fontSize}" dirty="0" ${bold ? 'b="1"' : ''}><a:solidFill><a:srgbClr val="${fontColor}"/></a:solidFill><a:latin typeface="Aptos"/></a:rPr><a:t xml:space="preserve">${xml(text)}</a:t></a:r><a:endParaRPr lang="en-IN" sz="${fontSize}"/></a:p>`;
+    return `<a:p><a:pPr marL="${bullet ? '285750' : '0'}" indent="${bullet ? '-190500' : '0'}" algn="${align}">${bullet ? '<a:buChar char="•"/>' : ''}</a:pPr><a:r><a:rPr lang="en-IN" sz="${fontSize}" dirty="0" ${bold ? 'b="1"' : ''}><a:solidFill><a:srgbClr val="${fontColor}"/></a:solidFill><a:latin typeface="Aptos"/></a:rPr><a:t xml:space="preserve">${xml(text)}</a:t></a:r><a:endParaRPr lang="en-IN" sz="${fontSize}"/></a:p>`;
   }).join('');
 }
 
