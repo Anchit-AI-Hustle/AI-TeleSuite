@@ -2,6 +2,7 @@ import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'node:crypto';
 import { getCrmDb } from '@/lib/crm/db';
 import { normalizeCrmPhone } from '@/lib/crm-phone';
+import { normalizeProductIdentity } from '@/lib/products/catalog';
 import { processSingleRecordingJob } from '@/app/api/call-automation/route';
 
 export const runtime = 'nodejs';
@@ -95,13 +96,15 @@ export async function POST(req: NextRequest) {
       where owner_id = ${String(dialer.owner_id)}
         and phone = ${canonicalPhone}
         and archived_at is null
-      order by (product = ${productHint}) desc, updated_at desc
-      limit 1
+      order by updated_at desc
+      limit 25
     `;
-    const matchedLead = matchedLeads[0] as
-      | { id: string; product: string; consent: boolean; stage: string }
-      | undefined;
-    const resolvedProduct = productHint || matchedLead?.product || 'General';
+    const leadCandidates = matchedLeads as Array<{ id: string; product: string; consent: boolean; stage: string }>;
+    const productKey = normalizeProductIdentity(productHint);
+    const matchedLead = (productKey
+      ? leadCandidates.find((lead) => normalizeProductIdentity(lead.product) === productKey)
+      : undefined) || leadCandidates[0];
+    const resolvedProduct = matchedLead?.product || productHint || 'General';
 
     const clientCallId = stringValue(body.clientCallId, body.client_call_id);
     const providerCallId = stringValue(body.callId, body.CallSid, body.call_id, body.uuid, body.id);
@@ -131,7 +134,7 @@ export async function POST(req: NextRequest) {
         from ats_call_logs
         where owner_id = ${String(dialer.owner_id)}
           and customer_phone = ${canonicalPhone}
-          and agent_name = ${agentName}
+          and (${agentName} = 'Dialer Agent' or agent_name = ${agentName})
           and call_status in ('ringing','connected')
           and created_at >= now() - interval '15 minutes'
         order by created_at desc limit 1
