@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { mergeWithDefaultProducts, productIdentityKey } from '../src/lib/products/catalog.ts';
+import { mergeWithDefaultProducts, normalizeProductIdentity, productIdentityKey } from '../src/lib/products/catalog.ts';
 
 test('legacy product IDs and display labels collapse to one canonical Times Marathon product', () => {
   const products = mergeWithDefaultProducts([
@@ -16,7 +16,9 @@ test('legacy product IDs and display labels collapse to one canonical Times Mara
 
 test('known product aliases map to one stable identity', () => {
   assert.equal(productIdentityKey({ name: 'ET Prime', displayName: 'ET (ET Prime)' } as any), 'et');
+  assert.equal(normalizeProductIdentity('ET (ET Prime)'), 'et');
   assert.equal(productIdentityKey({ name: 'TOI+', displayName: 'TOI (TOI+)' } as any), 'toi');
+  assert.equal(normalizeProductIdentity('TOI (TOI+)'), 'toi');
   assert.equal(productIdentityKey({ name: 'Times Health+', displayName: 'Times Health+' } as any), 'timeshealth');
   assert.equal(productIdentityKey({ name: 'Yoga by TimesHealth+', displayName: 'Yoga by TimesHealth+' } as any), 'timeshealthyoga');
 });
