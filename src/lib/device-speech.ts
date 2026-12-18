@@ -58,7 +58,7 @@ export async function getTtsAvailability(): Promise<{ googleCloud: boolean; maya
       ok?: boolean;
       model?: string;
     } | null;
-    maya2NativeLocal = localData?.ok === true && localData.model === 'maya-research/maya2-native';
+    maya2NativeLocal = localData?.ok === true && localData.runtime === 'mlx-apple-silicon' && Boolean(localData.model && (localData.model === 'maya-research/maya2-native' || localData.model === 'theoracleguy/maya2-native-mlx-8bit'));
   }
 
   ttsAvailability = {
