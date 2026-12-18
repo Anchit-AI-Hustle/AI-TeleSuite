@@ -229,34 +229,44 @@ export async function POST(req: NextRequest) {
       queuedJobId = jobResult.jobId || null;
       intelligenceStatus = jobResult.status || (jobResult.skipped ? 'duplicate' : 'queued');
       intelligenceError = jobResult.error || '';
+    }
 
-      if (queuedJobId) {
-        const jobRows = await q`
-          select status, overall_score, call_categorisation, disposition, conversion_readiness,
-                 transcript, error_message
-          from ats_automation_jobs
-          where owner_id = ${String(dialer.owner_id)} and id = ${queuedJobId}
-          limit 1
+    // Always hydrate the call record from its linked intelligence job. This
+    // also makes duplicate webhook retries return the actual latest score.
+    if (queuedJobId) {
+      const jobRows = await q`
+        select status, overall_score, call_categorisation, disposition, conversion_readiness,
+               transcript, error_message
+        from ats_automation_jobs
+        where owner_id = ${String(dialer.owner_id)} and id = ${queuedJobId}
+        limit 1
+      `;
+      const job = jobRows[0];
+      if (job) {
+        intelligenceStatus = String(job.status || intelligenceStatus);
+        intelligenceError = String(job.error_message || intelligenceError);
+        await q`
+          update ats_call_logs set
+            automation_job_id = ${queuedJobId},
+            call_intelligence_status = ${intelligenceStatus},
+            call_intelligence_error = ${intelligenceError.slice(0, 500)},
+            transcript = ${String(job.transcript || '')},
+            overall_score = ${job.overall_score ?? null},
+            call_categorisation = ${String(job.call_categorisation || '')},
+            disposition = case when ${String(job.disposition || '')} <> '' then ${String(job.disposition || '')} else disposition end,
+            conversion_readiness = ${String(job.conversion_readiness || '')}
+          where owner_id = ${String(dialer.owner_id)} and id = ${callLogId}
         `;
-        const job = jobRows[0];
-        if (job) {
-          intelligenceStatus = String(job.status || intelligenceStatus);
-          intelligenceError = String(job.error_message || intelligenceError);
-          await q`
-            update ats_call_logs set
-              automation_job_id = ${queuedJobId},
-              call_intelligence_status = ${intelligenceStatus},
-              call_intelligence_error = ${intelligenceError.slice(0, 500)},
-              transcript = ${String(job.transcript || '')},
-              overall_score = ${job.overall_score ?? null},
-              call_categorisation = ${String(job.call_categorisation || '')},
-              disposition = case when ${String(job.disposition || '')} <> '' then ${String(job.disposition || '')} else disposition end,
-              conversion_readiness = ${String(job.conversion_readiness || '')}
-            where owner_id = ${String(dialer.owner_id)} and id = ${callLogId}
-          `;
-        }
       }
-    } else if (!recordingUrl && ['missed', 'failed'].includes(callStatus)) {
+    } else if (recordingUrl) {
+      intelligenceStatus = 'failed';
+      await q`
+        update ats_call_logs set
+          call_intelligence_status = 'failed',
+          call_intelligence_error = ${intelligenceError || 'Recording was received but no scoring job was created.'}
+        where owner_id = ${String(dialer.owner_id)} and id = ${callLogId}
+      `;
+    } else if (['missed', 'failed'].includes(callStatus)) {
       intelligenceStatus = 'not_scoreable';
       await q`
         update ats_call_logs set call_intelligence_status = 'not_scoreable'
