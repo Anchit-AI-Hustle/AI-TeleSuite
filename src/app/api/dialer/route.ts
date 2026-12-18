@@ -8,6 +8,8 @@ import { processSingleRecordingJob } from '@/app/api/call-automation/route';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
+export const maxDuration = 180;
+export const dynamic = 'force-dynamic';
 
 async function access(req: NextRequest) {
   return verifySessionToken(req.cookies.get(SESSION_COOKIE)?.value, sessionSecret());
@@ -363,8 +365,12 @@ export async function POST(req: NextRequest) {
     if (recordingUrl) {
       try {
         const parsedUrl = new URL(recordingUrl);
-        if (parsedUrl.protocol !== 'https:' || parsedUrl.username || parsedUrl.password) {
-          return reply({ error: 'Recording URL must be a secure HTTPS link.' }, 400);
+        const host = parsedUrl.hostname.toLowerCase();
+        const privateHost = host === 'localhost' || host.endsWith('.local') || host === '::1' ||
+          /^127\./.test(host) || /^10\./.test(host) || /^192\.168\./.test(host) ||
+          /^172\.(1[6-9]|2\d|3[01])\./.test(host);
+        if (parsedUrl.protocol !== 'https:' || parsedUrl.username || parsedUrl.password || privateHost) {
+          return reply({ error: 'Recording URL must be a public HTTPS link without credentials or a private-network destination.' }, 400);
         }
         safeRecordingUrl = parsedUrl.toString();
       } catch {
