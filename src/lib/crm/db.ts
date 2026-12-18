@@ -318,6 +318,7 @@ async function initializeCrmDb(url: string): Promise<NeonQueryFn> {
   )`,
     // Align both the original migration schema and the current CRM schema.
     q`alter table ats_call_logs add column if not exists external_call_id text not null default ''`,
+    q`alter table ats_call_logs add column if not exists provider_call_id text not null default ''`,
     q`alter table ats_call_logs add column if not exists lead_name text not null default ''`,
     q`alter table ats_call_logs add column if not exists phone text not null default ''`,
     q`alter table ats_call_logs add column if not exists customer_phone text not null default ''`,
@@ -336,6 +337,7 @@ async function initializeCrmDb(url: string): Promise<NeonQueryFn> {
     q`update ats_call_logs set phone=customer_phone where phone='' and customer_phone<>''`,
     q`DO $ BEGIN IF NOT EXISTS (SELECT 1 FROM (SELECT owner_id, external_call_id FROM ats_call_logs WHERE external_call_id <> '' GROUP BY owner_id, external_call_id HAVING COUNT(*) > 1) duplicates) THEN CREATE UNIQUE INDEX IF NOT EXISTS ats_call_logs_owner_external_unique ON ats_call_logs(owner_id, external_call_id) WHERE external_call_id <> ''; END IF; END $`,
     q`create index if not exists ats_call_logs_owner_product_created_idx on ats_call_logs(owner_id, product, created_at desc)`,
+    q`DO $ BEGIN IF NOT EXISTS (SELECT 1 FROM (SELECT owner_id, provider_call_id FROM ats_call_logs WHERE provider_call_id <> '' GROUP BY owner_id, provider_call_id HAVING COUNT(*) > 1) duplicates) THEN CREATE UNIQUE INDEX IF NOT EXISTS ats_call_logs_owner_provider_call_unique ON ats_call_logs(owner_id, provider_call_id) WHERE provider_call_id <> ''; END IF; END $`,
 
     q`create table if not exists ats_knowledge_base (
     id text primary key,
