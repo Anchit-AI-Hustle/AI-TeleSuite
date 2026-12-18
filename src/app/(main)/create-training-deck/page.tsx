@@ -15,8 +15,7 @@ import { useToast } from "@/hooks/use-toast";
 import { Product } from "@/types";
 import type { GenerateTrainingDeckInput, GenerateTrainingDeckOutput, TrainingDeckFlowKnowledgeBaseItem } from "@/types";
 import { useActivityLogger } from "@/hooks/use-activity-logger";
-import { exportTextContentToPdf } from "@/lib/pdf-utils";
-import { exportPlainTextFile } from "@/lib/export";
+
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { LoadingSpinner } from "@/components/common/loading-spinner";
 import { Alert as UiAlert, AlertDescription as UiAlertDescription, AlertTitle as UiAlertTitle } from "@/components/ui/alert";
@@ -26,6 +25,8 @@ import { Separator } from "@/components/ui/separator";
 import { format, parseISO } from 'date-fns';
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
 import { useProductContext } from "@/hooks/useProductContext";
+import { normalizeProductIdentity } from "@/lib/products/catalog";
+import { exportTrainingPdf, exportTrainingPowerPoint, exportTrainingWordDocument } from "@/lib/training-material-export";
 
 
 type DeckFormat = "PDF" | "Word Doc" | "PPT" | "Brochure";
@@ -50,6 +51,16 @@ export default function CreateTrainingDeckPage() {
   const directUploadInputRef = useRef<HTMLInputElement>(null);
   const [isViewKbItemsDialogOpen, setIsViewKbItemsDialogOpen] = useState(false);
   const [directPrompt, setDirectPrompt] = useState<string>("");
+  const productKbFiles = useMemo(() => {
+    const selectedIdentity = normalizeProductIdentity(selectedProduct || '');
+    return knowledgeBaseFiles.filter((file) =>
+      selectedIdentity && normalizeProductIdentity(file.product || '') === selectedIdentity
+    );
+  }, [knowledgeBaseFiles, selectedProduct]);
+  const selectedProductDetails = useMemo(
+    () => getProductByName(selectedProduct || ''),
+    [getProductByName, selectedProduct]
+  );
 
 
   useEffect(() => {
@@ -66,7 +77,7 @@ export default function CreateTrainingDeckPage() {
     setSelectedKbFileIds(prev =>
       prev.filter(id => {
         const file = knowledgeBaseFiles.find(f => f.id === id);
-        return file && file.product === selectedProduct;
+        return file && normalizeProductIdentity(file.product || '') === normalizeProductIdentity(selectedProduct || '');
       })
     );
   }, [selectedProduct, knowledgeBaseFiles]);
@@ -79,7 +90,7 @@ export default function CreateTrainingDeckPage() {
   const mapKbFilesToFlowItems = (items: KnowledgeFile[]): TrainingDeckFlowKnowledgeBaseItem[] => {
     return items.map(item => ({
         name: item.name,
-        textContent: item.isTextEntry ? item.textContent : undefined, 
+        textContent: item.textContent, 
         isTextEntry: !!item.isTextEntry,
         fileType: item.isTextEntry ? 'text/plain' : item.type,
     }));
@@ -88,20 +99,43 @@ export default function CreateTrainingDeckPage() {
   const mapDirectUploadsToFlowItems = async (uploads: File[]): Promise<TrainingDeckFlowKnowledgeBaseItem[]> => {
     const flowItems: TrainingDeckFlowKnowledgeBaseItem[] = [];
     for (const file of uploads) {
-        let textContent: string | undefined = undefined;
-        if (file.type.startsWith('text/') && file.size < MAX_DIRECT_UPLOAD_SIZE_TEXT) {
-            try {
-                textContent = await file.text();
-            } catch (e) {
-                console.warn(`Could not read text content for uploaded file ${file.name}`, e);
-            }
-        }
-        flowItems.push({
-            name: file.name,
-            textContent: textContent, 
-            isTextEntry: false, 
-            fileType: file.type,
-        });
+      const extension = file.name.split('.').pop()?.toLowerCase() || '';
+      let textContent: string | undefined;
+      if (file.size > MAX_DIRECT_UPLOAD_SIZE_TEXT && ['txt','csv','md','json','xml','html'].includes(extension)) {
+        throw new Error(`${file.name} is too large for direct text extraction. Keep each text source under 50 KB or add it to the Knowledge Base in smaller sections.`);
+      }
+      if (file.type.startsWith('text/') || ['txt','csv','md','json','xml','html'].includes(extension)) {
+        textContent = await file.text();
+      } else if (extension === 'docx') {
+        const JSZipModule = await import('jszip');
+        const JSZip = JSZipModule.default;
+        const archive = await JSZip.loadAsync(await file.arrayBuffer());
+        const documentXml = await archive.file('word/document.xml')?.async('text');
+        if (!documentXml) throw new Error(`Could not read the Word document body in ${file.name}.`);
+        textContent = documentXml
+          .replace(/<w:tab[^>]*\/>/g, '\\t')
+          .replace(/<\\/w:p>/g, '\\n')
+          .replace(/<[^>]+>/g, ' ')
+          .replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
+          .replace(/\\s+/g, ' ').trim();
+      } else if (['xlsx','xls'].includes(extension)) {
+        const XLSX = await import('xlsx');
+        const workbook = XLSX.read(await file.arrayBuffer(), { type: 'array' });
+        textContent = workbook.SheetNames.map((sheetName) =>
+          'SHEET: ' + sheetName + '\\n' + XLSX.utils.sheet_to_csv(workbook.Sheets[sheetName])
+        ).join('\\n\\n');
+      } else if (extension === 'pdf') {
+        throw new Error('PDF text extraction is not enabled in this build. Export the PDF text to DOCX, TXT or CSV and upload that file; the system will not pretend it has read a PDF it cannot parse.');
+      } else {
+        throw new Error(`Unsupported source format: ${file.name}. Use DOCX, XLSX, CSV, TXT, Markdown, JSON or HTML.`);
+      }
+      if (!textContent?.trim()) throw new Error(`${file.name} did not contain readable text.`);
+      flowItems.push({
+        name: file.name,
+        textContent: textContent.slice(0, MAX_DIRECT_UPLOAD_SIZE_TEXT),
+        isTextEntry: false,
+        fileType: file.type || extension,
+      });
     }
     return flowItems;
   };
@@ -159,7 +193,7 @@ export default function CreateTrainingDeckPage() {
       itemsToProcessForFlow = mapKbFilesToFlowItems(selectedKnowledgeBaseItems);
       sourceDescription = `context from ${selectedKnowledgeBaseItems.length} selected Knowledge Base item(s): ${selectedKnowledgeBaseItems.map(f=>f.name).join(', ')}`;
     } else if (actualSourceUsed === "entire_kb") {
-      const kbForProduct = knowledgeBaseFiles.filter(f => f.product === selectedProduct);
+      const kbForProduct = productKbFiles;
       if (kbForProduct.length === 0) {
         toast({ variant: "destructive", title: "KB Empty for Product", description: `Knowledge Base is empty for ${selectedProduct}. Add files/text entries via 'Knowledge Base Management'.` });
         setIsLoading(false);
@@ -328,7 +362,7 @@ export default function CreateTrainingDeckPage() {
   
   const canGenerateFromAnyContext = isClient && selectedProduct && selectedFormat && 
     ( (directPrompt.trim().length >= 10) || (directUploadFiles.length > 0) || (selectedKbFileIds.length > 0) );
-  const canGenerateFromEntireKb = isClient && selectedProduct && selectedFormat && knowledgeBaseFiles.filter(f => f.product === selectedProduct).length > 0;
+  const canGenerateFromEntireKb = isClient && selectedProduct && selectedFormat && productKbFiles.length > 0;
 
 
   return (
