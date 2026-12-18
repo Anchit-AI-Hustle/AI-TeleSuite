@@ -110,7 +110,7 @@ export async function POST(req: NextRequest) {
         body: JSON.stringify({
           input: text,
           language: languageCode,
-          voice: process.env.MAYA_TTS_DEFAULT_VOICE || 'Ahana',
+          voice: voice.split(':')[2] || process.env.MAYA_TTS_DEFAULT_VOICE || 'Ahana',
           response_format: 'wav',
           normalize: true,
         }),
