@@ -1,4 +1,4 @@
-import { NextRequest, NextResponse } from 'next/server';
+import { after, NextRequest, NextResponse } from 'next/server';
 import crypto from 'node:crypto';
 import { getCrmDb } from '@/lib/crm/db';
 import { normalizeCrmPhone } from '@/lib/crm-phone';
@@ -228,7 +228,7 @@ export async function POST(req: NextRequest) {
           callerPhone: canonicalPhone,
           agentName,
         },
-        autoScore: true,
+        autoScore: false,
         autoCreateTask: true,
       });
       queuedJobId = jobResult.jobId || null;
@@ -283,6 +283,36 @@ export async function POST(req: NextRequest) {
         where owner_id = ${String(dialer.owner_id)} and id = ${callLogId}
           and automation_job_id is null
       `;
+    }
+
+    if (recordingUrl && queuedJobId && ['queued', 'failed'].includes(intelligenceStatus)) {
+      const backgroundJobId = queuedJobId;
+      const backgroundRecording = {
+        externalFileId: externalCallId,
+        fileName: stringValue(body.fileName, body.recordingName) || `dialer_${externalCallId}.audio`,
+        audioUrl: recordingUrl,
+        callerPhone: canonicalPhone,
+        agentName,
+      };
+      after(async () => {
+        try {
+          const backgroundQ = await getCrmDb();
+          await processSingleRecordingJob({
+            q: backgroundQ,
+            ownerId: String(dialer.owner_id),
+            sourceId: null,
+            product: resolvedProduct,
+            recording: backgroundRecording,
+            autoScore: true,
+            autoCreateTask: true,
+          });
+        } catch (error) {
+          console.error('Background call scoring failed:', {
+            jobId: backgroundJobId,
+            message: error instanceof Error ? error.message : 'Unknown background scoring error',
+          });
+        }
+      });
     }
 
     return NextResponse.json({
