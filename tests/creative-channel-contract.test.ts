@@ -58,8 +58,8 @@ test('email drafts without a destination URL remain generatable but carry a revi
     subject: 'Your next step',
     preheader: 'A useful update',
     body: 'Here is the information you asked for.',
-    html: '<html><body><p>Here is the information you asked for.</p><span>Continue</span></body></html>',
-    destinationUrl: '',
+    html: '<html><body><table role="presentation"><tr><td>Here is the information you asked for.</td></tr></table></body></html>',
+    destination: '',
   } as any);
   assert.equal(review.blocking.length, 0);
   assert.ok(review.warnings.some((warning) => warning.toLowerCase().includes('destination')));
