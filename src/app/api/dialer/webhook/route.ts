@@ -72,11 +72,23 @@ export async function POST(req: NextRequest) {
 
     const rawDirection = stringValue(body.direction, body.Direction, body.callDirection, body.CallDirection).toLowerCase();
     const direction = rawDirection === 'in' || rawDirection.includes('inbound') || rawDirection.includes('incoming') ? 'inbound' : 'outbound';
-    // For outbound provider payloads, To is normally the customer and From
-    // may be the agent/virtual number. Inbound callbacks use From as customer.
-    const rawPhone = direction === 'inbound'
-      ? stringValue(body.customerPhone, body.customer_phone, body.customerNumber, body.CustomerNumber, body.From, body.from, body.phone, body.customer, body.To, body.to)
-      : stringValue(body.customerPhone, body.customer_phone, body.customerNumber, body.CustomerNumber, body.To, body.to, body.phone, body.customer, body.From, body.from);
+    const explicitCustomerPhone = stringValue(
+      body.customerPhone, body.customer_phone, body.customerNumber, body.CustomerNumber, body.phone, body.customer
+    );
+    const fromPhone = stringValue(body.From, body.from);
+    const toPhone = stringValue(body.To, body.to);
+    const fromCanonical = fromPhone ? normalizeCrmPhone(fromPhone) : '';
+    const toCanonical = toPhone ? normalizeCrmPhone(toPhone) : '';
+    const configuredCallerId = normalizeCrmPhone(stringValue(
+      dialer.caller_id, body.CallerId, body.callerId, body.virtual_number, body.virtualNumber
+    ));
+    // Providers disagree on whether From or To is the customer leg. Prefer
+    // explicit customer fields, then compare the provider's caller ID, and
+    // only then fall back to direction-specific conventions.
+    const rawPhone = explicitCustomerPhone ||
+      (configuredCallerId && fromCanonical === configuredCallerId ? toPhone : '') ||
+      (configuredCallerId && toCanonical === configuredCallerId ? fromPhone : '') ||
+      (direction === 'inbound' ? fromPhone || toPhone : toPhone || fromPhone);
     const canonicalPhone = normalizeCrmPhone(rawPhone);
     const agentName = stringValue(body.agentName, body.agent_name, body.AgentName, body.agent) || 'Dialer Agent';
     const callStatus = normaliseStatus(stringValue(body.callStatus, body.status, body.CallStatus));
