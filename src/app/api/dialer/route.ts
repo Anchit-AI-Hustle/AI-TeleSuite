@@ -190,11 +190,18 @@ const triggerDialSchema = z.object({
   dialingMode: z.enum(['manual','preview','progressive','power','predictive']).default('preview'),
 });
 
+const hangupCallSchema = z.object({
+  action: z.literal('hangup_call'),
+  externalCallId: z.string().uuid(),
+  dialerConfigId: z.string().uuid(),
+});
+
 const postSchema = z.discriminatedUnion('action', [
   createDialerSchema,
   upsertAgentSchema,
   logCallSchema,
   triggerDialSchema,
+  hangupCallSchema,
 ]);
 
 export async function POST(req: NextRequest) {
