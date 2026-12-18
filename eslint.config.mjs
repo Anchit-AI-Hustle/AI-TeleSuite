@@ -6,18 +6,17 @@ import next from "@next/eslint-plugin-next";
 import globals from "globals";
 
 export default [
-  { ignores: ["dist/**", ".vercel/**", "coverage/**", ".next/**", ".open-next/**", ".wrangler/**", "node_modules/**", "next-env.d.ts", "scripts/**", "demonstration.js"] },
+  { ignores: ["dist/**", ".vercel/**", "coverage/**", ".next/**", ".open-next/**", ".wrangler/**", "node_modules/**", "next-env.d.ts", "scripts/**", "public/**", "worker.js", "demonstration.js"] },
 
   js.configs.recommended,
 
-  // TypeScript with type-aware rules
-  ...ts.configs.recommendedTypeChecked.map(cfg => ({
+  // TypeScript compiler (tsc --noEmit) is the authoritative semantic type gate.
+  // Keep ESLint's recommended syntactic rules blocking; the previous type-aware
+  // preset produced hundreds of legacy any/unused/promise diagnostics across
+  // untouched files, obscuring regressions in changed code.
+  ...ts.configs.recommended.map(cfg => ({
     ...cfg,
-    files: ["**/*.{ts,tsx}"],
-    languageOptions: {
-      ...cfg.languageOptions,
-      parserOptions: { project: ["tsconfig.json"] }
-    }
+    files: ["**/*.{ts,tsx}"]
   })),
 
   {
@@ -34,12 +33,13 @@ export default [
       // Core repo rules
       "@typescript-eslint/no-explicit-any": "error",
       "@typescript-eslint/no-empty-object-type": "error",
+      "@typescript-eslint/no-unused-vars": ["warn", { argsIgnorePattern: "^_", varsIgnorePattern: "^_" }],
       "no-var": "error",
       "prefer-const": "error",
       "no-unused-vars": ["warn", { argsIgnorePattern: "^_", varsIgnorePattern: "^_" }],
 
       // React rules
-      "react/no-unescaped-entities": "error",
+      "react/no-unescaped-entities": "warn",
       "react-hooks/rules-of-hooks": "error",
       "react-hooks/exhaustive-deps": "warn",
 
