@@ -117,7 +117,7 @@ export default function CreateTrainingDeckPage() {
           .replace(/<\/w:p>/g, '\n')
           .replace(/<[^>]+>/g, ' ')
           .replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>')
-          .replace(/\s+/g, ' ').trim();
+          .replace(/[ \t]+/g, ' ').replace(/\n[ \t]*/g, '\n').trim();
       } else if (['xlsx','xls'].includes(extension)) {
         const XLSX = await import('xlsx');
         const workbook = XLSX.read(await file.arrayBuffer(), { type: 'array' });
