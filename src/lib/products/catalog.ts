@@ -388,47 +388,58 @@ export const DEFAULT_PRODUCTS: ProductObject[] = [
 export const DEFAULT_PRODUCT_NAMES = DEFAULT_PRODUCTS.map((p) => p.name);
 
 export function mergeWithDefaultProducts(stored: ProductObject[]): ProductObject[] {
-  const productMap = new Map(stored.map((p) => [p.name, { ...p }]));
-
-  for (const def of DEFAULT_PRODUCTS) {
-    const existing = productMap.get(def.name);
-    if (!existing) {
-      productMap.set(def.name, { ...def });
+  // Canonicalise by the stable product key, not display labels. This collapses
+  // duplicate rows caused by casing/whitespace differences while preserving
+  // the richer saved record and all default catalogue products.
+  const productMap = new Map<string, ProductObject>();
+  for (const raw of stored) {
+    const key = String(raw?.name || '').trim().toLocaleLowerCase('en-IN');
+    if (!key) continue;
+    const previous = productMap.get(key);
+    if (!previous) {
+      productMap.set(key, { ...raw, name: String(raw.name).trim() });
       continue;
     }
-    productMap.set(def.name, {
+    // Prefer the newest row's populated fields, without dropping fields that
+    // exist only on an earlier duplicate.
+    productMap.set(key, {
+      ...previous,
+      ...raw,
+      name: String(previous.name || raw.name).trim(),
+      displayName: raw.displayName || previous.displayName,
+      brandIdentity: raw.brandIdentity || previous.brandIdentity,
+      customerCohorts: raw.customerCohorts?.length ? raw.customerCohorts : previous.customerCohorts,
+      salesPlans: raw.salesPlans?.length ? raw.salesPlans : previous.salesPlans,
+      specialPlanConfigurations: raw.specialPlanConfigurations?.length ? raw.specialPlanConfigurations : previous.specialPlanConfigurations,
+      approvedBenefits: raw.approvedBenefits?.length ? raw.approvedBenefits : previous.approvedBenefits,
+      eligibleOffers: raw.eligibleOffers?.length ? raw.eligibleOffers : previous.eligibleOffers,
+      crossSellTargets: raw.crossSellTargets?.length ? raw.crossSellTargets : previous.crossSellTargets,
+    });
+  }
+
+  for (const def of DEFAULT_PRODUCTS) {
+    const key = def.name.trim().toLocaleLowerCase('en-IN');
+    const existing = productMap.get(key);
+    if (!existing) {
+      productMap.set(key, { ...def });
+      continue;
+    }
+    productMap.set(key, {
       ...def,
       ...existing,
+      name: def.name,
       displayName: existing.displayName || def.displayName,
       description: existing.description || def.description,
       vertical: existing.vertical || def.vertical,
       brandName: existing.brandName ?? def.brandName,
       brandUrl: existing.brandUrl ?? def.brandUrl,
       brandIdentity: existing.brandIdentity || def.brandIdentity,
-      customerCohorts:
-        Array.isArray(existing.customerCohorts) && existing.customerCohorts.length > 0
-          ? existing.customerCohorts
-          : [...(def.customerCohorts || GENERAL_COHORTS)],
-      salesPlans:
-        Array.isArray(existing.salesPlans) && existing.salesPlans.length > 0
-          ? existing.salesPlans
-          : [...(def.salesPlans || [])],
-      specialPlanConfigurations:
-        Array.isArray(existing.specialPlanConfigurations) && existing.specialPlanConfigurations.length > 0
-          ? existing.specialPlanConfigurations
-          : [...(def.specialPlanConfigurations || [])],
-      approvedBenefits:
-        Array.isArray(existing.approvedBenefits) && existing.approvedBenefits.length > 0
-          ? existing.approvedBenefits
-          : [...(def.approvedBenefits || [])],
-      eligibleOffers:
-        Array.isArray(existing.eligibleOffers) && existing.eligibleOffers.length > 0
-          ? existing.eligibleOffers
-          : [...(def.eligibleOffers || [])],
-      crossSellTargets:
-        Array.isArray(existing.crossSellTargets) && existing.crossSellTargets.length > 0
-          ? existing.crossSellTargets
-          : [...(def.crossSellTargets || [])],
+      customerCohorts: existing.customerCohorts?.length ? existing.customerCohorts : [...(def.customerCohorts || GENERAL_COHORTS)],
+      salesPlans: existing.salesPlans?.length ? existing.salesPlans : [...(def.salesPlans || [])],
+      specialPlanConfigurations: existing.specialPlanConfigurations?.length ? existing.specialPlanConfigurations : [...(def.specialPlanConfigurations || [])],
+      approvedBenefits: existing.approvedBenefits?.length ? existing.approvedBenefits : [...(def.approvedBenefits || [])],
+      eligibleOffers: existing.eligibleOffers?.length ? existing.eligibleOffers : [...(def.eligibleOffers || [])],
+      crossSellTargets: existing.crossSellTargets?.length ? existing.crossSellTargets : [...(def.crossSellTargets || [])],
     });
   }
 
