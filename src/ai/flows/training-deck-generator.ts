@@ -85,17 +85,25 @@ const generateTrainingDeckFlow = ai.defineFlow<GenerateTrainingDeckInput, Genera
         throw new Error("AI failed to generate training material content.");
       }
       const minimumSections = input.deckFormatHint === 'PPT' ? 8 : input.deckFormatHint === 'Brochure' ? 4 : 6;
+      const meetsQualityGate = (candidate: GenerateTrainingDeckOutput | null | undefined) => {
+        if (!candidate?.deckTitle || !Array.isArray(candidate.sections) || candidate.sections.length < minimumSections) return false;
+        const uniqueTitles = new Set(candidate.sections.map((section) => section.title.trim().toLowerCase()));
+        if (uniqueTitles.size < minimumSections) return false;
+        if (candidate.sections.some((section) => section.content.trim().length < 60)) return false;
+        if (input.deckFormatHint === 'PPT' && candidate.sections.some((section) => (section.notes || '').trim().length < 35)) return false;
+        return true;
+      };
       let acceptedOutput = output;
-      if (output.sections.length < minimumSections) {
+      if (!meetsQualityGate(output)) {
         const retryInput = {
           ...input,
-          sourceDescriptionForAi: (input.sourceDescriptionForAi || '') + '. IMPORTANT: Previous output was too short. Return at least ' + minimumSections + ' distinct, useful sections/slides, with no filler and all claims grounded in the supplied context.',
+          sourceDescriptionForAi: (input.sourceDescriptionForAi || '') + '. IMPORTANT: Previous output failed quality checks. Return at least ' + minimumSections + ' distinct, useful sections, with substantial source-grounded content and facilitator/visual notes for every PPT slide. No filler.',
         };
         const retry = await generateTrainingMaterialPrompt(retryInput);
-        if (retry.output && retry.output.sections.length >= minimumSections) acceptedOutput = retry.output;
+        if (meetsQualityGate(retry.output)) acceptedOutput = retry.output!;
       }
-      // Basic validation to ensure AI followed the schema structure.
-      if (!acceptedOutput.deckTitle || !Array.isArray(acceptedOutput.sections) || acceptedOutput.sections.length < minimumSections) {
+      // Reject thin, repetitive or note-free material rather than exporting a weak artifact.
+      if (!meetsQualityGate(acceptedOutput)) {
         console.error("AI output missing required fields (deckTitle or sections array). Input was:", JSON.stringify(input, null, 2));
         const materialType = input.deckFormatHint === "Brochure" ? "Brochure" : "Deck";
         return {
@@ -103,6 +111,7 @@ const generateTrainingDeckFlow = ai.defineFlow<GenerateTrainingDeckInput, Genera
             sections: [
             { title: "Structural Error", content: `The AI's response did not match the expected structure. It may have failed to generate a title or section details. Please try again or simplify the input context.`, notes: "AI response structure was malformed." },
             { title: "Input Context Sent", content: `Product: ${input.product}, Format: ${input.deckFormatHint}, Source: ${input.sourceDescriptionForAi || 'N/A'}` },
+            { title: "How to Retry", content: "Select the correct product, attach readable source text, and regenerate. The system requires complete sections and presenter notes for PPT output." },
             ]
         };
       }
