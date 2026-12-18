@@ -74,6 +74,9 @@ interface CallLogRow {
   call_intelligence_status?: string;
   call_intelligence_error?: string;
   automation_job_id?: string | null;
+  engagement_draft_id?: string | null;
+  engagement_draft_status?: string | null;
+  engagement_draft_error?: string | null;
   overall_score?: number | null;
   transcript?: string;
 }
@@ -718,6 +721,7 @@ export function TelecallingWorkspace() {
                       <TableHead>Status</TableHead>
                       <TableHead>Disposition</TableHead>
                       <TableHead>AI Intelligence</TableHead>
+                      <TableHead>Follow-up Draft</TableHead>
                       <TableHead>Duration</TableHead>
                       <TableHead>Notes</TableHead>
                     </TableRow>
@@ -739,6 +743,14 @@ export function TelecallingWorkspace() {
                               </Button>
                             )}
                           </div>
+                        </TableCell>
+                        <TableCell className="text-xs" title={c.engagement_draft_error || ''}>
+                          {c.engagement_draft_id ? <a href="/engagement-studio" className="text-primary underline">Review draft</a>
+                            : c.engagement_draft_status === 'generating' ? 'Generating…'
+                            : c.engagement_draft_status === 'failed' ? 'Draft failed'
+                            : c.engagement_draft_status === 'skipped_consent' ? 'Consent blocked'
+                            : c.engagement_draft_status === 'skipped_no_lead' ? 'No CRM match'
+                            : c.engagement_draft_status === 'not_needed' ? 'Not needed' : '—'}
                         </TableCell>
                         <TableCell className="text-xs">{formatTimer(c.duration_seconds)}</TableCell>
                         <TableCell className="text-xs max-w-xs truncate">{c.notes || c.call_intelligence_error || '—'}</TableCell>
