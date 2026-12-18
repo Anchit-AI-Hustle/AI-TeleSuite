@@ -19,7 +19,15 @@ This folder contains an optional self-hosted TTS service for AI TeleSuite. It is
    ./run-macos.sh
    ```
 
-3. The first run installs `mlx-audio[server]` and downloads the model weights. Keep the terminal open. The authenticated TeleSuite UI probes `http://127.0.0.1:8000/health` and exposes Maya 2 voice profiles only when the local model is responding.
+3. The first run installs MLX Audio and downloads the model weights plus the required audio codec/speaker components. Keep the terminal open. The TeleSuite UI probes `http://127.0.0.1:8000/health` and exposes Maya 2 voice profiles only when the local model is responding.
+
+If the Mac has limited unified memory, an optional third-party 8-bit MLX conversion is available. It is not the original checkpoint and has not been independently quality-validated by this project:
+
+```bash
+MAYA_TTS_MODEL_ID=theoracleguy/maya2-native-mlx-8bit ./run-macos.sh
+```
+
+The conversion reports approximately 3.1 GB of weights, excluding codec and speaker-encoder dependencies. Compare pronunciation, voice identity and stability against the original checkpoint before using it for calls.
 4. If Chrome asks for Local Network Access for AI TeleSuite, allow it only for this site. The local service binds to `127.0.0.1`, restricts CORS to the TeleSuite origin and handles the browser's private-network preflight.
 5. Test synthesis:
 
