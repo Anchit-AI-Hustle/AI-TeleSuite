@@ -18,12 +18,12 @@ export const GENERAL_COHORTS = [
 export const DEFAULT_PRODUCTS: ProductObject[] = [
   {
     name: 'ET',
-    displayName: 'ET (ET Prime)',
+    displayName: 'ET Prime',
     vertical: 'Business & Finance',
     description:
       'The Economic Times / ET Prime — Premium business news, market intelligence, stock analysis, and exclusive executive briefings.',
     brandName: 'The Economic Times',
-    brandUrl: 'https://economictimes.indiatimes.com/',
+    brandUrl: 'https://buy.indiatimes.com/ET/plans',
     brandIdentity: {
       primaryColor: '#8B1E24',
       accentColor: '#D97706',
@@ -41,17 +41,13 @@ export const DEFAULT_PRODUCTS: ProductObject[] = [
       'Corporate Executives',
       'Consented Cross-sell',
     ],
-    salesPlans: ['1-Year', '2-Years', '3-Years'],
-    specialPlanConfigurations: [
-      '1, 3 and 5 year plans',
-      '1, 3 and 7 year plans',
-      '1, 2 and 3 year plans',
-    ],
+    salesPlans: ['See current plans on the official ET Prime subscription page'],
+    specialPlanConfigurations: ['Current official offers and eligible durations are maintained on the live ET Prime subscription page; verify before quoting.'],
     approvedBenefits: [
       'Unrestricted access to ET Prime deep-dive industry & market stories',
       'Stock Reports Plus & investment screening tools',
       'Ad-lite reading experience across web and app',
-      'Exclusive ePaper & executive morning briefings',
+      'ET ePaper and Wealth Edition, with current bundle inclusions verified on the official plan page',
     ],
     eligibleOffers: [
       {
@@ -86,12 +82,12 @@ export const DEFAULT_PRODUCTS: ProductObject[] = [
   },
   {
     name: 'TOI',
-    displayName: 'TOI (TOI+)',
+    displayName: 'TOI+',
     vertical: 'News & Journalism',
     description:
       'The Times of India / TOI+ — In-depth national, global, city journalism, expert opinions, and ad-free digital reading.',
     brandName: 'The Times of India',
-    brandUrl: 'https://timesofindia.indiatimes.com/',
+    brandUrl: 'https://buy.indiatimes.com/TOI/plans',
     brandIdentity: {
       primaryColor: '#B91C1C',
       accentColor: '#1E293B',
@@ -107,12 +103,12 @@ export const DEFAULT_PRODUCTS: ProductObject[] = [
       'Students',
       'Consented Cross-sell',
     ],
-    salesPlans: ['Monthly', 'Quarterly', '1-Year'],
-    specialPlanConfigurations: ['1, 2 and 3 year plans'],
+    salesPlans: ['See current plans on the official TOI+ subscription page'],
+    specialPlanConfigurations: ['Current official offers and eligible durations are maintained on the live TOI+ subscription page; verify before quoting.'],
     approvedBenefits: [
-      'Ad-free TOI+ exclusive stories, explainers, and weekend specials',
-      'Digital ePaper access across major Indian editions',
-      'Curated daily news briefings and expert columns',
+      '300+ exclusive stories every month',
+      'Six weekly newsletters and subscriber-exclusive events',
+      'Complimentary subscriptions; higher plans may include TOI ePaper and ET Prime access',
     ],
     eligibleOffers: [
       {
