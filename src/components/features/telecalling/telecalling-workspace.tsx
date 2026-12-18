@@ -253,6 +253,7 @@ export function TelecallingWorkspace() {
           product: activeLead.lead.product,
           agentName: activeAgent,
           customerPhone: activeLead.lead.phone,
+          externalCallId: activeCallExternalId || undefined,
           direction: 'outbound',
           callStatus,
           disposition,
@@ -359,6 +360,19 @@ export function TelecallingWorkspace() {
                 onChange={(e) => setActiveAgent(e.target.value)}
                 className="h-8 w-36 text-xs"
               />
+            </div>
+            <div className="space-y-1">
+              <Label className="text-xs">Dialing Mode</Label>
+              <Select value={dialingMode} onValueChange={(value) => setDialingMode(value as typeof dialingMode)}>
+                <SelectTrigger className="h-8 w-36 text-xs"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="manual">Manual</SelectItem>
+                  <SelectItem value="preview">Preview</SelectItem>
+                  <SelectItem value="progressive">Progressive</SelectItem>
+                  <SelectItem value="power">Power</SelectItem>
+                  <SelectItem value="predictive">Predictive</SelectItem>
+                </SelectContent>
+              </Select>
             </div>
             <div className="space-y-1">
               <Label className="text-xs">Connected Dialer</Label>
