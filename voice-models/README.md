@@ -5,13 +5,37 @@ This folder contains an optional self-hosted TTS service for AI TeleSuite. It is
 ## Why this model
 
 - **Maya 2 Native**: Apache-2.0 weights and inference engine; 12 languages (Assamese, Bengali, English, Gujarati, Hindi, Kannada, Malayalam, Marathi, Odia, Punjabi, Tamil and Telugu); 20 built-in voices; streaming support in the reference engine.
-- **Runtime requirement**: the documented reference runtime targets Linux, Python 3.10–3.12 and NVIDIA CUDA 12.8. Start with one seat. The model card reports approximately 9.2 GB peak loading memory for one seat; use a 12 GB or larger NVIDIA GPU to leave headroom.
-- **Not a free cloud service**: model weights and code are available without a hosted API key, but local GPU hardware, electricity, storage and operations still cost money. The documented reference engine does not establish Apple MPS or CPU support; this Docker setup is for a Linux/NVIDIA machine.
+- **Runtime options**: on Apple Silicon (M1/M2/M3/M4), use the separate MLX Audio implementation in `server_macos.py`; it runs on the Mac's unified memory and Metal. On Linux, the reference Maya3 engine uses Python 3.10–3.12 and NVIDIA CUDA 12.8. Start with one inference seat and monitor memory.
+- **Not a free cloud service**: model weights and code are available without a hosted API key, but local hardware, electricity, storage and operations still cost money. The Mac path avoids a paid GPU API and uses the Mac itself; the Linux Docker path is for an NVIDIA machine.
 - **Voice cloning**: only use a voice belonging to a speaker who has explicitly consented to cloning and commercial telecalling. Preserve the consent record and the exact source recording/transcript. The model's reference cloning is approximate and must pass language-specific quality checks.
 
-## Run locally
+## Run locally on Apple Silicon (recommended for this Mac-based workflow)
 
-1. Use a Linux host with NVIDIA drivers compatible with CUDA 12.8, Docker Engine and the NVIDIA Container Toolkit.
+1. Confirm the Mac is Apple Silicon (M1/M2/M3/M4) and has Python 3.10+.
+2. From this directory, run:
+
+   ```bash
+   chmod +x run-macos.sh
+   ./run-macos.sh
+   ```
+
+3. The first run installs `mlx-audio[server]` and downloads the model weights. Keep the terminal open. The authenticated TeleSuite UI probes `http://127.0.0.1:8000/health` and exposes Maya 2 voice profiles only when the local model is responding.
+4. If Chrome asks for Local Network Access for AI TeleSuite, allow it only for this site. The local service binds to `127.0.0.1`, restricts CORS to the TeleSuite origin and handles the browser's private-network preflight.
+5. Test synthesis:
+
+   ```bash
+   curl --fail-with-body -sS http://127.0.0.1:8000/v1/audio/speech \
+     -H "Content-Type: application/json" \
+     -d '{"input":"नमस्ते, मैं आपकी सहायता के लिए कॉल कर रहा हूँ।","language":"hi","voice":"Ahana","response_format":"wav"}' \
+     --output sample-hi.wav
+   open sample-hi.wav
+   ```
+
+The Mac service is local-only and has no public listener. Do not change its host binding to `0.0.0.0` or expose it on the internet. It uses the Mac's own compute, so no paid API or cloud GPU is required. First-time model download and local hardware resources are still required.
+
+## Run on a Linux/NVIDIA host
+
+1. Use Linux with NVIDIA drivers compatible with CUDA 12.8, Docker Engine and the NVIDIA Container Toolkit.
 2. Copy `.env.example` to `.env` and set a long random `MAYA_TTS_API_KEY`.
 3. Start the service:
 
@@ -20,23 +44,9 @@ This folder contains an optional self-hosted TTS service for AI TeleSuite. It is
    docker compose logs -f maya2-native
    ```
 
-4. Check health locally:
+4. Check health at `http://127.0.0.1:8080/health` and test synthesis with the authenticated `/v1/audio/speech` endpoint.
 
-   ```bash
-   curl http://127.0.0.1:8080/health
-   ```
-
-5. Test synthesis locally:
-
-   ```bash
-   curl --fail-with-body -sS http://127.0.0.1:8080/v1/audio/speech \
-     -H "Authorization: Bearer $MAYA_TTS_API_KEY" \
-     -H "Content-Type: application/json" \
-     -d '{"input":"नमस्ते, मैं आपकी सहायता के लिए कॉल कर रहा हूँ।","language":"hi","voice":"Ahana","response_format":"wav"}' \
-     --output sample-hi.wav
-   ```
-
-The service binds only to loopback on the host by default. Do not expose port 8080 publicly. If TeleSuite is hosted remotely, connect it through a private authenticated tunnel or a reverse proxy with TLS and access controls. The API key is an additional control, not a substitute for network isolation.
+The Linux service binds only to loopback on the host by default. Do not expose port 8080 publicly. If TeleSuite is hosted remotely, connect it through a private authenticated tunnel or a reverse proxy with TLS and access controls. The API key is an additional control, not a substitute for network isolation.
 
 ## Connect AI TeleSuite
 
@@ -47,7 +57,7 @@ Set these server-side environment variables only after the local service is heal
 - `MAYA_TTS_API_KEY=<same secret as the local service>`
 - Optional: `MAYA_TTS_DEFAULT_VOICE=Ahana`
 
-The UI will then expose Maya 2 Native language profiles. The app will not silently switch a selected Maya voice to Google or browser speech if this provider fails. The same endpoint supports full WAV synthesis and an authenticated PCM stream proxy at `/api/tts/stream`; the current agent playback path still uses completed WAV synthesis, so the streaming route is available for the next real-time playback integration but is not yet the active playback path.
+The UI will then expose Maya 2 Native language profiles. The app will not silently switch a selected Maya voice to Google or browser speech if this provider fails. On Apple Silicon, the agent UI calls the local MLX service directly and uses its selected language/voice pair. The server-side authenticated PCM stream proxy is also available for a private Linux/NVIDIA model host; the current agent playback path uses completed WAV synthesis, so PCM streaming is not yet the active playback path.
 
 
 ## What to learn from Gnani — without copying its proprietary model
