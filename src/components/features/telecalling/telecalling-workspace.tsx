@@ -38,6 +38,10 @@ import {
   Sparkles,
 } from 'lucide-react';
 import type { CrmLeadRecord, LeadPriorityResult } from '@/lib/crm/intelligence';
+import { resolveCanonicalProductName } from '@/lib/products/catalog';
+import { buildTeamCoachingGuide } from '@/lib/crm/team-coaching';
+import { LiveAgentAssistPanel } from './live-agent-assist-panel';
+import { OffersSchemesManager } from './offers-schemes-manager';
 
 interface DialerConfig {
   id: string;
@@ -116,7 +120,8 @@ const DISPOSITIONS = [
 ];
 
 export function TelecallingWorkspace() {
-  const { selectedProduct } = useProductContext();
+  const { selectedProduct, getProductByName } = useProductContext();
+  const activeProductObj = selectedProduct ? getProductByName(selectedProduct) : undefined;
   const { toast } = useToast();
 
   const [dialers, setDialers] = useState<DialerConfig[]>([]);
@@ -205,8 +210,12 @@ export function TelecallingWorkspace() {
   }, [inCall]);
 
   const filteredQueue = queue.filter(
-    (q) => !selectedProduct || q.lead.product === selectedProduct
+    (q) =>
+      !selectedProduct ||
+      selectedProduct === 'General' ||
+      resolveCanonicalProductName(q.lead.product) === resolveCanonicalProductName(selectedProduct)
   );
+  const coachingCards = buildTeamCoachingGuide(leaderboard);
 
   const handleClickToCall = async (item: PrioritizedQueueItem) => {
     setActiveLead(item);
@@ -483,14 +492,43 @@ export function TelecallingWorkspace() {
         </div>
 
         <Tabs defaultValue="queue" className="space-y-4">
-          <TabsList>
-            <TabsTrigger value="queue">Smart Dial Queue & Console</TabsTrigger>
-            <TabsTrigger value="agents">Agent-Wise Syncup & Analytics</TabsTrigger>
+          <TabsList className="flex-wrap h-auto">
+            <TabsTrigger value="queue">Smart Dial Queue & Live AI Copilot</TabsTrigger>
+            <TabsTrigger value="offers">Verified Offers & Schemes (B2B/B2C)</TabsTrigger>
+            <TabsTrigger value="agents">Agent Syncup & AI Coaching Guide</TabsTrigger>
             <TabsTrigger value="logs">Call History ({callLogs.length})</TabsTrigger>
             <TabsTrigger value="setup">Dialer & Roster Setup</TabsTrigger>
           </TabsList>
 
-          <TabsContent value="queue" className="grid gap-6 lg:grid-cols-5">
+          <TabsContent value="queue" className="space-y-6">
+            <LiveAgentAssistPanel
+              product={activeLead?.lead.product || selectedProduct || 'ET'}
+              productDisplayName={
+                getProductByName(activeLead?.lead.product || selectedProduct || 'ET')
+                  ?.displayName ||
+                activeProductObj?.displayName ||
+                'ET (ET Prime)'
+              }
+              customerName={activeLead?.lead.name}
+              customerCohort={
+                typeof activeLead?.lead.details?.cohort === 'string'
+                  ? activeLead.lead.details.cohort
+                  : undefined
+              }
+              companyName={
+                typeof activeLead?.lead.details?.company === 'string'
+                  ? activeLead.lead.details.company
+                  : undefined
+              }
+              onApplyWrapUp={({ disposition: suggestedDisp, notes: suggestedNotes }) => {
+                if (DISPOSITIONS.includes(suggestedDisp)) {
+                  setDisposition(suggestedDisp);
+                }
+                setNotes(suggestedNotes);
+              }}
+            />
+
+            <div className="grid gap-6 lg:grid-cols-5">
             <Card className="lg:col-span-3">
               <CardHeader>
                 <CardTitle>Prioritized Call Queue ({filteredQueue.length})</CardTitle>
@@ -651,9 +689,14 @@ export function TelecallingWorkspace() {
                 )}
               </CardContent>
             </Card>
+            </div>
           </TabsContent>
 
-          <TabsContent value="agents">
+          <TabsContent value="offers">
+            <OffersSchemesManager />
+          </TabsContent>
+
+          <TabsContent value="agents" className="space-y-6">
             <Card>
               <CardHeader>
                 <CardTitle className="flex items-center gap-2">
@@ -702,6 +745,57 @@ export function TelecallingWorkspace() {
                     )}
                   </TableBody>
                 </Table>
+              </CardContent>
+            </Card>
+
+            <Card>
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2">
+                  <Sparkles className="h-5 w-5 text-primary" /> AI Calling Team Efficiency & Coaching Guide
+                </CardTitle>
+                <CardDescription>
+                  Automated agent-level diagnostics and script/rebuttal improvement actions computed from dialer connectivity, handle duration, conversions, and AI QA scores.
+                </CardDescription>
+              </CardHeader>
+              <CardContent className="grid gap-4 md:grid-cols-2">
+                {coachingCards.length === 0 ? (
+                  <p className="text-sm text-muted-foreground col-span-2">
+                    Log dialer calls or ingest scored recordings to generate individualized agent efficiency coaching cards.
+                  </p>
+                ) : (
+                  coachingCards.map((card) => (
+                    <div key={card.agentName} className="rounded-lg border p-4 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="font-semibold text-sm">{card.agentName}</span>
+                        <div className="flex items-center gap-1.5">
+                          <Badge variant="outline" className="text-[11px]">
+                            Conv: {card.conversionRatePct}%
+                          </Badge>
+                          <Badge
+                            variant={
+                              card.efficiencyTier === 'Top Performer'
+                                ? 'default'
+                                : card.efficiencyTier === 'Needs Coaching'
+                                  ? 'destructive'
+                                  : 'secondary'
+                            }
+                            className="text-[11px]"
+                          >
+                            {card.efficiencyTier}
+                          </Badge>
+                        </div>
+                      </div>
+                      <p className="text-xs font-medium text-primary">
+                        Primary Focus: {card.primaryFocus}
+                      </p>
+                      <ul className="list-disc pl-4 space-y-1 text-xs text-muted-foreground">
+                        {card.actionableSuggestions.map((s, idx) => (
+                          <li key={idx}>{s}</li>
+                        ))}
+                      </ul>
+                    </div>
+                  ))
+                )}
               </CardContent>
             </Card>
           </TabsContent>

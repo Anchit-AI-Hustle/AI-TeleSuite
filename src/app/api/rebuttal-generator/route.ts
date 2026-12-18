@@ -2,6 +2,9 @@ import { NextRequest, NextResponse } from 'next/server';
 import { GoogleGenerativeAI } from '@google/generative-ai';
 import { AI_MODELS } from '@/ai/config/models';
 import { requireAuthSession } from '@/lib/auth/require-auth';
+import { retrieveServerRagContext } from '@/lib/knowledge-base/server-rag';
+import { loadVerifiedOffersContext } from '@/lib/crm/offers-server';
+import { resolveCanonicalProductName } from '@/lib/products/catalog';
 import type { GenerateRebuttalInput, GenerateRebuttalOutput } from '@/types';
 
 export const maxDuration = 300; // 5 minutes max
@@ -56,6 +59,32 @@ export async function POST(request: NextRequest) {
         { error: 'Customer objection is required' },
         { status: 400 }
       );
+    }
+
+    body.product = resolveCanonicalProductName(body.product);
+    const [serverRag, offersCtx] = await Promise.all([
+      retrieveServerRagContext({
+        userId: auth.auth.userId,
+        product: body.product,
+        query: body.objection,
+        maxChars: 8000,
+      }).catch(() => ''),
+      loadVerifiedOffersContext({
+        userId: auth.auth.userId,
+        product: body.product,
+      }).catch(() => ({ approvedOffers: [], promptBlock: '' })),
+    ]);
+    const mergedKb = [
+      offersCtx.promptBlock ? `[VERIFIED ACTIVE OFFERS & SCHEMES]\n${offersCtx.promptBlock}` : '',
+      serverRag,
+      body.knowledgeBaseContext && !body.knowledgeBaseContext.startsWith('No ')
+        ? body.knowledgeBaseContext
+        : '',
+    ]
+      .filter(Boolean)
+      .join('\n\n');
+    if (mergedKb) {
+      body.knowledgeBaseContext = mergedKb;
     }
 
     console.log('🔄 Processing rebuttal generation...');

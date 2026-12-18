@@ -1,7 +1,7 @@
 import {NextRequest,NextResponse} from 'next/server';
 import {neon} from '@neondatabase/serverless';
 import {databaseUrl} from '@/lib/auth/users';
-import {SESSION_COOKIE,sessionSecret,verifySessionToken} from '@/lib/auth/session';
+import { authorizedUserId } from '@/lib/auth/require-auth';
 import {PRODUCT_SOURCES,LIVE_KB_PREFIX,LIVE_KB_TTL} from '@/lib/product-sources';
 export const runtime='nodejs';
 export const dynamic='force-dynamic';
@@ -19,7 +19,7 @@ async function retrieve(url:string){
 }
 export async function GET(req:NextRequest){
 
- const owner=await verifySessionToken(req.cookies.get(SESSION_COOKIE)?.value,sessionSecret());if(!owner)return reply({error:'Sign in required'},401);
+ const owner=await authorizedUserId(req, 'agent');if(!owner)return reply({error:'Sign in required'},401);
  const url=databaseUrl();if(!url)return reply({error:'Database unavailable'},503);
  const requested=req.nextUrl.searchParams.get('product');
  const products=requested?Object.keys(PRODUCT_SOURCES).filter(p=>p===requested):Object.keys(PRODUCT_SOURCES);

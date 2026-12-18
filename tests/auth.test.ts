@@ -110,3 +110,17 @@ test('an expired session is not a session', async () => {
 test('createSessionToken refuses anything that is not a uuid', async () => {
   await assert.rejects(() => createSessionToken(SECRET, 'owner'), /uuid/);
 });
+
+
+import { roleCanAccess } from '../src/lib/auth/access-control.ts';
+
+test('server-side role matrix denies privilege escalation and keeps QA read-only', () => {
+  assert.equal(roleCanAccess('agent', 'admin'), false);
+  assert.equal(roleCanAccess('agent', 'manager'), false);
+  assert.equal(roleCanAccess('agent', 'agent'), true);
+  assert.equal(roleCanAccess('qa', 'agent'), false);
+  assert.equal(roleCanAccess('qa', 'qa'), true);
+  assert.equal(roleCanAccess('readonly', 'agent'), false);
+  assert.equal(roleCanAccess('manager', 'agent'), true);
+  assert.equal(roleCanAccess('admin', 'admin'), true);
+});

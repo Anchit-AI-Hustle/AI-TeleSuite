@@ -15,13 +15,14 @@ test('legacy product IDs and display labels collapse to one canonical Times Mara
   assert.ok(matches[0].approvedBenefits?.includes('Finisher medal'));
 });
 
-test('known product aliases map to one stable identity', () => {
+test('known product aliases map to the canonical commercial product identity', () => {
   assert.equal(productIdentityKey({ name: 'ET Prime', displayName: 'ET (ET Prime)' }), 'et');
   assert.equal(normalizeProductIdentity('ET (ET Prime)'), 'et');
   assert.equal(productIdentityKey({ name: 'TOI+', displayName: 'TOI (TOI+)' }), 'toi');
   assert.equal(normalizeProductIdentity('TOI (TOI+)'), 'toi');
   assert.equal(productIdentityKey({ name: 'Times Health+', displayName: 'Times Health+' }), 'timeshealth');
-  assert.equal(productIdentityKey({ name: 'Yoga by TimesHealth+', displayName: 'Yoga by TimesHealth+' }), 'timeshealthyoga');
+  assert.equal(productIdentityKey({ name: 'Yoga by TimesHealth+', displayName: 'Yoga by TimesHealth+' }), 'timeshealth');
+  assert.equal(normalizeProductIdentity('Times Health Yoga'), 'timeshealth');
 });
 
 test('custom products with equivalent normalized display names do not appear twice', () => {

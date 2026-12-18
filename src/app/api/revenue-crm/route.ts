@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { neon } from '@neondatabase/serverless';
-import { SESSION_COOKIE, sessionSecret, verifySessionToken } from '@/lib/auth/session';
+import { authorizedUserId } from '@/lib/auth/require-auth';
 import { databaseUrl } from '@/lib/auth/users';
 import { z } from 'zod';
 import { normalizeCrmPhone } from '@/lib/crm-phone';
@@ -72,7 +72,7 @@ const lead = z
   .strict();
 
 async function access(req: NextRequest) {
-  return verifySessionToken(req.cookies.get(SESSION_COOKIE)?.value, sessionSecret());
+  return authorizedUserId(req, 'agent');
 }
 
 async function db() {

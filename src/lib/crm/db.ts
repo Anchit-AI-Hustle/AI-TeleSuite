@@ -414,6 +414,45 @@ async function initializeCrmDb(url: string): Promise<NeonQueryFn> {
     created_at timestamptz not null default now()
   )`,
 
+    q`create table if not exists ats_product_offers (
+    id uuid primary key default gen_random_uuid(),
+    owner_id uuid not null,
+    product text not null,
+    code text not null,
+    title text not null,
+    segment text not null default 'B2C',
+    plan_tier text not null default '',
+    discount_summary text not null default '',
+    cohort_eligibility jsonb not null default '[]'::jsonb,
+    b2b_min_seats integer,
+    b2b_max_seats integer,
+    valid_from date,
+    valid_to date,
+    checkout_url text not null default '',
+    script_talking_point text not null default '',
+    terms text not null default '',
+    active boolean not null default true,
+    created_at timestamptz not null default now(),
+    updated_at timestamptz not null default now(),
+    unique(owner_id, product, code)
+  )`,
+
+    q`create table if not exists ats_crm_cases (
+    id uuid primary key default gen_random_uuid(),
+    owner_id uuid not null,
+    lead_id uuid not null,
+    product text not null,
+    subject text not null,
+    description text not null default '',
+    severity text not null default 'medium',
+    status text not null default 'open',
+    assigned_agent text not null default '',
+    resolution_notes text not null default '',
+    sla_due_at timestamptz,
+    created_at timestamptz not null default now(),
+    updated_at timestamptz not null default now()
+  )`,
+
     q`create table if not exists ats_crm_db_links (
     id uuid primary key default gen_random_uuid(),
     owner_id uuid not null,
@@ -453,13 +492,15 @@ async function initializeCrmDb(url: string): Promise<NeonQueryFn> {
     applied_at timestamptz not null default now()
   )`,
 
-    q`insert into schema_migrations (version) values ('0001_crm_dialer_kb_schema'), ('0002_activity_logs_and_rbac'), ('0003_campaigns_and_comm_ledger'), ('0004_crm_db_links'), ('0005_engagement_ledger_compatibility'), ('0006_engagement_drafts'), ('0007_engagement_cross_sell_context'), ('0008_engagement_primary_display_name'), ('0009_engagement_approval_idempotency'), ('0010_persistent_call_recordings') on conflict (version) do nothing`,
+    q`insert into schema_migrations (version) values ('0001_crm_dialer_kb_schema'), ('0002_activity_logs_and_rbac'), ('0003_campaigns_and_comm_ledger'), ('0004_crm_db_links'), ('0005_engagement_ledger_compatibility'), ('0006_engagement_drafts'), ('0007_engagement_cross_sell_context'), ('0008_engagement_primary_display_name'), ('0009_engagement_approval_idempotency'), ('0010_persistent_call_recordings'), ('0011_offers_and_cases') on conflict (version) do nothing`,
 
     q`create index if not exists ats_crm_leads_owner_updated_idx on ats_crm_leads(owner_id, updated_at desc)`,
     q`create index if not exists ats_crm_events_owner_lead_created_idx on ats_crm_events(owner_id, lead_id, created_at desc)`,
     q`create index if not exists ats_crm_tasks_owner_created_idx on ats_crm_tasks(owner_id, created_at desc)`,
     q`create index if not exists ats_automation_jobs_owner_created_idx on ats_automation_jobs(owner_id, created_at desc)`,
     q`create index if not exists ats_engagement_drafts_owner_created_idx on ats_engagement_drafts(owner_id, created_at desc)`,
+    q`create index if not exists ats_crm_cases_owner_lead_idx on ats_crm_cases(owner_id, lead_id, status)`,
+    q`create index if not exists ats_product_offers_owner_product_active_idx on ats_product_offers(owner_id, product, active)`,
   ]);
   return q;
 }

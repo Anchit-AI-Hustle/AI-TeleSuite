@@ -55,16 +55,22 @@ export function CallScoringForm({
     disabled = false,
     disabledReason,
 }: CallScoringFormProps) {
-  const { availableProducts } = useProductContext();
+  const { availableProducts, selectedProduct } = useProductContext();
   const audioFileInputRef = React.useRef<HTMLInputElement>(null);
 
   const form = useForm<CallScoringFormValues>({
     resolver: zodResolver(CallScoringFormSchema),
     defaultValues: {
       agentName: "",
-      product: "",
+      product: selectedProduct || "",
     },
   });
+
+  React.useEffect(() => {
+    if (selectedProduct && !form.getValues("product")) {
+      form.setValue("product", selectedProduct, { shouldValidate: false });
+    }
+  }, [selectedProduct, form]);
 
   const handleSubmit = (data: CallScoringFormValues) => {
     if (disabled) return;

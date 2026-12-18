@@ -345,6 +345,8 @@ export default function VoiceSupportAgentPage() {
   };
 
   const playAudioSafely = useCallback((audioEl: HTMLAudioElement, onError: (err: unknown) => void) => {
+    audioEl.preservesPitch = true;
+    audioEl.playbackRate = 0.92;
     void audioEl.play().catch((err: unknown) => {
       if (shouldIgnorePlaybackError(err)) {
         return;

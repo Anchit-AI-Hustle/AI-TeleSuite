@@ -1,13 +1,10 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getCrmDb } from '@/lib/crm/db';
-import { SESSION_COOKIE, sessionSecret, verifySessionToken } from '@/lib/auth/session';
+import { authorizedUserId } from '@/lib/auth/require-auth';
 import type { KnowledgeFile } from '@/types';
 
 async function requireUserId(req: NextRequest): Promise<string | null> {
-  const token = req.cookies.get(SESSION_COOKIE)?.value;
-  if (!token) return null;
-  const session = await verifySessionToken(token, sessionSecret());
-  return session || null;
+  return authorizedUserId(req, 'agent');
 }
 
 export async function GET(req: NextRequest) {

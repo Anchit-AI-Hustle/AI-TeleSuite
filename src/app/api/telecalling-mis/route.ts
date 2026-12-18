@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getCrmDb } from '@/lib/crm/db';
-import { SESSION_COOKIE, sessionSecret, verifySessionToken } from '@/lib/auth/session';
+import { authorizedUserId } from '@/lib/auth/require-auth';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -15,7 +15,7 @@ function sanitizeDbError(err: unknown): string {
 }
 
 export async function GET(req: NextRequest) {
-  const owner = await verifySessionToken(req.cookies.get(SESSION_COOKIE)?.value, sessionSecret());
+  const owner = await authorizedUserId(req, 'agent');
   if (!owner) return reply({ error: 'Sign in required' }, 401);
 
   const product = req.nextUrl.searchParams.get('product') || null;

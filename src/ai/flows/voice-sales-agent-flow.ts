@@ -4,6 +4,7 @@ import { SchemaType, type ResponseSchema } from '@google/generative-ai';
 import { ai } from '@/ai/genkit';
 import { AI_MODELS } from '@/ai/config/models';
 import { romanizeToEnglishScript } from '@/lib/romanize';
+import { selectRagContextFromString } from '@/lib/knowledge-base/rag';
 import { getVoiceLanguage, getVoiceLanguageName } from '@/lib/voice-profile';
 import { buildVoiceSalesOpeningPair } from '@/lib/voice-sales-opening';
 import { VoiceSalesAgentFlowInputSchema, VoiceSalesAgentFlowOutputSchema } from '@/types';
@@ -92,10 +93,10 @@ Return a single JSON object with EXACTLY these 3 keys:
   "romanizedResponse": "Same reply written strictly in English Roman script (A-Z)"
 }`;
 
-const compactKbContext = (kb: string, maxChars: number): string => {
+const compactKbContext = (kb: string, query: string, maxChars: number): string => {
   if (!kb) return 'No specific knowledge base content found.';
   if (kb.length <= maxChars) return kb;
-  return kb.slice(0, maxChars) + '\n... [truncated for voice latency]';
+  return selectRagContextFromString(kb, query, maxChars);
 };
 
 const serializeRecentHistory = (turns: ConversationTurn[], limit = 6): string => {
@@ -128,7 +129,7 @@ async function generateVoiceTurn(prompt: string): Promise<z.infer<typeof Unified
         model,
         prompt,
         output: { schema: UnifiedVoiceTurnSchema, format: 'json', responseSchema: modelResponseSchema },
-        config: { temperature: 0.25, timeoutMs: 8500 },
+        config: { temperature: 0.25, timeoutMs: 12000 },
       });
       return output;
     } catch (error) {
@@ -201,7 +202,7 @@ const runVoiceSalesAgentTurnFlow = ai.defineFlow(
           .replace('{{specialPlan}}', flowInput.specialPlanConfigurations || 'None selected')
           .replace('{{offer}}', flowInput.offer || 'None supplied')
           .replace('{{{pitchSummary}}}', summarizePitch(response.generatedPitch))
-          .replace('{{{knowledgeBaseContext}}}', compactKbContext(knowledgeBaseContext, 8000))
+          .replace('{{{knowledgeBaseContext}}}', compactKbContext(knowledgeBaseContext, currentUserInputText.trim(), 8000))
           .replace('{{{conversationHistory}}}', serializeRecentHistory(response.conversationTurns, 6))
           .replace('{{{lastUserResponse}}}', currentUserInputText.trim());
 

@@ -18,6 +18,8 @@
 import { neon } from '@neondatabase/serverless';
 import { hashPin, verifyPin, type PinHash } from './pin';
 
+export type AuthRole = 'admin' | 'manager' | 'agent' | 'qa' | 'readonly';
+
 export type User = {
   id: string;
   phone: string;
@@ -61,6 +63,7 @@ export function ensureSchema(): Promise<void> {
       // One account per number, and the uniqueness is the database's job, not
       // the route handler's: two sign-ups racing on the same number must not
       // both succeed.
+      await q`alter table auth_users add column if not exists role text not null default 'agent'`;
       await q`create unique index if not exists auth_users_phone_key on auth_users (phone)`;
     })().catch((e) => {
       // Do not cache a failure, or one cold start with the database asleep
@@ -96,6 +99,18 @@ export async function findByPhone(e164: string): Promise<UserRow | null> {
     from auth_users where phone = ${e164} limit 1
   `) as Record<string, unknown>[];
   return rows.length ? toRow(rows[0]) : null;
+}
+
+export async function findRoleById(id: string): Promise<AuthRole | null> {
+  if (!/^[0-9a-f-]{36}$/i.test(id)) return null;
+  await ensureSchema();
+  const q = sql();
+  const rows = (await q`select role from auth_users where id=${id} limit 1`) as Record<string, unknown>[];
+  if (!rows.length) return null;
+  const role = String(rows[0].role || 'agent').toLowerCase();
+  return role === 'admin' || role === 'manager' || role === 'agent' || role === 'qa' || role === 'readonly'
+    ? role
+    : 'agent';
 }
 
 export async function findById(id: string): Promise<User | null> {
