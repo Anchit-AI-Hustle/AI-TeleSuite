@@ -307,25 +307,22 @@ export async function POST(req: NextRequest) {
         const apiKey = process.env.EXOTEL_API_KEY || '';
         const apiToken = process.env.EXOTEL_API_TOKEN || '';
         const callerId = String(dialer?.caller_id || process.env.EXOTEL_CALLER_ID || '');
-        const flowUrl = process.env.EXOTEL_FLOW_URL || '';
+        const configuredAgentRows = await q`
+          select agent_phone from ats_agent_roster
+          where owner_id=${owner} and agent_name=${d.agentName}
+          limit 1
+        `;
+        const agentPhone = normalizeCrmPhone(String(configuredAgentRows[0]?.agent_phone || process.env.EXOTEL_AGENT_PHONE || ''));
         const host = (process.env.EXOTEL_API_HOST || 'api.in.exotel.com').toLowerCase();
-        if (!accountSid || !apiKey || !apiToken || !callerId || !flowUrl) {
+        if (!accountSid || !apiKey || !apiToken || !callerId || !agentPhone) {
           return reply({
             error: 'Exotel is selected but its server-side credentials, caller ID or App Bazaar Flow URL are not configured.',
-            required: ['EXOTEL_ACCOUNT_SID', 'EXOTEL_API_KEY', 'EXOTEL_API_TOKEN', 'EXOTEL_CALLER_ID or dialer caller ID', 'EXOTEL_FLOW_URL'],
+            required: ['EXOTEL_ACCOUNT_SID', 'EXOTEL_API_KEY', 'EXOTEL_API_TOKEN', 'EXOTEL_CALLER_ID or dialer caller ID', 'Agent Roster agent phone or EXOTEL_AGENT_PHONE'],
           }, 503);
         }
         if (!['api.in.exotel.com', 'api.exotel.com'].includes(host)) {
           return reply({ error: 'EXOTEL_API_HOST must be api.in.exotel.com or api.exotel.com.' }, 400);
         }
-        let flow: URL;
-        try {
-          flow = new URL(flowUrl);
-          if (!['https:', 'http:'].includes(flow.protocol) || flow.hostname.toLowerCase() !== 'my.exotel.com' || flow.username || flow.password) throw new Error('unsafe flow URL');
-        } catch {
-          return reply({ error: 'EXOTEL_FLOW_URL must be a valid my.exotel.com App Bazaar Flow URL.' }, 400);
-        }
-
         const callLogId = await saveAttempt('ringing', 'Exotel request initiated', 'Waiting for Exotel call acceptance and status callbacks.');
         try {
           let webhookSecret = String(dialer?.webhook_secret || '');
@@ -341,14 +338,13 @@ export async function POST(req: NextRequest) {
           callback.searchParams.set('dialerId', String(d.dialerConfigId));
           callback.searchParams.set('callToken', callToken);
           const form = new URLSearchParams();
-          form.set('From', d.customerPhone);
+          form.set('From', agentPhone);
+          form.set('To', d.customerPhone);
           form.set('CallerId', callerId);
-          form.set('Url', flow.toString());
           form.set('Record', 'true');
           form.set('RecordingChannels', 'dual');
           form.set('TimeLimit', '14400');
           form.set('StatusCallback', callback.toString());
-          form.append('StatusCallbackEvents[]', 'ringing');
           form.append('StatusCallbackEvents[]', 'answered');
           form.append('StatusCallbackEvents[]', 'terminal');
           form.set('CustomField', JSON.stringify({ c: externalCallId, l: d.leadId }));
