@@ -106,7 +106,7 @@ const generateTrainingDeckFlow = ai.defineFlow<GenerateTrainingDeckInput, Genera
             ]
         };
       }
-      return output;
+      return acceptedOutput;
     } catch (err) {
       const error = err as Error;
       console.error("Error in generateTrainingDeckFlow:", error);
