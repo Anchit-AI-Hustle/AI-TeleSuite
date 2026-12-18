@@ -483,7 +483,7 @@ export async function POST(req: NextRequest) {
           }
           const providerCallId = responseData.Call.Sid;
           const providerStatus = String(responseData.Call.Status || 'queued').toLowerCase();
-          const callStatus = providerStatus === 'in-progress' ? 'connected'
+          const callStatus = providerStatus === 'in-progress' ? 'ringing'
             : ['completed', 'failed', 'busy'].includes(providerStatus) ? providerStatus
             : providerStatus === 'no-answer' ? 'missed' : 'ringing';
           await q`
