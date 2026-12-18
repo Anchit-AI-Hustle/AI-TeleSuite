@@ -747,14 +747,21 @@ export function TelecallingWorkspace() {
                         <SelectItem value="custom_rest">Custom REST / Webhook</SelectItem>
                       </SelectContent>
                     </Select>
+                    <p className="text-[10px] leading-tight text-muted-foreground">
+                      Exotel has a native server-side adapter. Other listed providers currently use the allow-listed Custom REST adapter contract.
+                    </p>
                   </div>
                   <div className="space-y-1">
                     <Label>Click-to-Call API Endpoint URL</Label>
                     <Input
                       value={apiEndpoint}
                       onChange={(e) => setApiEndpoint(e.target.value)}
-                      placeholder="https://..."
+                      placeholder={provider === 'exotel' ? 'Leave blank for native Exotel adapter' : 'https://...'}
+                      disabled={provider === 'exotel'}
                     />
+                    <p className="text-[10px] leading-tight text-muted-foreground">
+                      {provider === 'exotel' ? 'Configure EXOTEL_* credentials and EXOTEL_FLOW_URL as server secrets.' : 'Custom endpoint must use HTTPS and its hostname must be allow-listed in DIALER_ALLOWED_HOSTS.'}
+                    </p>
                   </div>
                   <div className="space-y-1">
                     <Label>Caller ID / DID</Label>
