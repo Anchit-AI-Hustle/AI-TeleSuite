@@ -26,13 +26,13 @@ Contextual Information Provided (KnowledgeBase Items/Direct Prompt/Uploaded File
 {{#if knowledgeBaseItems.length}}
 {{#each knowledgeBaseItems}}
 - Item Name: {{name}} (Type: {{#if isTextEntry}}Text Entry/Direct Prompt{{else}}{{fileType}}{{/if}})
-  {{#if textContent}}Content (excerpt if long): {{{textContent}}}{{else}}(File content not directly viewable, rely on name, type, and overall user prompt for context){{/if}}
+  {{#if textContent}}Extracted source text: {{{textContent}}}{{else}}(The binary file has not been parsed. Do not infer its contents from its filename or type. State that readable source text is required.){{/if}}
 {{/each}}
 {{else}}
-(No specific contextual items provided. If so, generate a generic welcome/overview for {{{product}}} or a placeholder training structure.)
+(No readable source items were provided. Do not invent product facts. Return a concise source-insufficiency response and list the material needed.)
 {{/if}}
 {{#if generateFromAllKb}}
-(The user has indicated to use the entire knowledge base for product '{{{product}}}', represented by the items above if populated, otherwise assume general knowledge about {{{product}}} for a basic structure.)
+(The user asked to use the product knowledge base. Use only the extracted text included above; if it is incomplete, identify the missing content rather than filling gaps with assumptions.)
 {{/if}}
 
 Your Task:
