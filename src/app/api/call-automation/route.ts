@@ -132,7 +132,7 @@ export async function processSingleRecordingJob(params: {
     params;
 
   // Deduplicate by external_file_id. Failed jobs are retried in place when
-  // a provider resends the recording or an operator requests a retry.
+  // a provider resends the recording, a queued job is picked up, or an operator retries.
   let retryJobId: string | null = null;
   if (recording.externalFileId) {
     const existing = await q`
@@ -144,7 +144,7 @@ export async function processSingleRecordingJob(params: {
     `;
     if (existing.length > 0) {
       const job = existing[0];
-      if (String(job.status) === 'failed' && autoScore) {
+      if (['failed', 'queued'].includes(String(job.status)) && autoScore) {
         retryJobId = String(job.id);
         await q`
           update ats_automation_jobs set
