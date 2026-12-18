@@ -182,6 +182,22 @@ async function initializeCrmDb(url: string): Promise<NeonQueryFn> {
     created_at timestamptz not null default now(),
     completed_at timestamptz
   )`,
+    // Compatibility columns for older 0001 dialer/automation tables. The app
+    // has deployed directly from source over several schema generations, so
+    // CREATE TABLE IF NOT EXISTS alone is not enough to guarantee the columns
+    // consumed by current call ingestion and scoring code.
+    q`alter table ats_automation_jobs add column if not exists audio_url text not null default ''`,
+    q`alter table ats_automation_jobs add column if not exists caller_phone text not null default ''`,
+    q`alter table ats_automation_jobs add column if not exists matched_lead_id uuid`,
+    q`alter table ats_automation_jobs add column if not exists overall_score numeric(4,2)`,
+    q`alter table ats_automation_jobs add column if not exists call_categorisation text not null default ''`,
+    q`alter table ats_automation_jobs add column if not exists disposition text not null default ''`,
+    q`alter table ats_automation_jobs add column if not exists conversion_readiness text not null default ''`,
+    q`alter table ats_automation_jobs add column if not exists transcript text not null default ''`,
+    q`alter table ats_automation_jobs add column if not exists analysis_json jsonb not null default '{}'::jsonb`,
+    q`alter table ats_automation_jobs add column if not exists error_message text not null default ''`,
+    q`alter table ats_automation_jobs add column if not exists completed_at timestamptz`,
+    q`create unique index if not exists ats_automation_jobs_owner_external_unique on ats_automation_jobs(owner_id, external_file_id) where external_file_id <> ''`,
 
     q`create table if not exists ats_creative_assets (
     id uuid primary key default gen_random_uuid(),
@@ -243,6 +259,13 @@ async function initializeCrmDb(url: string): Promise<NeonQueryFn> {
     created_at timestamptz not null default now(),
     updated_at timestamptz not null default now()
   )`,
+    q`alter table ats_dialer_configs add column if not exists api_base_url text not null default ''`,
+    q`alter table ats_dialer_configs add column if not exists api_endpoint text not null default ''`,
+    q`alter table ats_dialer_configs add column if not exists caller_id text not null default ''`,
+    q`alter table ats_dialer_configs add column if not exists max_retry_attempts integer not null default 3`,
+    q`alter table ats_dialer_configs add column if not exists cooldown_minutes integer not null default 120`,
+    q`alter table ats_dialer_configs add column if not exists last_heartbeat_at timestamptz`,
+    q`update ats_dialer_configs set api_endpoint=api_base_url where api_endpoint='' and api_base_url<>''`,
 
     q`create table if not exists ats_agent_roster (
     id uuid primary key default gen_random_uuid(),
@@ -257,6 +280,21 @@ async function initializeCrmDb(url: string): Promise<NeonQueryFn> {
     updated_at timestamptz not null default now(),
     unique(owner_id, agent_name)
   )`,
+    q`alter table ats_agent_roster add column if not exists agent_code text not null default ''`,
+    q`alter table ats_agent_roster add column if not exists name text not null default ''`,
+    q`alter table ats_agent_roster add column if not exists phone text not null default ''`,
+    q`alter table ats_agent_roster add column if not exists product_focus text not null default 'General'`,
+    q`alter table ats_agent_roster add column if not exists status text not null default 'available'`,
+    q`alter table ats_agent_roster add column if not exists agent_name text not null default ''`,
+    q`alter table ats_agent_roster add column if not exists agent_phone text not null default ''`,
+    q`alter table ats_agent_roster add column if not exists extension text not null default ''`,
+    q`alter table ats_agent_roster add column if not exists assigned_products jsonb not null default '[]'::jsonb`,
+    q`alter table ats_agent_roster add column if not exists languages jsonb not null default '["English","Hindi"]'::jsonb`,
+    q`alter table ats_agent_roster add column if not exists availability text not null default 'online'`,
+    q`alter table ats_agent_roster add column if not exists daily_call_target integer not null default 50`,
+    q`update ats_agent_roster set agent_name=coalesce(nullif(agent_name,''),nullif(name,''),nullif(agent_code,''),'Agent-'||id::text) where agent_name=''`,
+    q`update ats_agent_roster set agent_phone=phone where agent_phone='' and phone<>''`,
+    q`create unique index if not exists ats_agent_roster_owner_name_unique on ats_agent_roster(owner_id,agent_name)`,
 
     q`create table if not exists ats_call_logs (
     id uuid primary key default gen_random_uuid(),
@@ -275,6 +313,26 @@ async function initializeCrmDb(url: string): Promise<NeonQueryFn> {
     callback_at timestamptz,
     created_at timestamptz not null default now()
   )`,
+    // Align both the original migration schema and the current CRM schema.
+    q`alter table ats_call_logs add column if not exists external_call_id text not null default ''`,
+    q`alter table ats_call_logs add column if not exists lead_name text not null default ''`,
+    q`alter table ats_call_logs add column if not exists phone text not null default ''`,
+    q`alter table ats_call_logs add column if not exists customer_phone text not null default ''`,
+    q`alter table ats_call_logs add column if not exists dialer_config_id uuid`,
+    q`alter table ats_call_logs add column if not exists call_status text not null default 'completed'`,
+    q`alter table ats_call_logs add column if not exists callback_at timestamptz`,
+    q`alter table ats_call_logs add column if not exists started_at timestamptz not null default now()`,
+    q`alter table ats_call_logs add column if not exists automation_job_id uuid`,
+    q`alter table ats_call_logs add column if not exists call_intelligence_status text not null default 'awaiting_recording'`,
+    q`alter table ats_call_logs add column if not exists call_intelligence_error text not null default ''`,
+    q`alter table ats_call_logs add column if not exists transcript text not null default ''`,
+    q`alter table ats_call_logs add column if not exists overall_score numeric(4,2)`,
+    q`alter table ats_call_logs add column if not exists call_categorisation text not null default ''`,
+    q`alter table ats_call_logs add column if not exists conversion_readiness text not null default ''`,
+    q`update ats_call_logs set customer_phone=phone where customer_phone='' and phone<>''`,
+    q`update ats_call_logs set phone=customer_phone where phone='' and customer_phone<>''`,
+    q`create unique index if not exists ats_call_logs_owner_external_unique on ats_call_logs(owner_id, external_call_id) where external_call_id <> ''`,
+    q`create index if not exists ats_call_logs_owner_product_created_idx on ats_call_logs(owner_id, product, created_at desc)`,
 
     q`create table if not exists ats_knowledge_base (
     id text primary key,
