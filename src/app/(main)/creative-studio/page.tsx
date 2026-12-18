@@ -436,7 +436,7 @@ export default function CreativeStudioPage() {
                   <div className="grid gap-3 sm:grid-cols-3">
                     <div><Label>Language</Label><Select value={language} onValueChange={setLanguage}><SelectTrigger><SelectValue/></SelectTrigger><SelectContent>{['English','Hindi','Hinglish'].map(l=><SelectItem key={l} value={l}>{l}</SelectItem>)}</SelectContent></Select></div>
                     <div><Label>Platform / placement (optional)</Label><Input value={platform} onChange={e=>setPlatform(e.target.value)} placeholder="e.g. Instagram Reels, Google Search"/></div>
-                    <div><Label>Verified destination URL</Label><Input type="url" value={approvedUrl} onChange={e=>setApprovedUrl(e.target.value)} placeholder="https://…"/></div>
+                    <div><Label>Destination URL (optional)</Label><Input type="url" maxLength={2048} value={approvedUrl} onChange={e=>setApprovedUrl(e.target.value)} placeholder="Add a destination only when this asset needs one"/></div>
                   </div>
                 </div>
                 <div className="grid gap-3 sm:grid-cols-2">
