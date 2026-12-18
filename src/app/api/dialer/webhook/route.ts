@@ -34,9 +34,9 @@ function safeRecordingUrl(value: string): string {
     const url = new URL(value);
     if (url.protocol !== 'https:' || url.username || url.password) return '';
     const host = url.hostname.toLowerCase();
-    if (host === 'localhost' || host.endsWith('.local') || host === '::1' ||
-        /^127\./.test(host) || /^10\./.test(host) || /^192\.168\./.test(host) ||
-        /^172\.(1[6-9]|2\d|3[01])\./.test(host)) return '';
+    if (host === 'localhost' || host.endsWith('.local') || host === '::1' || host === '0.0.0.0' ||
+        /^127\./.test(host) || /^10\./.test(host) || /^192\.168\./.test(host) || /^169\.254\./.test(host) ||
+        /^172\.(1[6-9]|2\d|3[01])\./.test(host) || /^fc[0-9a-f]{2}:/i.test(host) || /^fe80:/i.test(host)) return '';
     return url.toString();
   } catch {
     return '';
@@ -69,12 +69,14 @@ export async function POST(req: NextRequest) {
       return NextResponse.json({ error: 'Invalid dialerId or webhook secret' }, { status: 401 });
     }
 
-    const rawPhone = stringValue(
-      body.customerPhone, body.customer_phone, body.From, body.To, body.phone, body.customer
-    );
+    const direction = stringValue(body.direction).toLowerCase() === 'inbound' ? 'inbound' : 'outbound';
+    // For outbound provider payloads, To is normally the customer and From
+    // may be the agent/virtual number. Inbound callbacks use From as customer.
+    const rawPhone = direction === 'inbound'
+      ? stringValue(body.customerPhone, body.customer_phone, body.From, body.from, body.phone, body.customer, body.To, body.to)
+      : stringValue(body.customerPhone, body.customer_phone, body.To, body.to, body.phone, body.customer, body.From, body.from);
     const canonicalPhone = normalizeCrmPhone(rawPhone);
     const agentName = stringValue(body.agentName, body.agent_name, body.AgentName, body.agent) || 'Dialer Agent';
-    const direction = stringValue(body.direction).toLowerCase() === 'inbound' ? 'inbound' : 'outbound';
     const callStatus = normaliseStatus(stringValue(body.callStatus, body.status, body.CallStatus));
     const disposition = stringValue(body.disposition, body.Disposition, body.hangupCause, body.HangupCause) || 'Completed';
     const durationSeconds = Math.max(0, Math.min(86400, Number(body.durationSeconds || body.duration || body.DialCallDuration || 0) || 0));
