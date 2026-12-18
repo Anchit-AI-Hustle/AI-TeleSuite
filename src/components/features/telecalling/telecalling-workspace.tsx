@@ -138,6 +138,7 @@ export function TelecallingWorkspace() {
   const [callbackAt, setCallbackAt] = useState('');
   const [savingCall, setSavingCall] = useState(false);
   const [retryingCallId, setRetryingCallId] = useState<string | null>(null);
+  const [endingCall, setEndingCall] = useState(false);
 
   // Dialer config form
   const [dialerName, setDialerName] = useState('');
@@ -276,6 +277,45 @@ export function TelecallingWorkspace() {
       toast({ variant: 'destructive', title: 'Scoring retry failed', description: error instanceof Error ? error.message : 'Try again after checking the recording.' });
     } finally {
       setRetryingCallId(null);
+    }
+  };
+
+  const handleEndCall = async () => {
+    if (!activeCallExternalId || !selectedDialerId) {
+      toast({
+        title: 'End the call on your phone',
+        description: 'This is a manual phone handoff. TeleSuite cannot remotely hang up a call without a connected provider call-control API.',
+      });
+      setInCall(false);
+      return;
+    }
+    setEndingCall(true);
+    try {
+      const response = await fetch('/api/dialer', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'hangup_call',
+          externalCallId: activeCallExternalId,
+          dialerConfigId: selectedDialerId,
+        }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || 'The provider did not confirm the hangup request.');
+      setInCall(false);
+      await loadDialerData();
+      toast({
+        title: 'Hangup requested',
+        description: 'Waiting for the provider terminal callback before marking the call fully ended.',
+      });
+    } catch (error) {
+      toast({
+        variant: 'destructive',
+        title: 'Could not end provider call',
+        description: error instanceof Error ? error.message : 'Check provider connectivity and try again.',
+      });
+    } finally {
+      setEndingCall(false);
     }
   };
 
@@ -523,9 +563,9 @@ export function TelecallingWorkspace() {
                         variant="destructive"
                         size="sm"
                         className="w-full"
-                        onClick={() => setInCall(false)}
+                        onClick={() => void handleEndCall()} disabled={endingCall}
                       >
-                        <PhoneOff className="mr-1.5 h-4 w-4" /> End Call & Enter Wrap-Up
+                        <PhoneOff className="mr-1.5 h-4 w-4" /> {endingCall ? 'Ending Call…' : 'End Call & Enter Wrap-Up'}
                       </Button>
                     )}
 
