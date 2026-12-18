@@ -245,7 +245,7 @@ export async function processSingleRecordingJob(params: {
 
   try {
     const scoreResult = await scoreCall({
-      product,
+      product: resolvedProduct,
       agentName: recording.agentName || undefined,
       audioUrl: recording.audioUrl,
       productContext,
@@ -311,7 +311,7 @@ export async function processSingleRecordingJob(params: {
         await q`
           insert into ats_crm_tasks (owner_id, lead_id, product, title, description, priority, assigned_agent, source)
           values (
-            ${ownerId}, ${matchedLeadId}, ${product},
+            ${ownerId}, ${matchedLeadId}, ${resolvedProduct},
             ${`Follow-up: ${scoreResult.callDisposition} (${recording.fileName})`},
             ${scoreResult.summary},
             ${scoreResult.conversionReadiness === 'High' ? 'high' : 'medium'},
@@ -372,7 +372,7 @@ export async function processSingleRecordingJob(params: {
       await q`update ats_ingestion_sources set last_error=${message.slice(0, 300)}, updated_at=now() where id=${sourceId}`;
     }
     await syncCallLogFromRecording({
-      q, ownerId, product, recording, jobId, matchedLeadId,
+      q, ownerId, product: resolvedProduct, recording, jobId, matchedLeadId,
       status: 'failed', error: message,
     });
     return { skipped: false, jobId, status: 'failed', error: message };
