@@ -10,6 +10,8 @@ import {
   DEFAULT_PRODUCT_NAMES,
   GENERAL_COHORTS,
   mergeWithDefaultProducts,
+  normalizeProductIdentity,
+  productIdentityKey,
 } from '@/lib/products/catalog';
 
 const AVAILABLE_PRODUCTS_KEY = 'aiTeleSuiteAvailableProducts_v3';
@@ -101,9 +103,10 @@ export const ProductProvider: React.FC<{ children: React.ReactNode }> = ({ child
         });
         return false;
       }
-      const newNameKey = product.displayName.trim().toLowerCase().replace(/\s+/g, '-');
+      const newNameKey = normalizeProductIdentity(product.displayName);
+      const newIdentityKey = productIdentityKey({ name: newNameKey, displayName: product.displayName.trim() });
 
-      if (storedProducts.some((p) => p.name.toLowerCase() === newNameKey)) {
+      if (storedProducts.some((p) => productIdentityKey(p) === newIdentityKey)) {
         toast({
           variant: 'destructive',
           title: 'Product Exists',
@@ -138,29 +141,33 @@ export const ProductProvider: React.FC<{ children: React.ReactNode }> = ({ child
         return false;
       }
 
-      let updatedObj: ProductObject | undefined;
-      setStoredProducts((prev) =>
-        prev.map((p) => {
-          if (p.name !== originalName) return p;
-          updatedObj = {
-            ...p,
-            ...updatedProductData,
-            customerCohorts: updatedProductData.customerCohorts?.length
-              ? updatedProductData.customerCohorts
-              : [...GENERAL_COHORTS],
-          };
-          return updatedObj;
-        })
-      );
-
-      if (updatedObj) syncProductToDb(updatedObj);
+      const current = storedProducts.find((p) => p.name === originalName);
+      if (!current) {
+        toast({ variant: 'destructive', title: 'Product Not Found', description: 'Reload the catalogue and try again.' });
+        return false;
+      }
+      const candidateIdentity = productIdentityKey({ name: originalName, displayName: updatedProductData.displayName.trim() });
+      const duplicate = storedProducts.find((p) => p.name !== originalName && productIdentityKey(p) === candidateIdentity);
+      if (duplicate) {
+        toast({ variant: 'destructive', title: 'Duplicate Product', description: 'Another product already uses this product identity or display name.' });
+        return false;
+      }
+      const updatedObj: ProductObject = {
+        ...current,
+        ...updatedProductData,
+        customerCohorts: updatedProductData.customerCohorts?.length
+          ? updatedProductData.customerCohorts
+          : [...GENERAL_COHORTS],
+      };
+      setStoredProducts((prev) => prev.map((p) => (p.name === originalName ? updatedObj : p)));
+      syncProductToDb(updatedObj);
       toast({
         title: 'Product Updated',
         description: `"${updatedProductData.displayName}" has been updated.`,
       });
       return true;
     },
-    [setStoredProducts, syncProductToDb, toast]
+    [storedProducts, setStoredProducts, syncProductToDb, toast]
   );
 
   const deleteProduct = useCallback(
@@ -187,7 +194,8 @@ export const ProductProvider: React.FC<{ children: React.ReactNode }> = ({ child
 
   const getProductByName = useCallback(
     (name: string) => {
-      return storedProducts.find((p) => p.name === name);
+      const key = normalizeProductIdentity(name);
+      return storedProducts.find((p) => p.name === name || productIdentityKey(p) === key);
     },
     [storedProducts]
   );
