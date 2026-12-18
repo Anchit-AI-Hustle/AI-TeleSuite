@@ -71,6 +71,10 @@ interface CallLogRow {
   duration_seconds: number;
   notes: string;
   created_at: string;
+  call_intelligence_status?: string;
+  call_intelligence_error?: string;
+  overall_score?: number | null;
+  transcript?: string;
 }
 
 interface AgentLeaderboardRow {
@@ -127,6 +131,7 @@ export function TelecallingWorkspace() {
   const [callStatus, setCallStatus] = useState<'completed' | 'connected' | 'no-answer' | 'busy' | 'failed'>('completed');
   const [disposition, setDisposition] = useState('Interested');
   const [notes, setNotes] = useState('');
+  const [recordingUrl, setRecordingUrl] = useState('');
   const [callbackAt, setCallbackAt] = useState('');
   const [savingCall, setSavingCall] = useState(false);
 
@@ -186,8 +191,9 @@ export function TelecallingWorkspace() {
   const handleClickToCall = async (item: PrioritizedQueueItem) => {
     setActiveLead(item);
     setCallTimerSec(0);
-    setInCall(true);
+    setInCall(false);
     setNotes('');
+    setRecordingUrl('');
 
     try {
       const res = await fetch('/api/dialer', {
@@ -203,15 +209,24 @@ export function TelecallingWorkspace() {
         }),
       });
       const data = (await res.json()) as { mode?: string; telUri?: string; error?: string };
+      if (!res.ok) {
+        toast({ variant: 'destructive', title: 'Dialer Error', description: data.error || 'Call failed' });
+        setActiveLead(null);
+        return;
+      }
       if (data.mode === 'dialer_api_connected') {
+        setInCall(true);
         toast({ title: 'Dialer Connected', description: `Calling ${item.lead.name} via configured dialer.` });
       } else if (data.mode === 'softphone_handoff' && data.telUri) {
+        setInCall(true);
         toast({
           title: 'Softphone / Mobile Handoff',
-          description: `Timer started for ${item.lead.name} (${item.lead.phone}).`,
+          description: `Opening your phone app for ${item.lead.name} (${item.lead.phone}). Return here to save the call outcome.`,
         });
-      } else if (!res.ok) {
-        toast({ variant: 'destructive', title: 'Dialer Error', description: data.error || 'Call failed' });
+        window.location.assign(data.telUri);
+      } else {
+        toast({ variant: 'destructive', title: 'Dialer Unavailable', description: 'The provider did not confirm a call attempt.' });
+        setActiveLead(null);
       }
     } catch {
       toast({ variant: 'destructive', title: 'Dialer Unreachable' });
@@ -239,17 +254,26 @@ export function TelecallingWorkspace() {
           disposition,
           durationSeconds: callTimerSec,
           notes,
+          recordingUrl,
           callbackAt: callbackAt ? new Date(callbackAt).toISOString() : null,
         }),
       });
-      const data = (await res.json()) as { error?: string };
+      const data = (await res.json()) as { error?: string; intelligenceStatus?: string; overallScore?: number; queuedJobId?: string | null };
       if (!res.ok) throw new Error(data.error || 'Failed to log call');
       setActiveLead(null);
       setCallTimerSec(0);
+      setRecordingUrl('');
       await loadDialerData();
+      const intelligence = data.intelligenceStatus === 'completed'
+        ? 'Recording transcribed and scored; CRM and QA workflow updated.'
+        : data.intelligenceStatus === 'failed'
+          ? 'Call saved, but AI scoring failed. The record remains available for retry.'
+          : data.intelligenceStatus === 'not_scoreable'
+            ? 'Call saved. No connected recording was available to score.'
+            : 'Call saved. Intelligence will run when a recording is attached.';
       toast({
-        title: 'Call Logged & CRM Synced',
-        description: `Disposition "${disposition}" saved and pipeline/tasks updated.`,
+        title: data.intelligenceStatus === 'completed' ? 'Call Scored & CRM Synced' : 'Call Logged & CRM Synced',
+        description: `${intelligence}${typeof data.overallScore === 'number' ? ` Score: ${data.overallScore}/5.` : ''}`,
       });
     } catch (err) {
       toast({
@@ -485,6 +509,18 @@ export function TelecallingWorkspace() {
                     </div>
 
                     <div className="space-y-1">
+                      <Label className="text-xs">Recording URL (optional)</Label>
+                      <Input
+                        type="url"
+                        maxLength={2048}
+                        value={recordingUrl}
+                        onChange={(e) => setRecordingUrl(e.target.value)}
+                        placeholder="Paste the dialer recording's secure HTTPS URL to trigger transcription and scoring"
+                      />
+                      <p className="text-xs text-muted-foreground">If your dialer sends recordings by webhook, this field can remain blank; the recording event will attach automatically.</p>
+                    </div>
+
+                    <div className="space-y-1">
                       <Label className="text-xs">Call Notes & Commitments</Label>
                       <Textarea
                         rows={3}
@@ -575,6 +611,7 @@ export function TelecallingWorkspace() {
                       <TableHead>Product</TableHead>
                       <TableHead>Status</TableHead>
                       <TableHead>Disposition</TableHead>
+                      <TableHead>AI Intelligence</TableHead>
                       <TableHead>Duration</TableHead>
                       <TableHead>Notes</TableHead>
                     </TableRow>
@@ -588,7 +625,7 @@ export function TelecallingWorkspace() {
                         <TableCell className="text-xs">{c.call_status}</TableCell>
                         <TableCell className="text-xs">{c.disposition}</TableCell>
                         <TableCell className="text-xs">{formatTimer(c.duration_seconds)}</TableCell>
-                        <TableCell className="text-xs max-w-xs truncate">{c.notes || '—'}</TableCell>
+                        <TableCell className="text-xs max-w-xs truncate">{c.notes || c.call_intelligence_error || '—'}</TableCell>
                       </TableRow>
                     ))}
                   </TableBody>
