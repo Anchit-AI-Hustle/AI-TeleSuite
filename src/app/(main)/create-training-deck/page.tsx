@@ -466,6 +466,7 @@ export default function CreateTrainingDeckPage() {
               <Input
                 id="direct-upload-files"
                 type="file"
+                accept=".docx,.xlsx,.xls,.txt,.csv,.md,.markdown,.json,.html,.htm"
                 multiple
                 ref={directUploadInputRef}
                 onChange={handleDirectFileChange}
