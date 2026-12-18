@@ -9,7 +9,6 @@ import { processSingleRecordingJob } from '@/app/api/call-automation/route';
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 180;
-export const dynamic = 'force-dynamic';
 
 async function access(req: NextRequest) {
   return verifySessionToken(req.cookies.get(SESSION_COOKIE)?.value, sessionSecret());
