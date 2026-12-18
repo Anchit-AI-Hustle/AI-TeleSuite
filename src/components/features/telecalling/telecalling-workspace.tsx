@@ -733,7 +733,7 @@ export function TelecallingWorkspace() {
                   </div>
                   <div className="space-y-1">
                     <Label>Provider</Label>
-                    <Select value={provider} onValueChange={setProvider}>
+                    <Select value={provider} onValueChange={(value) => { setProvider(value); if (value === 'exotel') setApiEndpoint(''); }}>
                       <SelectTrigger>
                         <SelectValue />
                       </SelectTrigger>
