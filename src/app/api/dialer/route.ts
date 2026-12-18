@@ -327,11 +327,14 @@ export async function POST(req: NextRequest) {
         try {
           let webhookSecret = String(dialer?.webhook_secret || '');
           if (!webhookSecret) {
-            webhookSecret = crypto.randomUUID() + crypto.randomUUID().replace(/-/g, '');
-            await q`
-              update ats_dialer_configs set webhook_secret=${webhookSecret}, updated_at=now()
+            const candidateSecret = crypto.randomUUID() + crypto.randomUUID().replace(/-/g, '');
+            const secretRows = await q`
+              update ats_dialer_configs
+              set webhook_secret=coalesce(nullif(webhook_secret,''), ${candidateSecret}), updated_at=now()
               where owner_id=${owner} and id=${d.dialerConfigId}
+              returning webhook_secret
             `;
+            webhookSecret = String(secretRows[0]?.webhook_secret || candidateSecret);
           }
           const callToken = crypto.createHmac('sha256', webhookSecret).update(externalCallId).digest('hex');
           const callback = new URL('/api/dialer/webhook', req.nextUrl.origin);
