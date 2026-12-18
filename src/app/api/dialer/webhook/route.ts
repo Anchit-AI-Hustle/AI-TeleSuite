@@ -19,7 +19,8 @@ function normaliseStatus(value: string): string {
   if (['ringing', 'initiated', 'queued', 'dialing'].includes(status)) return 'ringing';
   if (['connected', 'answered', 'inprogress', 'incall'].includes(status)) return 'connected';
   if (['missed', 'noanswer', 'unanswered'].includes(status)) return 'missed';
-  if (['failed', 'busy', 'cancelled', 'canceled', 'rejected'].includes(status)) return 'failed';
+  if (status === 'busy') return 'busy';
+  if (['failed', 'cancelled', 'canceled', 'rejected'].includes(status)) return 'failed';
   return 'completed';
 }
 
@@ -315,7 +316,7 @@ export async function POST(req: NextRequest) {
           call_intelligence_error = ${intelligenceError || 'Recording was received but no scoring job was created.'}
         where owner_id = ${String(dialer.owner_id)} and id = ${callLogId}
       `;
-    } else if (['missed', 'failed'].includes(callStatus)) {
+    } else if (['missed', 'busy', 'failed'].includes(callStatus)) {
       intelligenceStatus = 'not_scoreable';
       await q`
         update ats_call_logs set call_intelligence_status = 'not_scoreable'
