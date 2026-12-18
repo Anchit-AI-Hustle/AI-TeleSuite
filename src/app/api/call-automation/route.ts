@@ -151,10 +151,9 @@ export async function processSingleRecordingJob(params: {
             source_id=coalesce(${sourceId}, source_id),
             audio_url=${recording.audioUrl},
             file_name=${recording.fileName},
-            caller_phone=${canonicalPhone || recording.callerPhone},
+            caller_phone=${recording.callerPhone},
             agent_name=${recording.agentName},
-            product=${product},
-            matched_lead_id=coalesce(${matchedLeadId}, matched_lead_id)
+            product=${product}
           where owner_id=${ownerId} and id=${retryJobId}
         `;
       } else {
@@ -195,6 +194,15 @@ export async function processSingleRecordingJob(params: {
       `;
       if (anyProductLead.length > 0) matchedLeadId = anyProductLead[0].id as string;
     }
+  }
+
+  if (retryJobId) {
+    await q`
+      update ats_automation_jobs set
+        caller_phone=${canonicalPhone || recording.callerPhone},
+        matched_lead_id=coalesce(${matchedLeadId}, matched_lead_id)
+      where owner_id=${ownerId} and id=${retryJobId}
+    `;
   }
 
   let jobId: string;
