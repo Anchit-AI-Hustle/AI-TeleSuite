@@ -316,7 +316,7 @@ export async function POST(req: NextRequest) {
         const host = (process.env.EXOTEL_API_HOST || 'api.in.exotel.com').toLowerCase();
         if (!accountSid || !apiKey || !apiToken || !callerId || !agentPhone) {
           return reply({
-            error: 'Exotel is selected but its server-side credentials, caller ID or App Bazaar Flow URL are not configured.',
+            error: 'Exotel is selected but its server-side credentials, caller ID or agent phone are not configured.',
             required: ['EXOTEL_ACCOUNT_SID', 'EXOTEL_API_KEY', 'EXOTEL_API_TOKEN', 'EXOTEL_CALLER_ID or dialer caller ID', 'Agent Roster agent phone or EXOTEL_AGENT_PHONE'],
           }, 503);
         }
