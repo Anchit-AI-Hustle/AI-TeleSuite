@@ -321,9 +321,9 @@ export async function POST(req: NextRequest) {
         let flow: URL;
         try {
           flow = new URL(flowUrl);
-          if (flow.protocol !== 'https:' || flow.username || flow.password) throw new Error('unsafe flow URL');
+          if (!['https:', 'http:'].includes(flow.protocol) || flow.hostname.toLowerCase() !== 'my.exotel.com' || flow.username || flow.password) throw new Error('unsafe flow URL');
         } catch {
-          return reply({ error: 'EXOTEL_FLOW_URL must be a valid HTTPS App Bazaar Flow URL.' }, 400);
+          return reply({ error: 'EXOTEL_FLOW_URL must be a valid my.exotel.com App Bazaar Flow URL.' }, 400);
         }
 
         const callLogId = await saveAttempt('ringing', 'Exotel request initiated', 'Waiting for Exotel call acceptance and status callbacks.');
