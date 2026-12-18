@@ -15,6 +15,7 @@ let speechGeneration = 0;
 type TtsAvailability = {
   googleCloud: boolean;
   maya2Native: boolean;
+  maya2NativeLocal: boolean;
   checkedAt: number;
 };
 let ttsAvailability: TtsAvailability | null = null;
@@ -24,27 +25,46 @@ export function resetCloudTtsCache(): void {
   ttsAvailability = null;
 }
 
-export async function getTtsAvailability(): Promise<{ googleCloud: boolean; maya2Native: boolean }> {
+export async function getTtsAvailability(): Promise<{ googleCloud: boolean; maya2Native: boolean; maya2NativeLocal: boolean }> {
   const now = Date.now();
   if (ttsAvailability && now - ttsAvailability.checkedAt < CLOUD_TTS_CACHE_TTL_MS) {
-    return { googleCloud: ttsAvailability.googleCloud, maya2Native: ttsAvailability.maya2Native };
+    return { googleCloud: ttsAvailability.googleCloud, maya2Native: ttsAvailability.maya2Native, maya2NativeLocal: ttsAvailability.maya2NativeLocal };
   }
   try {
     const res = await fetch('/api/tts', { method: 'GET', cache: 'no-store', signal: AbortSignal.timeout(7000) });
     if (!res.ok) {
-      ttsAvailability = { googleCloud: false, maya2Native: false, checkedAt: now };
-      return { googleCloud: false, maya2Native: false };
+      ttsAvailability = { googleCloud: false, maya2Native: false, maya2NativeLocal: false, checkedAt: now };
+      return { googleCloud: false, maya2Native: false, maya2NativeLocal: false };
     }
     const data = (await res.json().catch(() => null)) as { configured?: boolean; maya2NativeConfigured?: boolean } | null;
+    let maya2NativeLocal = false;
+    try {
+      const local = await fetch('http://127.0.0.1:8000/health', {
+        method: 'GET',
+        cache: 'no-store',
+        signal: AbortSignal.timeout(2000),
+      });
+      if (local.ok) {
+        const localData = (await local.json().catch(() => null)) as { ok?: boolean; model?: string; runtime?: string } | null;
+        maya2NativeLocal = localData?.ok === true && localData.model === 'maya-research/maya2-native';
+      }
+    } catch {
+      maya2NativeLocal = false;
+    }
     ttsAvailability = {
       googleCloud: Boolean(data?.configured),
-      maya2Native: Boolean(data?.maya2NativeConfigured),
+      maya2Native: maya2NativeLocal || Boolean(data?.maya2NativeConfigured),
+      maya2NativeLocal,
       checkedAt: now,
     };
-    return { googleCloud: ttsAvailability.googleCloud, maya2Native: ttsAvailability.maya2Native };
+    return {
+      googleCloud: ttsAvailability.googleCloud,
+      maya2Native: ttsAvailability.maya2Native,
+      maya2NativeLocal: ttsAvailability.maya2NativeLocal,
+    };
   } catch {
-    ttsAvailability = { googleCloud: false, maya2Native: false, checkedAt: now };
-    return { googleCloud: false, maya2Native: false };
+    ttsAvailability = { googleCloud: false, maya2Native: false, maya2NativeLocal: false, checkedAt: now };
+    return { googleCloud: false, maya2Native: false, maya2NativeLocal: false };
   }
 }
 
