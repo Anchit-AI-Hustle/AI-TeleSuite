@@ -89,7 +89,6 @@ def _synthesise(request: SpeechRequest):
             request.input,
             voice=request.voice,
             lang_code=language,
-            stream=False,
         ))
     return np.asarray(result.audio, dtype=np.float32).reshape(-1), int(result.sample_rate)
 
