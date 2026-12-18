@@ -135,6 +135,12 @@ const bulkLeadsInput = z.object({
     .max(500),
 });
 
+const mergeLeadsInput = z.object({
+  kind: z.literal('merge_leads'),
+  primaryLeadId: z.string().uuid(),
+  duplicateLeadIds: z.array(z.string().uuid()).min(1).max(10),
+});
+
 const lifecycleEventInput = z.object({
   kind: z.literal('lifecycle_event'),
   leadId: z.string().uuid(),
@@ -152,6 +158,7 @@ const postSchema = z.discriminatedUnion('kind', [
   taskInput,
   bulkLeadsInput,
   lifecycleEventInput,
+  mergeLeadsInput,
 ]);
 
 export async function POST(req: NextRequest) {
@@ -262,6 +269,44 @@ export async function POST(req: NextRequest) {
         returning *
       `;
       return reply({ event: rows[0] }, 201);
+    }
+
+    if (d.kind === 'merge_leads') {
+      const duplicateIds = [...new Set(d.duplicateLeadIds)].filter(id => id !== d.primaryLeadId);
+      if (!duplicateIds.length) return reply({ error: 'Select at least one distinct duplicate contact.' }, 400);
+      const ids = [d.primaryLeadId, ...duplicateIds];
+      const records = await Promise.all(ids.map(id => q`
+        select id, name, phone, product, consent, stage, notes, details, archived_at
+        from ats_crm_leads where owner_id=${owner} and id=${id} and archived_at is null limit 1
+      `));
+      const selected = records.flat() as Array<{id:string;name:string;phone:string;product:string;consent:boolean;stage:string;notes:string;details:Record<string,unknown>|null;archived_at:string|null}>;
+      if (selected.length !== ids.length) return reply({ error: 'One or more contacts are missing, archived, or inaccessible.' }, 404);
+      const primary = selected.find(row => row.id === d.primaryLeadId)!;
+      const canonicalPhone = normalizeCrmPhone(primary.phone);
+      if (!canonicalPhone || selected.some(row => row.product !== primary.product || normalizeCrmPhone(row.phone) !== canonicalPhone)) {
+        return reply({ error: 'Merge is restricted to contacts with the same verified phone number and product. Cross-product records must remain separate.' }, 409);
+      }
+      const mergedDetails = Object.assign({}, ...selected.filter(row => row.id !== primary.id).map(row => row.details || {}), primary.details || {});
+      const mergedNotes = [...new Set(selected.map(row => String(row.notes || '').trim()).filter(Boolean))].join('\n\n').slice(0, 2000);
+      // Consent is deliberately conservative: one opt-out keeps the merged identity suppressed.
+      const mergedConsent = selected.every(row => row.consent === true);
+      const mergedStage = selected.some(row => row.stage === 'opted-out') ? 'opted-out' : (!mergedConsent ? 'new' : primary.stage);
+      const statements = [
+        q`update ats_crm_leads set details=${JSON.stringify(mergedDetails)}::jsonb, notes=${mergedNotes}, consent=${mergedConsent}, stage=${mergedStage}, updated_at=now() where owner_id=${owner} and id=${primary.id}`,
+        ...duplicateIds.flatMap(id => [
+          q`update ats_call_logs set lead_id=${primary.id} where owner_id=${owner} and lead_id=${id}`,
+          q`update ats_crm_opportunities set lead_id=${primary.id} where owner_id=${owner} and lead_id=${id}`,
+          q`update ats_crm_subscriptions set lead_id=${primary.id} where owner_id=${owner} and lead_id=${id}`,
+          q`update ats_crm_tasks set lead_id=${primary.id} where owner_id=${owner} and lead_id=${id}`,
+          q`update ats_crm_events set lead_id=${primary.id} where owner_id=${owner} and lead_id=${id}`,
+          q`update ats_engagement_drafts set lead_id=${primary.id} where owner_id=${owner} and lead_id=${id}`,
+          q`update ats_creative_assets set lead_id=${primary.id} where owner_id=${owner} and lead_id=${id}`,
+          q`update ats_crm_leads set archived_at=now(), updated_at=now() where owner_id=${owner} and id=${id} and archived_at is null`,
+        ]),
+        q`insert into ats_crm_events (owner_id, lead_id, kind, detail) values (${owner}, ${primary.id}, 'contacts_merged', ${JSON.stringify({ mergedLeadIds: duplicateIds, mergedCount: duplicateIds.length, consentPreserved: mergedConsent, product: primary.product })}::jsonb)`,
+      ];
+      await q.transaction(statements);
+      return reply({ ok: true, primaryLeadId: primary.id, mergedCount: duplicateIds.length, consent: mergedConsent, stage: mergedStage });
     }
 
     // Bulk lead import with strict phone validation & deduplication

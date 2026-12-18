@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import { z } from 'zod';
 import { SESSION_COOKIE, sessionSecret, verifySessionToken } from '@/lib/auth/session';
 import { getCrmDb } from '@/lib/crm/db';
+import { normalizeCrmPhone } from '@/lib/crm-phone';
 import { scoreLeadPriority, type CrmLeadRecord } from '@/lib/crm/intelligence';
 import { processSingleRecordingJob } from '@/app/api/call-automation/route';
 

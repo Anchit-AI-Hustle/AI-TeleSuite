@@ -426,30 +426,31 @@ export function productIdentityKey(product: Pick<ProductObject, 'name' | 'displa
   return nameKey || displayKey;
 }
 
-function mergeProductRecords(base: ProductObject, incoming: ProductObject): ProductObject {
+function mergeProductRecords(base: ProductObject, incoming: ProductObject, mergeCollections = false): ProductObject {
   const unique = <T,>(values: T[] | undefined) => Array.from(new Set(values || []));
   return {
     ...base,
     ...incoming,
     // Keep the canonical key and its stable display label for known products.
     name: base.name,
-    displayName: base.displayName || incoming.displayName,
+    displayName: incoming.displayName?.trim() || base.displayName,
     description: incoming.description?.trim() || base.description,
     vertical: incoming.vertical?.trim() || base.vertical,
     brandName: incoming.brandName?.trim() || base.brandName,
     brandUrl: incoming.brandUrl?.trim() || base.brandUrl,
-    brandIdentity: { ...(base.brandIdentity || {}), ...(incoming.brandIdentity || {}) },
-    customerCohorts: unique([...(base.customerCohorts || []), ...(incoming.customerCohorts || [])]),
-    salesPlans: unique([...(base.salesPlans || []), ...(incoming.salesPlans || [])]),
-    specialPlanConfigurations: unique([...(base.specialPlanConfigurations || []), ...(incoming.specialPlanConfigurations || [])]),
-    approvedBenefits: unique([...(base.approvedBenefits || []), ...(incoming.approvedBenefits || [])]),
-    eligibleOffers: unique([...(base.eligibleOffers || []), ...(incoming.eligibleOffers || [])]),
-    crossSellTargets: unique([...(base.crossSellTargets || []), ...(incoming.crossSellTargets || [])]),
+    brandIdentity: { ...(base.brandIdentity || {}), ...(incoming.brandIdentity || {}) } as NonNullable<ProductObject['brandIdentity']>,
+    customerCohorts: mergeCollections ? unique([...(base.customerCohorts || []), ...(incoming.customerCohorts || [])]) : incoming.customerCohorts?.length ? unique(incoming.customerCohorts) : unique(base.customerCohorts),
+    salesPlans: mergeCollections ? unique([...(base.salesPlans || []), ...(incoming.salesPlans || [])]) : incoming.salesPlans?.length ? unique(incoming.salesPlans) : unique(base.salesPlans),
+    specialPlanConfigurations: mergeCollections ? unique([...(base.specialPlanConfigurations || []), ...(incoming.specialPlanConfigurations || [])]) : incoming.specialPlanConfigurations?.length ? unique(incoming.specialPlanConfigurations) : unique(base.specialPlanConfigurations),
+    approvedBenefits: mergeCollections ? unique([...(base.approvedBenefits || []), ...(incoming.approvedBenefits || [])]) : incoming.approvedBenefits?.length ? unique(incoming.approvedBenefits) : unique(base.approvedBenefits),
+    eligibleOffers: mergeCollections ? unique([...(base.eligibleOffers || []), ...(incoming.eligibleOffers || [])]) : incoming.eligibleOffers?.length ? unique(incoming.eligibleOffers) : unique(base.eligibleOffers),
+    crossSellTargets: mergeCollections ? unique([...(base.crossSellTargets || []), ...(incoming.crossSellTargets || [])]) : incoming.crossSellTargets?.length ? unique(incoming.crossSellTargets) : unique(base.crossSellTargets),
   };
 }
 
 export function mergeWithDefaultProducts(stored: ProductObject[]): ProductObject[] {
   const productMap = new Map<string, ProductObject>();
+  const storedKeys = new Set<string>();
 
   // Defaults establish canonical IDs and labels first.
   for (const product of DEFAULT_PRODUCTS) {
@@ -464,10 +465,11 @@ export function mergeWithDefaultProducts(stored: ProductObject[]): ProductObject
     if (!key) continue;
     const existing = productMap.get(key);
     if (existing) {
-      productMap.set(key, mergeProductRecords(existing, product));
+      productMap.set(key, mergeProductRecords(existing, product, storedKeys.has(key)));
     } else {
       productMap.set(key, { ...product });
     }
+    storedKeys.add(key);
   }
 
   return Array.from(productMap.values());

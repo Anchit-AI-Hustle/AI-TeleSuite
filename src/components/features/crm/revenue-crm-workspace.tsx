@@ -27,6 +27,7 @@ import {
   CheckCircle2,
   Database,
   FileSpreadsheet,
+  GitMerge,
   Link2,
   Mail,
   MessageSquare,
@@ -879,6 +880,42 @@ export function RevenueCrmWorkspace() {
   );
 
 
+  const duplicateGroups = useMemo(() => {
+    const groups = new Map<string, Lead[]>();
+    for (const lead of leads) {
+      if (lead.archived_at || lead.product !== product) continue;
+      const phoneKey = normalizeCrmPhone(lead.phone);
+      if (!phoneKey) continue;
+      const key = `${lead.product}::${phoneKey}`;
+      groups.set(key, [...(groups.get(key) || []), lead]);
+    }
+    return Array.from(groups.entries())
+      .filter(([, group]) => group.length > 1)
+      .map(([key, group]) => ({ key, leads: [...group].sort((a,b) => Date.parse(b.updated_at || b.created_at || '') - Date.parse(a.updated_at || a.created_at || '')) }));
+  }, [leads, product]);
+
+  const mergeDuplicateGroup = async (primaryLeadId: string, duplicateLeadIds: string[]) => {
+    if (busy || !duplicateLeadIds.length) return;
+    const confirmed = window.confirm(`Merge ${duplicateLeadIds.length} duplicate contact(s) into the newest record? Their calls, tasks, opportunities, subscriptions and activity will be retained. Archived duplicates cannot be used for new outreach. If any record is opted out or lacks consent, the merged contact stays suppressed.`);
+    if (!confirmed) return;
+    setBusy(true);
+    try {
+      const response = await fetch('/api/crm-360', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ kind: 'merge_leads', primaryLeadId, duplicateLeadIds }),
+      });
+      const result = await readJson<{ error?: string; mergedCount?: number; consent?: boolean }>(response);
+      if (!response.ok) throw new Error(result.error || 'Could not merge duplicate contacts.');
+      await loadSection('leads');
+      await loadSection('details');
+      toast({ title: 'Duplicate contacts merged', description: `${result.mergedCount || duplicateLeadIds.length} duplicate record(s) merged. Consent remains ${result.consent ? 'active' : 'suppressed'}.` });
+    } catch (error) {
+      toast({ variant: 'destructive', title: 'Merge failed', description: error instanceof Error ? error.message : 'Try again after refreshing.' });
+    } finally {
+      setBusy(false);
+    }
+  };
+
   const crossSellSuggestions = useMemo(() => {
     if (!selectedLead360 || !profile || profile.error) return [];
     const activeSubs = profile.subscriptions
@@ -931,6 +968,7 @@ export function RevenueCrmWorkspace() {
             <TabsTrigger value="pipeline">Pipeline & Leads ({productLeads.length})</TabsTrigger>
             <TabsTrigger value="customer360">Customer 360 & Cross-Sell</TabsTrigger>
             <TabsTrigger value="tasks">Tasks & Opportunities</TabsTrigger>
+            <TabsTrigger value="duplicates">Duplicates ({duplicateGroups.length})</TabsTrigger>
             <TabsTrigger value="alerts">
               Data Health & Alerts {anomalies.length > 0 ? `(${anomalies.length})` : ''}
             </TabsTrigger>
@@ -1465,6 +1503,29 @@ export function RevenueCrmWorkspace() {
                     Save Alert Configuration
                   </Button>
                 </form>
+              </CardContent>
+            </Card>
+          </TabsContent>
+
+          <TabsContent value="duplicates" className="space-y-4">
+            <Card>
+              <CardHeader>
+                <CardTitle className="flex items-center gap-2"><GitMerge className="h-5 w-5"/> Duplicate contact review</CardTitle>
+                <CardDescription>Potential duplicates are grouped only when the normalized phone number and product match. The newest record is retained. Call history, tasks, subscriptions, opportunities and activity history are moved to it.</CardDescription>
+              </CardHeader>
+              <CardContent className="space-y-3">
+                {duplicateGroups.length === 0 ? <p className="text-sm text-muted-foreground">No duplicate contacts found for this product.</p> : duplicateGroups.map(group => {
+                  const primary = group.leads[0];
+                  const duplicates = group.leads.slice(1);
+                  return <div key={group.key} className="rounded-lg border p-3 space-y-2">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div><p className="font-medium">{primary.name} · {primary.phone}</p><p className="text-xs text-muted-foreground">{group.leads.length} records · {primary.product} · newest record retained</p></div>
+                      <Button size="sm" disabled={busy} onClick={() => void mergeDuplicateGroup(primary.id, duplicates.map(item => item.id))}><GitMerge className="mr-1.5 h-4 w-4"/> Merge {duplicates.length} duplicate(s)</Button>
+                    </div>
+                    <ul className="space-y-1 text-xs text-muted-foreground">{group.leads.map((item,index) => <li key={item.id}>{index===0?'Keep':'Merge'}: {item.name} · {item.source} · {item.stage} · {item.consent?'consent recorded':'no consent'}</li>)}</ul>
+                    <p className="text-xs text-muted-foreground">Safety: if any record is opted out or lacks consent, the merged contact remains blocked from outreach.</p>
+                  </div>;
+                })}
               </CardContent>
             </Card>
           </TabsContent>

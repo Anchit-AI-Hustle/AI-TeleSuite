@@ -1,7 +1,7 @@
 
 "use client";
 
-import React, { useState, useMemo, useEffect, ChangeEvent, useRef } from "react"; 
+import React, { useState, useMemo, useEffect, ChangeEvent, useRef } from "react";
 import { PageHeader } from "@/components/layout/page-header";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
@@ -19,7 +19,7 @@ import { useActivityLogger } from "@/hooks/use-activity-logger";
 import { ScrollArea } from "@/components/ui/scroll-area";
 import { LoadingSpinner } from "@/components/common/loading-spinner";
 import { Alert as UiAlert, AlertDescription as UiAlertDescription, AlertTitle as UiAlertTitle } from "@/components/ui/alert";
-import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription as DialogDesc, DialogFooter } from "@/components/ui/dialog"; 
+import { Dialog, DialogContent, DialogHeader, DialogTitle, DialogDescription as DialogDesc, DialogFooter } from "@/components/ui/dialog";
 import { Textarea } from "@/components/ui/textarea";
 import { Separator } from "@/components/ui/separator";
 import { format, parseISO } from 'date-fns';
@@ -32,8 +32,8 @@ import { exportTrainingPdf, exportTrainingPowerPoint, exportTrainingWordDocument
 type DeckFormat = "PDF" | "Word Doc" | "PPT" | "Brochure";
 const DECK_FORMATS: DeckFormat[] = ["PDF", "Word Doc", "PPT", "Brochure"];
 
-const MAX_DIRECT_UPLOAD_SIZE_TEXT = 50000; 
-const MAX_TOTAL_UPLOAD_SIZE = 10 * 1024 * 1024; 
+const MAX_DIRECT_UPLOAD_SIZE_TEXT = 50000;
+const MAX_TOTAL_UPLOAD_SIZE = 10 * 1024 * 1024;
 
 export default function CreateTrainingDeckPage() {
   const { files: knowledgeBaseFiles } = useKnowledgeBase();
@@ -90,7 +90,7 @@ export default function CreateTrainingDeckPage() {
   const mapKbFilesToFlowItems = (items: KnowledgeFile[]): TrainingDeckFlowKnowledgeBaseItem[] => {
     return items.map(item => ({
         name: item.name,
-        textContent: item.textContent, 
+        textContent: item.textContent,
         isTextEntry: !!item.isTextEntry,
         fileType: item.isTextEntry ? 'text/plain' : item.type,
     }));
@@ -170,7 +170,7 @@ export default function CreateTrainingDeckPage() {
     } else if (selectedKnowledgeBaseItems.length > 0) {
       actualSourceUsed = "selected_kb";
     }
-    
+
     if (actualSourceUsed === "none" && sourceOverride !== "entire_kb") {
         toast({ variant: "destructive", title: "No Context Provided", description: "Please provide a direct prompt, upload files, or select KB items to generate material." });
         setIsLoading(false);
@@ -243,8 +243,8 @@ export default function CreateTrainingDeckPage() {
         module: "Create Training Material",
         product: selectedProduct,
         details: {
-          materialOutput: result, 
-          inputData: flowInput 
+          materialOutput: result,
+          inputData: flowInput
         }
       });
     } catch (e) {
@@ -265,7 +265,7 @@ export default function CreateTrainingDeckPage() {
       setIsLoading(false);
     }
   };
-  
+
   const handleDirectFileChange = (event: ChangeEvent<HTMLInputElement>) => {
     const files = event.target.files;
     if (files) {
@@ -374,8 +374,8 @@ export default function CreateTrainingDeckPage() {
   };
 
   const materialTypeDisplay = selectedFormat === "Brochure" ? "Brochure" : "Deck";
-  
-  const canGenerateFromAnyContext = isClient && selectedProduct && selectedFormat && 
+
+  const canGenerateFromAnyContext = isClient && selectedProduct && selectedFormat &&
     ( (directPrompt.trim().length >= 10) || (directUploadFiles.length > 0) || (selectedKbFileIds.length > 0) );
   const canGenerateFromEntireKb = isClient && selectedProduct && selectedFormat && productKbFiles.length > 0;
 
@@ -453,14 +453,14 @@ export default function CreateTrainingDeckPage() {
                 disabled={isLoading}
               />
             </div>
-            
+
             <div className="relative my-3">
               <div className="absolute inset-0 flex items-center"><span className="w-full border-t" /></div>
               <div className="relative flex justify-center text-xs uppercase">
                 <span className="bg-card px-2 text-muted-foreground">Or</span>
               </div>
             </div>
-            
+
             <div>
               <Label htmlFor="direct-upload-files" className="mb-1.5 block flex items-center"><FileUp className="h-4 w-4 mr-2" />Directly Upload File(s)</Label>
               <Input
@@ -478,7 +478,7 @@ export default function CreateTrainingDeckPage() {
               )}
                <p className="text-xs text-muted-foreground mt-1">Max total upload size: {MAX_TOTAL_UPLOAD_SIZE / (1024*1024)}MB. Text extraction: DOCX, XLSX, XLS, TXT, CSV, Markdown, JSON and HTML. Convert PDF to DOCX/TXT before upload.</p>
             </div>
-            
+
             <div className="relative my-3">
               <div className="absolute inset-0 flex items-center"><span className="w-full border-t" /></div>
               <div className="relative flex justify-center text-xs uppercase">
@@ -644,10 +644,10 @@ export default function CreateTrainingDeckPage() {
                                     <CardHeader className="pb-3 pt-4 px-4">
                                         <CardTitle className="text-md">{item.name}</CardTitle>
                                         <CardDescription className="text-xs">
-                                            Type: {item.isTextEntry ? "Text Entry" : item.type} | 
-                                            Size: {item.isTextEntry ? `${item.size} chars` : item.size /* formatBytes can be used here */} | 
-                                            Product: {item.product || "N/A"} | 
-                                            Persona: {item.persona || "N/A"} | 
+                                            Type: {item.isTextEntry ? "Text Entry" : item.type} |
+                                            Size: {item.isTextEntry ? `${item.size} chars` : item.size /* formatBytes can be used here */} |
+                                            Product: {item.product || "N/A"} |
+                                            Persona: {item.persona || "N/A"} |
                                             Uploaded: {format(parseISO(item.uploadDate), 'PPp')}
                                         </CardDescription>
                                     </CardHeader>

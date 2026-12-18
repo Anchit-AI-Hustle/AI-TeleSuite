@@ -504,7 +504,7 @@ export async function processSingleRecordingJob(params: {
       product: resolvedProduct,
       signal: {
         callDisposition: scoreResult.callDisposition,
-        nextBestAction: scoreResult.nextBestAction,
+        nextBestAction: scoreResult.suggestedDisposition || scoreResult.callDisposition,
       },
     });
     return {
