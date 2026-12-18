@@ -130,7 +130,7 @@ export default function VoiceSupportAgentPage() {
   const [currentWordIndex, setCurrentWordIndex] = useState(-1);
 
   const { toast } = useToast();
-  const { activities, logActivity, updateActivity } = useActivityLogger();
+  const { logActivity, updateActivity } = useActivityLogger();
   const { files: knowledgeBaseFiles } = useKnowledgeBase();
   const { availableProducts, getProductByName } = useProductContext();
   const conversationEndRef = useRef<null | HTMLDivElement>(null);
@@ -149,6 +149,7 @@ export default function VoiceSupportAgentPage() {
   const [currentTranscription, setCurrentTranscription] = useState("");
   const [finalCallArtifacts, setFinalCallArtifacts] = useState<PostCallArtifacts | null>(null);
   const endingRef = useRef(false);
+  const handleEndInteractionRef = useRef<((status?: 'Completed' | 'Completed (Page Unloaded)') => Promise<void>) | null>(null);
   const [starting, setStarting] = useState(false);
   const [recordingScope, setRecordingScope] = useState<'full' | 'customer_mic_only'>('full');
   const recordingScopeRef = useRef<'full' | 'customer_mic_only'>('full');
@@ -161,7 +162,6 @@ export default function VoiceSupportAgentPage() {
   const recordingDestinationRef = useRef<MediaStreamAudioDestinationNode | null>(null);
   const mediaRecorderRef = useRef<MediaRecorder | null>(null);
   const recordedChunksRef = useRef<Blob[]>([]);
-  const lastChunkCleanupRef = useRef<number>(Date.now());
   const micStreamRef = useRef<MediaStream | null>(null);
   const micSourceRef = useRef<MediaStreamAudioSourceNode | null>(null);
   const agentSourceRef = useRef<MediaElementAudioSourceNode | null>(null);
@@ -206,25 +206,11 @@ export default function VoiceSupportAgentPage() {
       const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
         ? 'audio/webm;codecs=opus'
         : 'audio/webm';
-      mediaRecorderRef.current = new MediaRecorder(recordingDestinationRef.current.stream, { mimeType });
+      mediaRecorderRef.current = new MediaRecorder(recordingDestinationRef.current.stream, { mimeType, audioBitsPerSecond: 48000 });
       mediaRecorderRef.current.ondataavailable = (event) => {
         if (event.data.size > 0) {
           recordedChunksRef.current.push(event.data);
-          
-          // Periodic cleanup to prevent memory bloat during long calls
-          const now = Date.now();
-          if (now - lastChunkCleanupRef.current > 30000) { // Clean up every 30 seconds
-            // Keep only the last 10 minutes worth of chunks (assuming 1 second chunks)
-            const maxChunks = 600; // 10 minutes * 60 seconds
-            if (recordedChunksRef.current.length > maxChunks) {
-              const excessChunks = recordedChunksRef.current.length - maxChunks;
-              recordedChunksRef.current.splice(0, excessChunks);
-              console.log(`VoiceSupport: Cleaned up ${excessChunks} old audio chunks to prevent memory bloat`);
-            }
-            lastChunkCleanupRef.current = now;
-          }
-          
-          // Avoid expensive base64 Data URI serialization every second during a live call.
+          // Keep every chunk until stop so longer support calls are not silently truncated.
         }
       };
     }
@@ -570,22 +556,23 @@ export default function VoiceSupportAgentPage() {
   };
 
   const handleScorePostCall = useCallback(async (id: string, transcript: string, retry = false) => {
-    if (!selectedProduct) return;
     if (retry) {
       const pending = prepareVoiceCallReview(transcript).review;
       setFinalCallArtifacts(prev => prev ? { ...prev, review: pending } : prev);
       updateActivity(id, { review: pending });
     }
-    const product = getProductByName(selectedProduct);
+    const productName = selectedProduct || 'General';
+    const product = getProductByName(productName);
     const result = await scoreVoiceCall(transcript, {
-      product: selectedProduct, agentName, brandUrl: product?.brandUrl,
-      productContext: product ? prepareKnowledgeBaseContext(knowledgeBaseFiles, product) : undefined,
+      product: productName, agentName, brandUrl: product?.brandUrl,
+      productContext: product ? prepareKnowledgeBaseContext(knowledgeBaseFiles, product) : 'No approved product context was available for this call; assess only what is evidenced in the transcript.',
     });
-    updateActivity(id, { review: result.review, ...(result.score ? { finalScore: result.score } : {}) });
+    const scoreSaved = await updateActivity(id, { review: result.review, ...(result.score ? { finalScore: result.score } : {}) });
+    if (!scoreSaved) toast({ variant: 'destructive', title: 'Score Not Saved', description: 'The scoring result was produced but could not be confirmed in server history.' });
     if (currentActivityId.current === id) {
       setFinalCallArtifacts(prev => prev ? { ...prev, review: result.review, score: result.score } : prev);
     }
-  }, [selectedProduct, agentName, getProductByName, knowledgeBaseFiles, updateActivity]);
+  }, [selectedProduct, agentName, getProductByName, knowledgeBaseFiles, updateActivity, toast]);
 
   const handleEndInteraction = useCallback(async (status: 'Completed' | 'Completed (Page Unloaded)' = 'Completed') => {
     const id = currentActivityId.current;
@@ -624,10 +611,17 @@ export default function VoiceSupportAgentPage() {
     }
     const { assessment, review } = prepareVoiceCallReview(finalTranscriptText, finalConversation);
     setFinalCallArtifacts({ transcript: finalTranscriptText, audioUri: fullAudioUri, recordingScope: recordingScopeRef.current, review });
-    updateActivity(id, {
+    const recordingSaved = await updateActivity(id, {
       status, review, fullTranscriptText: finalTranscriptText, fullConversation: finalConversation,
       fullCallAudioDataUri: fullAudioUri, recordingScope: recordingScopeRef.current,
     });
+    if (fullAudioUri && !recordingSaved) {
+      toast({
+        variant: 'destructive',
+        title: 'Recording Not Saved',
+        description: 'The support recording was captured in this session but could not be confirmed in server history. Keep this page open and retry saving.',
+      });
+    }
     if (review.status === 'pending') void handleScorePostCall(id, assessment.normalizedTranscript);
   }, [conversationLog, updateActivity, stopRecording, cancelAudio, stopRecordingGraph, blobToDataUri, handleScorePostCall]);
 
@@ -673,17 +667,24 @@ export default function VoiceSupportAgentPage() {
     }
   }, [callState, isRecording, startRecording, stopRecording]);
 
+  handleEndInteractionRef.current = handleEndInteraction;
+
   useEffect(() => {
-    const handleBeforeUnload = () => {
-        if (isInteractionStarted && currentActivityId.current) {
-            void handleEndInteraction('Completed (Page Unloaded)');
-        }
+    const handleBeforeUnload = (event: BeforeUnloadEvent) => {
+      if (isInteractionStarted && currentActivityId.current) {
+        event.preventDefault();
+        event.returnValue = '';
+      }
     };
     window.addEventListener('beforeunload', handleBeforeUnload);
-    return () => {
-        window.removeEventListener('beforeunload', handleBeforeUnload);
-    };
-  }, [isInteractionStarted, handleEndInteraction]);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [isInteractionStarted]);
+
+  useEffect(() => () => {
+    if (callStateRef.current !== 'CONFIGURING' && callStateRef.current !== 'ENDED') {
+      void handleEndInteractionRef.current?.('Completed (Page Unloaded)');
+    }
+  }, []);
 
 
   const handlePreviewVoice = useCallback(async () => {
@@ -802,27 +803,24 @@ export default function VoiceSupportAgentPage() {
     }
   }
 
-  const handleReset = () => {
-    if (currentActivityId.current && callStateRef.current !== 'CONFIGURING' && callStateRef.current !== 'ENDED') {
-      const existingActivity = activities.find(a => a.id === currentActivityId.current);
-      if(existingActivity) {
-          updateActivity(currentActivityId.current, {
-              ...(typeof existingActivity.details === 'object' && existingActivity.details !== null ? existingActivity.details : {}),
-              status: 'Completed (Reset)',
-              fullTranscriptText: conversationLog.map(t => `${mapSpeakerToRole(t.speaker)}: ${t.text}`).join('\n'),
-              fullConversation: conversationLog
-          });
-      }
-      toast({ title: 'Interaction Logged', description: 'The previous session was logged before resetting.' });
+  const handleReset = async () => {
+    // Use the same finalization and persistence path as End Interaction.
+    if (callStateRef.current !== 'CONFIGURING' && callStateRef.current !== 'ENDED') {
+      await handleEndInteraction('Completed');
     }
+    cancelAudio();
+    stopRecording();
+    if (supportsMediaRecorder) await stopRecordingGraph().catch(() => {});
     setCallState("CONFIGURING");
     currentActivityId.current = null;
     setConversationLog([]);
     setError(null);
     setFinalCallArtifacts(null);
     setCurrentTranscription("");
+    setCurrentRecordingDataUri(null);
+    setRecordingScope('full');
+    recordingScopeRef.current = 'full';
     endingRef.current = false;
-    cancelAudio();
   };
 
   const getCallStatusBadge = () => {
@@ -984,9 +982,11 @@ export default function VoiceSupportAgentPage() {
                           }}
                         />
                         <p className="text-xs text-muted-foreground mt-1">
-                          {isRecordingBuffering 
-                            ? "Loading full recording for seeking..."
-                            : "Full call recording - you can seek, rewind, and fast-forward"
+                          {isRecordingBuffering
+                            ? "Preparing captured audio for playback..."
+                            : recordingScope === 'customer_mic_only'
+                              ? "Customer microphone audio only; agent speech is preserved in the conversation transcript."
+                              : "Full two-way call recording - you can seek, rewind, and fast-forward."
                           }
                         </p>
                       </div>

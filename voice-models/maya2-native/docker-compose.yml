@@ -1,0 +1,23 @@
+services:
+  maya2-native:
+    build: .
+    restart: unless-stopped
+    environment:
+      MAYA_TTS_API_KEY: ${MAYA_TTS_API_KEY:?Set a long random API key in .env}
+      MAYA_TTS_MODEL_ID: maya-research/maya2-native
+      MAYA_TTS_MAX_SEATS: "1"
+      MAYA_TTS_DEFAULT_VOICE: Ahana
+    ports:
+      - "127.0.0.1:8080:8080"
+    volumes:
+      - maya-model-cache:/root/.cache/huggingface
+    deploy:
+      resources:
+        reservations:
+          devices:
+            - driver: nvidia
+              count: 1
+              capabilities: [gpu]
+
+volumes:
+  maya-model-cache:

@@ -72,7 +72,7 @@ const navStructure: SidebarNavEntry[] = [
     { href: "/rebuttal-generator", label: "Rebuttal Assistant", icon: MessageSquareReply },
   ]},
   { type: 'group', label: "Dialer & Contact Centre", icon: Headset, items: [
-    { href: "/telecalling-operations", label: "Dialer & Agent Console", icon: PhoneCall },
+    { href: "/dialer-portal", label: "Dialer Portal & Agent Desktop", icon: PhoneCall },
     { href: "/telecalling-mis", label: "Telecalling MIS", icon: BarChart3 },
   ]},
   { type: 'group', label: "AI Voice Agents", icon: Bot, items: [
@@ -91,8 +91,8 @@ const navStructure: SidebarNavEntry[] = [
     { href: "/combined-call-analysis", label: "Combined Call Analysis", icon: PieChart },
     { href: "/combined-call-analysis-dashboard", label: "Call Analysis History", icon: BarChart3 },
   ]},
-  { type: 'group', label: "Lifecycle & Engagement", icon: MessageSquareReply, items: [
-    { href: "/creative-studio", label: "Creative & Asset Studio", icon: Sparkles },
+  { type: 'group', label: "Content, Campaigns & Lifecycle", icon: MessageSquareReply, items: [
+    { href: "/creative-studio", label: "Universal Content & Creative Studio", icon: Sparkles },
     { href: "/engagement-studio", label: "Post-call Message Studio", icon: MessageSquareReply },
   ]},
   { type: 'group', label: "Training & Enablement", icon: BookOpen, items: [

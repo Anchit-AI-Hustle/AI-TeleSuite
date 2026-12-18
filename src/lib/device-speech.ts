@@ -10,33 +10,73 @@ let activeCancel: (() => void) | null = null;
 let activeUtterance: SpeechSynthesisUtterance | null = null;
 let speechGeneration = 0;
 
-// Memoized cloud TTS availability so calls don't waste a 503 roundtrip on every turn
-let cloudTtsAvailability: { available: boolean; checkedAt: number } | null = null;
+// Cache provider availability so unavailable engines do not create a failing
+// network roundtrip on every voice turn.
+type TtsAvailability = {
+  googleCloud: boolean;
+  maya2Native: boolean;
+  maya2NativeLocal: boolean;
+  checkedAt: number;
+};
+let ttsAvailability: TtsAvailability | null = null;
 const CLOUD_TTS_CACHE_TTL_MS = 5 * 60 * 1000;
 
 export function resetCloudTtsCache(): void {
-  cloudTtsAvailability = null;
+  ttsAvailability = null;
+}
+
+export async function getTtsAvailability(): Promise<{ googleCloud: boolean; maya2Native: boolean; maya2NativeLocal: boolean }> {
+  const now = Date.now();
+  if (ttsAvailability && now - ttsAvailability.checkedAt < CLOUD_TTS_CACHE_TTL_MS) {
+    return {
+      googleCloud: ttsAvailability.googleCloud,
+      maya2Native: ttsAvailability.maya2Native,
+      maya2NativeLocal: ttsAvailability.maya2NativeLocal,
+    };
+  }
+
+  const [serverResult, localResult] = await Promise.allSettled([
+    fetch('/api/tts', { method: 'GET', cache: 'no-store', signal: AbortSignal.timeout(5000) }),
+    fetch('http://127.0.0.1:8000/health', { method: 'GET', cache: 'no-store', signal: AbortSignal.timeout(2000) }),
+  ]);
+
+  let googleCloud = false;
+  let maya2NativeRemote = false;
+  let maya2NativeLocal = false;
+
+  if (serverResult.status === 'fulfilled' && serverResult.value.ok) {
+    const data = (await serverResult.value.json().catch(() => null)) as {
+      configured?: boolean;
+      maya2NativeConfigured?: boolean;
+    } | null;
+    googleCloud = Boolean(data?.configured);
+    maya2NativeRemote = Boolean(data?.maya2NativeConfigured);
+  }
+
+  if (localResult.status === 'fulfilled' && localResult.value.ok) {
+    const localData = (await localResult.value.json().catch(() => null)) as {
+      ok?: boolean;
+      model?: string;
+      runtime?: string;
+    } | null;
+    maya2NativeLocal = localData?.ok === true && localData.runtime === 'mlx-apple-silicon' && Boolean(localData.model && (localData.model === 'maya-research/maya2-native' || localData.model === 'theoracleguy/maya2-native-mlx-8bit'));
+  }
+
+  ttsAvailability = {
+    googleCloud,
+    maya2Native: maya2NativeLocal || maya2NativeRemote,
+    maya2NativeLocal,
+    checkedAt: now,
+  };
+  return {
+    googleCloud: ttsAvailability.googleCloud,
+    maya2Native: ttsAvailability.maya2Native,
+    maya2NativeLocal: ttsAvailability.maya2NativeLocal,
+  };
 }
 
 export async function isCloudTtsAvailable(): Promise<boolean> {
-  const now = Date.now();
-  if (cloudTtsAvailability && now - cloudTtsAvailability.checkedAt < CLOUD_TTS_CACHE_TTL_MS) {
-    return cloudTtsAvailability.available;
-  }
-  try {
-    const res = await fetch('/api/tts', { method: 'GET', cache: 'no-store', signal: AbortSignal.timeout(5000) });
-    if (!res.ok) {
-      cloudTtsAvailability = { available: false, checkedAt: now };
-      return false;
-    }
-    const data = (await res.json().catch(() => null)) as { configured?: boolean } | null;
-    const configured = Boolean(data?.configured);
-    cloudTtsAvailability = { available: configured, checkedAt: now };
-    return configured;
-  } catch {
-    cloudTtsAvailability = { available: false, checkedAt: now };
-    return false;
-  }
+  return (await getTtsAvailability()).googleCloud;
 }
 
 export function splitSpeechChunks(text: string, maxLen = 180): string[] {
@@ -322,12 +362,19 @@ export async function speakOnDevice(text: string, profile: string): Promise<void
   }
 }
 
+export function isDeviceVoiceProfile(profile: string): boolean {
+  return profile.startsWith('browser:') || profile.startsWith('locale:');
+}
+
 export async function synthesizeOrSpeak(
   request: { text: string; voice: string; preferRecordableAudio?: boolean },
   synthesize: (r: { text: string; voice: string; languageCode?: string }) => Promise<{ audioDataUri: string }>
 ): Promise<SynthesisOrSpeakResult> {
-  const isDeviceProfile = request.voice.startsWith('browser:') || request.voice.startsWith('locale:');
-  if (isDeviceProfile && !request.preferRecordableAudio) {
+  const isDeviceProfile = isDeviceVoiceProfile(request.voice);
+  // A browser/locale voice ID is an explicit user choice. Never silently replace
+  // it with a generic server voice just because the server fallback responds.
+  // Device speech is marked as microphone-only in the call recorder.
+  if (isDeviceProfile) {
     await speakOnDevice(request.text, request.voice);
     return { mode: 'device' };
   }

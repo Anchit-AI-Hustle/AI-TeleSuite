@@ -285,6 +285,9 @@ export function CallScoringResultsTable({ results, progressById }: CallScoringRe
                         agentName={selectedResult.agentName}
                         product={selectedResult.product}
                         audioDataUri={selectedResult.details.audioDataUri}
+                        recordingId={selectedResult.details.recordingId}
+                        activityId={selectedResult.id}
+                        recordingScope={selectedResult.details.recordingScope}
                         isHistoricalView={true}
                     />
                   ) : (

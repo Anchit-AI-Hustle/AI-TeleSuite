@@ -1,18 +1,14 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { SESSION_COOKIE, sessionSecret, verifySessionToken } from '@/lib/auth/session';
-
-export type AppRole = 'admin' | 'manager' | 'agent';
+import { findRoleById } from '@/lib/auth/users';
+import { roleCanAccess, type AppRole } from '@/lib/auth/access-control';
 
 export interface AuthenticatedContext {
   userId: string;
   role: AppRole;
 }
 
-const ROLE_RANK: Record<AppRole, number> = {
-  agent: 1,
-  manager: 2,
-  admin: 3,
-};
+const LEGACY_OWNER_ID = '00000000-0000-4000-8000-000000000001';
 
 export async function requireAuthSession(
   req: NextRequest,
@@ -34,14 +30,30 @@ export async function requireAuthSession(
     };
   }
 
-  // Default role is 'admin' for primary workspace owner until multi-seat roles are assigned
-  const roleHeader = req.headers.get('x-user-role')?.toLowerCase();
-  const role: AppRole =
-    roleHeader === 'agent' || roleHeader === 'manager' || roleHeader === 'admin'
-      ? roleHeader
-      : 'admin';
+  // Roles come only from the server-side account record. Client-supplied
+  // x-user-role headers are untrusted and must never grant privileges.
+  let role: AppRole;
+  if (userId === LEGACY_OWNER_ID) {
+    role = 'admin';
+  } else {
+    try {
+      const storedRole = await findRoleById(userId);
+      if (!storedRole) {
+        return {
+          ok: false,
+          response: NextResponse.json({ ok: false, error: 'Account role unavailable' }, { status: 503 }),
+        };
+      }
+      role = storedRole;
+    } catch {
+      return {
+        ok: false,
+        response: NextResponse.json({ ok: false, error: 'Authorization service unavailable' }, { status: 503 }),
+      };
+    }
+  }
 
-  if (ROLE_RANK[role] < ROLE_RANK[minimumRole]) {
+  if (!roleCanAccess(role, minimumRole)) {
     return {
       ok: false,
       response: NextResponse.json(

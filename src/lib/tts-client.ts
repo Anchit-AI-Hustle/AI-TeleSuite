@@ -36,22 +36,56 @@ export async function synthesizeSpeechOnClient(request: SynthesisRequest): Promi
   currentSynthesisRequest = controller;
 
   try {
-    const endpoint = '/api/tts';
-    const response = await fetch(endpoint, {
-      method: "POST",
-      signal: controller.signal,
-      headers: {
-        "Content-Type": "application/json",
-      },
-      body: JSON.stringify({
-        text: request.text,
-        voiceName: request.voice,
-        languageCode: request.languageCode,
-        speakingRate: request.speakingRate,
-        pitch: request.pitch,
-        audioEncoding: request.audioEncoding,
-      }),
-    });
+    const isMaya2 = request.voice?.startsWith('maya2:') || false;
+    let response: Response;
+
+    if (isMaya2) {
+      const [, language = 'hi', voice = 'Ahana'] = (request.voice || '').split(':');
+      try {
+        response = await fetch('http://127.0.0.1:8000/v1/audio/speech', {
+          method: 'POST',
+          signal: controller.signal,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            input: request.text,
+            language,
+            voice,
+            response_format: 'wav',
+          }),
+        });
+      } catch (localError) {
+        if (controller.signal.aborted) throw localError;
+        // A local Mac model is preferred. If it is not running, try the
+        // explicitly configured private model endpoint through the app API.
+        response = await fetch('/api/tts', {
+          method: 'POST',
+          signal: controller.signal,
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            text: request.text,
+            voiceName: request.voice,
+            languageCode: language,
+            speakingRate: request.speakingRate,
+            pitch: request.pitch,
+            audioEncoding: request.audioEncoding,
+          }),
+        });
+      }
+    } else {
+      response = await fetch('/api/tts', {
+        method: 'POST',
+        signal: controller.signal,
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          text: request.text,
+          voiceName: request.voice,
+          languageCode: request.languageCode,
+          speakingRate: request.speakingRate,
+          pitch: request.pitch,
+          audioEncoding: request.audioEncoding,
+        }),
+      });
+    }
 
     if (!response.ok) {
       const contentType = response.headers.get("content-type");

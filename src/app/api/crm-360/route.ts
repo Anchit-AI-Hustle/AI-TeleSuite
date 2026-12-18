@@ -47,8 +47,8 @@ export async function GET(req: NextRequest) {
         ? q`select * from ats_crm_events where owner_id=${owner} and lead_id=${leadId} order by created_at desc limit 100`
         : q`select * from ats_crm_events where owner_id=${owner} order by created_at desc limit 200`,
       leadId
-        ? q`select * from ats_crm_cases where owner_id=${owner} and lead_id=${leadId} order by created_at desc limit 100`.catch(() => [])
-        : q`select * from ats_crm_cases where owner_id=${owner} order by created_at desc limit 200`.catch(() => []),
+        ? q`select * from ats_crm_cases where owner_id=${owner} and lead_id=${leadId} order by created_at desc limit 100`
+        : q`select * from ats_crm_cases where owner_id=${owner} order by created_at desc limit 200`,
       includeMetrics ? q`select id, name, phone, product, source, consent, stage, notes, archived_at, details from ats_crm_leads where owner_id=${owner} limit 500` : Promise.resolve([]),
       includeMetrics ? q`select overall_score, analysis_json from ats_automation_jobs where owner_id=${owner} order by created_at desc limit 200` : Promise.resolve([]),
     ]);
@@ -138,6 +138,12 @@ const bulkLeadsInput = z.object({
     .max(500),
 });
 
+const mergeLeadsInput = z.object({
+  kind: z.literal('merge_leads'),
+  primaryLeadId: z.string().uuid(),
+  duplicateLeadIds: z.array(z.string().uuid()).min(1).max(10),
+});
+
 const lifecycleEventInput = z.object({
   kind: z.literal('lifecycle_event'),
   leadId: z.string().uuid(),
@@ -166,6 +172,7 @@ const postSchema = z.discriminatedUnion('kind', [
   taskInput,
   bulkLeadsInput,
   lifecycleEventInput,
+  mergeLeadsInput,
   supportCaseInput,
 ]);
 
@@ -193,10 +200,10 @@ export async function POST(req: NextRequest) {
         insert into ats_crm_cases (owner_id, lead_id, product, subject, description, severity, status, assigned_agent, sla_due_at)
         select ${owner}, lead.id, lead.product, ${d.subject}, ${d.description}, ${d.severity}, 'open', ${d.assignedAgent}, ${d.slaDueAt || null}
         from ats_crm_leads lead
-        where lead.owner_id=${owner} and lead.id=${d.leadId} and lead.archived_at is null
+        where lead.owner_id=${owner} and lead.id=${d.leadId} and lead.archived_at is null and lead.product=${d.product}
         returning *
       `;
-      if (!rows.length) return reply({ error: 'Contact not found' }, 404);
+      if (!rows.length) return reply({ error: 'Active contact not found for the selected product' }, 404);
       await q`
         insert into ats_crm_events (owner_id, lead_id, kind, detail)
         values (${owner}, ${d.leadId}, 'support_case_opened', ${JSON.stringify({ subject: d.subject, severity: d.severity })}::jsonb)
@@ -295,6 +302,44 @@ export async function POST(req: NextRequest) {
       return reply({ event: rows[0] }, 201);
     }
 
+    if (d.kind === 'merge_leads') {
+      const duplicateIds = [...new Set(d.duplicateLeadIds)].filter(id => id !== d.primaryLeadId);
+      if (!duplicateIds.length) return reply({ error: 'Select at least one distinct duplicate contact.' }, 400);
+      const ids = [d.primaryLeadId, ...duplicateIds];
+      const records = await Promise.all(ids.map(id => q`
+        select id, name, phone, product, consent, stage, notes, details, archived_at
+        from ats_crm_leads where owner_id=${owner} and id=${id} and archived_at is null limit 1
+      `));
+      const selected = records.flat() as Array<{id:string;name:string;phone:string;product:string;consent:boolean;stage:string;notes:string;details:Record<string,unknown>|null;archived_at:string|null}>;
+      if (selected.length !== ids.length) return reply({ error: 'One or more contacts are missing, archived, or inaccessible.' }, 404);
+      const primary = selected.find(row => row.id === d.primaryLeadId)!;
+      const canonicalPhone = normalizeCrmPhone(primary.phone);
+      if (!canonicalPhone || selected.some(row => row.product !== primary.product || normalizeCrmPhone(row.phone) !== canonicalPhone)) {
+        return reply({ error: 'Merge is restricted to contacts with the same verified phone number and product. Cross-product records must remain separate.' }, 409);
+      }
+      const mergedDetails = Object.assign({}, ...selected.filter(row => row.id !== primary.id).map(row => row.details || {}), primary.details || {});
+      const mergedNotes = [...new Set(selected.map(row => String(row.notes || '').trim()).filter(Boolean))].join('\n\n').slice(0, 2000);
+      // Consent is deliberately conservative: one opt-out keeps the merged identity suppressed.
+      const mergedConsent = selected.every(row => row.consent === true);
+      const mergedStage = selected.some(row => row.stage === 'opted-out') ? 'opted-out' : (!mergedConsent ? 'new' : primary.stage);
+      const statements = [
+        q`update ats_crm_leads set details=${JSON.stringify(mergedDetails)}::jsonb, notes=${mergedNotes}, consent=${mergedConsent}, stage=${mergedStage}, updated_at=now() where owner_id=${owner} and id=${primary.id}`,
+        ...duplicateIds.flatMap(id => [
+          q`update ats_call_logs set lead_id=${primary.id} where owner_id=${owner} and lead_id=${id}`,
+          q`update ats_crm_opportunities set lead_id=${primary.id} where owner_id=${owner} and lead_id=${id}`,
+          q`update ats_crm_subscriptions set lead_id=${primary.id} where owner_id=${owner} and lead_id=${id}`,
+          q`update ats_crm_tasks set lead_id=${primary.id} where owner_id=${owner} and lead_id=${id}`,
+          q`update ats_crm_events set lead_id=${primary.id} where owner_id=${owner} and lead_id=${id}`,
+          q`update ats_engagement_drafts set lead_id=${primary.id} where owner_id=${owner} and lead_id=${id}`,
+          q`update ats_creative_assets set lead_id=${primary.id} where owner_id=${owner} and lead_id=${id}`,
+          q`update ats_crm_leads set archived_at=now(), updated_at=now() where owner_id=${owner} and id=${id} and archived_at is null`,
+        ]),
+        q`insert into ats_crm_events (owner_id, lead_id, kind, detail) values (${owner}, ${primary.id}, 'contacts_merged', ${JSON.stringify({ mergedLeadIds: duplicateIds, mergedCount: duplicateIds.length, consentPreserved: mergedConsent, product: primary.product })}::jsonb)`,
+      ];
+      await q.transaction(statements);
+      return reply({ ok: true, primaryLeadId: primary.id, mergedCount: duplicateIds.length, consent: mergedConsent, stage: mergedStage });
+    }
+
     // Bulk lead import with strict phone validation & deduplication
     let inserted = 0;
     let duplicates = 0;
@@ -388,13 +433,13 @@ export async function PATCH(req: NextRequest) {
   try {
     const q = await getCrmDb();
     if (d.kind === 'case') {
-      await q`
+      const rows = await q`
         update ats_crm_cases
-        set status=${d.status},
-            resolution_notes=coalesce(${d.resolutionNotes ?? null}, resolution_notes),
-            updated_at=now()
+        set status=${d.status}, resolution_notes=coalesce(${d.resolutionNotes ?? null}, resolution_notes), updated_at=now()
         where owner_id=${owner} and id=${d.id}
+        returning id
       `;
+      if (!rows.length) return reply({ error: 'Support case not found' }, 404);
       return reply({ ok: true });
     }
     if (d.kind === 'task') {

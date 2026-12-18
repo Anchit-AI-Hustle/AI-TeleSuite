@@ -374,6 +374,19 @@ export const LEGACY_PRODUCT_ALIASES: Record<string, string> = {
   general: 'General',
 };
 
+export function normalizeProductIdentity(value: string): string {
+  return normalizeProductToken(resolveCanonicalProductName(value));
+}
+
+export function productIdentityKey(product: Pick<ProductObject, 'name' | 'displayName'>): string {
+  const nameKey = normalizeProductIdentity(product.name || '');
+  const displayKey = normalizeProductIdentity(product.displayName || '');
+  const known = new Set(Object.values(LEGACY_PRODUCT_ALIASES).map(normalizeProductToken));
+  if (known.has(nameKey)) return nameKey;
+  if (known.has(displayKey)) return displayKey;
+  return nameKey || displayKey;
+}
+
 export function resolveCanonicalProductName(nameOrDisplayName: string): string {
   const trimmed = (nameOrDisplayName || '').trim();
   if (!trimmed) return trimmed;

@@ -65,7 +65,7 @@ export function useWhisper({
             recognitionRef.current.onerror = null;
             try {
                 recognitionRef.current.abort();
-            } catch(e) {}
+            } catch { /* Recognition may already be stopped; cleanup is best-effort. */ }
         }
     }
   }, []);

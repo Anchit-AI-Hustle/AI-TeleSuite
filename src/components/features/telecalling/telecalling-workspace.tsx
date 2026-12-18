@@ -75,6 +75,14 @@ interface CallLogRow {
   duration_seconds: number;
   notes: string;
   created_at: string;
+  call_intelligence_status?: string;
+  call_intelligence_error?: string;
+  automation_job_id?: string | null;
+  engagement_draft_id?: string | null;
+  engagement_draft_status?: string | null;
+  engagement_draft_error?: string | null;
+  overall_score?: number | null;
+  transcript?: string;
 }
 
 interface AgentLeaderboardRow {
@@ -124,6 +132,8 @@ export function TelecallingWorkspace() {
 
   const [activeAgent, setActiveAgent] = useState('Anchit');
   const [selectedDialerId, setSelectedDialerId] = useState<string>('');
+  const [dialingMode, setDialingMode] = useState<'manual' | 'preview' | 'progressive' | 'power' | 'predictive'>('preview');
+  const [activeCallExternalId, setActiveCallExternalId] = useState('');
   const [activeLead, setActiveLead] = useState<PrioritizedQueueItem | null>(null);
   const [callTimerSec, setCallTimerSec] = useState(0);
   const [inCall, setInCall] = useState(false);
@@ -132,8 +142,11 @@ export function TelecallingWorkspace() {
   const [callStatus, setCallStatus] = useState<'completed' | 'connected' | 'no-answer' | 'busy' | 'failed'>('completed');
   const [disposition, setDisposition] = useState('Interested');
   const [notes, setNotes] = useState('');
+  const [recordingUrl, setRecordingUrl] = useState('');
   const [callbackAt, setCallbackAt] = useState('');
   const [savingCall, setSavingCall] = useState(false);
+  const [retryingCallId, setRetryingCallId] = useState<string | null>(null);
+  const [endingCall, setEndingCall] = useState(false);
 
   // Dialer config form
   const [dialerName, setDialerName] = useState('');
@@ -179,6 +192,18 @@ export function TelecallingWorkspace() {
   }, [loadDialerData]);
 
   useEffect(() => {
+    const hasRecentPendingCall = callLogs.some((call) => {
+      const pendingStatus = ['ringing', 'connected', 'ending'].includes(call.call_status || '') ||
+        ['awaiting_recording', 'queued', 'scoring'].includes(call.call_intelligence_status || '');
+      const ageMs = call.created_at ? Date.now() - new Date(call.created_at).getTime() : 0;
+      return pendingStatus && ageMs >= 0 && ageMs < 2 * 60 * 60 * 1000;
+    });
+    if (!hasRecentPendingCall) return;
+    const interval = setInterval(() => void loadDialerData(), 7000);
+    return () => clearInterval(interval);
+  }, [callLogs, loadDialerData]);
+
+  useEffect(() => {
     if (!inCall) return;
     const id = setInterval(() => setCallTimerSec((s) => s + 1), 1000);
     return () => clearInterval(id);
@@ -195,8 +220,10 @@ export function TelecallingWorkspace() {
   const handleClickToCall = async (item: PrioritizedQueueItem) => {
     setActiveLead(item);
     setCallTimerSec(0);
-    setInCall(true);
+    setInCall(false);
+    setActiveCallExternalId('');
     setNotes('');
+    setRecordingUrl('');
 
     try {
       const res = await fetch('/api/dialer', {
@@ -209,21 +236,98 @@ export function TelecallingWorkspace() {
           agentName: activeAgent,
           customerPhone: item.lead.phone,
           product: item.lead.product,
+          dialingMode,
         }),
       });
-      const data = (await res.json()) as { mode?: string; telUri?: string; error?: string };
+      const data = (await res.json()) as { mode?: string; telUri?: string; externalCallId?: string; error?: string };
+      if (data.externalCallId) setActiveCallExternalId(data.externalCallId);
+      if (!res.ok) {
+        toast({ variant: 'destructive', title: 'Dialer Error', description: data.error || 'Call failed' });
+        setActiveLead(null);
+        return;
+      }
       if (data.mode === 'dialer_api_connected') {
+        setInCall(true);
         toast({ title: 'Dialer Connected', description: `Calling ${item.lead.name} via configured dialer.` });
       } else if (data.mode === 'softphone_handoff' && data.telUri) {
+        setInCall(true);
         toast({
           title: 'Softphone / Mobile Handoff',
-          description: `Timer started for ${item.lead.name} (${item.lead.phone}).`,
+          description: `Opening your phone app for ${item.lead.name} (${item.lead.phone}). Return here to save the call outcome.`,
         });
-      } else if (!res.ok) {
-        toast({ variant: 'destructive', title: 'Dialer Error', description: data.error || 'Call failed' });
+        window.location.assign(data.telUri);
+      } else {
+        toast({ variant: 'destructive', title: 'Dialer Unavailable', description: 'The provider did not confirm a call attempt.' });
+        setActiveLead(null);
       }
     } catch {
-      toast({ variant: 'destructive', title: 'Dialer Unreachable' });
+      setActiveLead(null);
+      toast({ variant: 'destructive', title: 'Dialer Unreachable', description: 'No call attempt was confirmed.' });
+    }
+  };
+
+  const handleRetryCallScoring = async (call: CallLogRow) => {
+    if (!call.automation_job_id) {
+      toast({ variant: 'destructive', title: 'No scoring job linked', description: 'Re-ingest the recording before retrying this call.' });
+      return;
+    }
+    setRetryingCallId(call.id);
+    try {
+      const response = await fetch('/api/call-automation', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ action: 'retry_job', jobId: call.automation_job_id }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || 'Could not retry call scoring.');
+      await loadDialerData();
+      toast({
+        title: data.status === 'completed' ? 'Call rescored successfully' : 'Scoring retry started',
+        description: data.status === 'completed' ? 'The call record now contains the latest transcript and score.' : 'The call record will show the scoring result when processing finishes.',
+      });
+    } catch (error) {
+      toast({ variant: 'destructive', title: 'Scoring retry failed', description: error instanceof Error ? error.message : 'Try again after checking the recording.' });
+    } finally {
+      setRetryingCallId(null);
+    }
+  };
+
+  const handleEndCall = async () => {
+    if (!activeCallExternalId || !selectedDialerId) {
+      toast({
+        title: 'End the call on your phone',
+        description: 'This is a manual phone handoff. TeleSuite cannot remotely hang up a call without a connected provider call-control API.',
+      });
+      setInCall(false);
+      return;
+    }
+    setEndingCall(true);
+    try {
+      const response = await fetch('/api/dialer', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          action: 'hangup_call',
+          externalCallId: activeCallExternalId,
+          dialerConfigId: selectedDialerId,
+        }),
+      });
+      const data = await response.json().catch(() => ({}));
+      if (!response.ok) throw new Error(data.error || 'The provider did not confirm the hangup request.');
+      setInCall(false);
+      await loadDialerData();
+      toast({
+        title: 'Hangup requested',
+        description: 'Waiting for the provider terminal callback before marking the call fully ended.',
+      });
+    } catch (error) {
+      toast({
+        variant: 'destructive',
+        title: 'Could not end provider call',
+        description: error instanceof Error ? error.message : 'Check provider connectivity and try again.',
+      });
+    } finally {
+      setEndingCall(false);
     }
   };
 
@@ -243,22 +347,33 @@ export function TelecallingWorkspace() {
           product: activeLead.lead.product,
           agentName: activeAgent,
           customerPhone: activeLead.lead.phone,
+          externalCallId: activeCallExternalId || undefined,
           direction: 'outbound',
           callStatus,
           disposition,
           durationSeconds: callTimerSec,
           notes,
+          recordingUrl,
           callbackAt: callbackAt ? new Date(callbackAt).toISOString() : null,
         }),
       });
-      const data = (await res.json()) as { error?: string };
+      const data = (await res.json()) as { error?: string; intelligenceStatus?: string; overallScore?: number; queuedJobId?: string | null };
       if (!res.ok) throw new Error(data.error || 'Failed to log call');
       setActiveLead(null);
+      setActiveCallExternalId('');
       setCallTimerSec(0);
+      setRecordingUrl('');
       await loadDialerData();
+      const intelligence = data.intelligenceStatus === 'completed'
+        ? 'Recording transcribed and scored; CRM and QA workflow updated.'
+        : data.intelligenceStatus === 'failed'
+          ? 'Call saved, but AI scoring failed. The record remains available for retry.'
+          : data.intelligenceStatus === 'not_scoreable'
+            ? 'Call saved. No connected recording was available to score.'
+            : 'Call saved. Intelligence will run when a recording is attached.';
       toast({
-        title: 'Call Logged & CRM Synced',
-        description: `Disposition "${disposition}" saved and pipeline/tasks updated.`,
+        title: data.intelligenceStatus === 'completed' ? 'Call Scored & CRM Synced' : 'Call Logged & CRM Synced',
+        description: `${intelligence}${typeof data.overallScore === 'number' ? ` Score: ${data.overallScore}/5.` : ''}`,
       });
     } catch (err) {
       toast({
@@ -319,16 +434,16 @@ export function TelecallingWorkspace() {
 
   return (
     <div className="flex flex-col h-full">
-      <PageHeader title="Dialer & Telecalling Operations" />
+      <PageHeader title="Dialer Portal & Agent Desktop" />
       <main className="flex-1 overflow-y-auto p-4 md:p-6 space-y-6">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div>
             <h1 className="text-2xl font-bold flex items-center gap-2">
               <Headset className="h-6 w-6 text-primary" />
-              Dialer + CRM Calling Console & Agent Syncup
+              Unified Dialer Portal · Agent Desktop
             </h1>
             <p className="text-sm text-muted-foreground">
-              Prioritized smart call queue, click-to-call dialer integration, live disposition wrap-up, and real-time agent productivity analytics.
+              Preview, progressive, power and predictive campaign modes; CRM screen-pop, consent-safe calling, recording-linked QA and agent productivity. Automatic modes require a connected provider adapter.
             </p>
           </div>
           <div className="flex items-center gap-3">
@@ -339,6 +454,24 @@ export function TelecallingWorkspace() {
                 onChange={(e) => setActiveAgent(e.target.value)}
                 className="h-8 w-36 text-xs"
               />
+            </div>
+            <div className="space-y-1">
+              <Label className="text-xs">Dialing Mode</Label>
+              <Select value={dialingMode} onValueChange={(value) => setDialingMode(value as typeof dialingMode)}>
+                <SelectTrigger className="h-8 w-36 text-xs"><SelectValue /></SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="manual">Manual</SelectItem>
+                  <SelectItem value="preview">Preview</SelectItem>
+                  <SelectItem value="progressive">Progressive</SelectItem>
+                  <SelectItem value="power">Power</SelectItem>
+                  <SelectItem value="predictive">Predictive</SelectItem>
+                </SelectContent>
+              </Select>
+              {['progressive', 'power', 'predictive'].includes(dialingMode) && (
+                <p className="max-w-36 text-[10px] leading-tight text-muted-foreground">
+                  Requires a connected provider adapter. This mode is never simulated.
+                </p>
+              )}
             </div>
             <div className="space-y-1">
               <Label className="text-xs">Connected Dialer</Label>
@@ -471,9 +604,9 @@ export function TelecallingWorkspace() {
                         variant="destructive"
                         size="sm"
                         className="w-full"
-                        onClick={() => setInCall(false)}
+                        onClick={() => void handleEndCall()} disabled={endingCall}
                       >
-                        <PhoneOff className="mr-1.5 h-4 w-4" /> End Call & Enter Wrap-Up
+                        <PhoneOff className="mr-1.5 h-4 w-4" /> {endingCall ? 'Ending Call…' : 'End Call & Enter Wrap-Up'}
                       </Button>
                     )}
 
@@ -520,6 +653,18 @@ export function TelecallingWorkspace() {
                         value={callbackAt}
                         onChange={(e) => setCallbackAt(e.target.value)}
                       />
+                    </div>
+
+                    <div className="space-y-1">
+                      <Label className="text-xs">Recording URL (optional)</Label>
+                      <Input
+                        type="url"
+                        maxLength={2048}
+                        value={recordingUrl}
+                        onChange={(e) => setRecordingUrl(e.target.value)}
+                        placeholder="Paste the dialer recording's secure HTTPS URL to trigger transcription and scoring"
+                      />
+                      <p className="text-xs text-muted-foreground">If your dialer sends recordings by webhook, this field can remain blank; the recording event will attach automatically.</p>
                     </div>
 
                     <div className="space-y-1">
@@ -669,6 +814,8 @@ export function TelecallingWorkspace() {
                       <TableHead>Product</TableHead>
                       <TableHead>Status</TableHead>
                       <TableHead>Disposition</TableHead>
+                      <TableHead>AI Intelligence</TableHead>
+                      <TableHead>Follow-up Draft</TableHead>
                       <TableHead>Duration</TableHead>
                       <TableHead>Notes</TableHead>
                     </TableRow>
@@ -681,8 +828,26 @@ export function TelecallingWorkspace() {
                         <TableCell className="text-xs">{c.product}</TableCell>
                         <TableCell className="text-xs">{c.call_status}</TableCell>
                         <TableCell className="text-xs">{c.disposition}</TableCell>
+                        <TableCell className="text-xs">
+                          <div className="flex items-center gap-2">
+                            <span>{c.call_intelligence_status === 'completed' ? `Scored${typeof c.overall_score === 'number' ? ` · ${c.overall_score}/5` : ''}` : c.call_intelligence_status === 'failed' ? 'Scoring failed' : c.call_intelligence_status === 'not_scoreable' ? 'Not scoreable' : c.call_intelligence_status === 'scoring' ? 'Scoring…' : 'Awaiting recording'}</span>
+                            {c.call_intelligence_status === 'failed' && c.automation_job_id && (
+                              <Button type="button" size="sm" variant="outline" className="h-6 px-2 text-[10px]" disabled={retryingCallId === c.id} onClick={() => handleRetryCallScoring(c)}>
+                                {retryingCallId === c.id ? 'Retrying…' : 'Retry'}
+                              </Button>
+                            )}
+                          </div>
+                        </TableCell>
+                        <TableCell className="text-xs" title={c.engagement_draft_error || ''}>
+                          {c.engagement_draft_id ? <a href="/engagement-studio" className="text-primary underline">Review draft</a>
+                            : c.engagement_draft_status === 'generating' ? 'Generating…'
+                            : c.engagement_draft_status === 'failed' ? 'Draft failed'
+                            : c.engagement_draft_status === 'skipped_consent' ? 'Consent blocked'
+                            : c.engagement_draft_status === 'skipped_no_lead' ? 'No CRM match'
+                            : c.engagement_draft_status === 'not_needed' ? 'Not needed' : '—'}
+                        </TableCell>
                         <TableCell className="text-xs">{formatTimer(c.duration_seconds)}</TableCell>
-                        <TableCell className="text-xs max-w-xs truncate">{c.notes || '—'}</TableCell>
+                        <TableCell className="text-xs max-w-xs truncate">{c.notes || c.call_intelligence_error || '—'}</TableCell>
                       </TableRow>
                     ))}
                   </TableBody>
@@ -714,7 +879,7 @@ export function TelecallingWorkspace() {
                   </div>
                   <div className="space-y-1">
                     <Label>Provider</Label>
-                    <Select value={provider} onValueChange={setProvider}>
+                    <Select value={provider} onValueChange={(value) => { setProvider(value); if (value === 'exotel') setApiEndpoint(''); }}>
                       <SelectTrigger>
                         <SelectValue />
                       </SelectTrigger>
@@ -728,14 +893,21 @@ export function TelecallingWorkspace() {
                         <SelectItem value="custom_rest">Custom REST / Webhook</SelectItem>
                       </SelectContent>
                     </Select>
+                    <p className="text-[10px] leading-tight text-muted-foreground">
+                      Exotel has a native server-side adapter. Other listed providers currently use the allow-listed Custom REST adapter contract.
+                    </p>
                   </div>
                   <div className="space-y-1">
                     <Label>Click-to-Call API Endpoint URL</Label>
                     <Input
                       value={apiEndpoint}
                       onChange={(e) => setApiEndpoint(e.target.value)}
-                      placeholder="https://..."
+                      placeholder={provider === 'exotel' ? 'Leave blank for native Exotel adapter' : 'https://...'}
+                      disabled={provider === 'exotel'}
                     />
+                    <p className="text-[10px] leading-tight text-muted-foreground">
+                      {provider === 'exotel' ? 'Configure EXOTEL_* credentials and EXOTEL_FLOW_URL as server secrets.' : 'Custom endpoint must use HTTPS and its hostname must be allow-listed in DIALER_ALLOWED_HOSTS.'}
+                    </p>
                   </div>
                   <div className="space-y-1">
                     <Label>Caller ID / DID</Label>
