@@ -37,7 +37,7 @@ Set these server-side secrets in the deployment environment:
 - `EXOTEL_AGENT_PHONE` (optional fallback; preferably maintain each agent's phone in Agent Roster)
 - `EXOTEL_API_HOST` (defaults to `api.in.exotel.com`; only India and Singapore hosts are accepted)
 
-The adapter uses Exotel's **Connect Two Numbers** API: it rings the selected agent first (`From`), then the customer (`To`), presents the ExoPhone caller ID, records dual-channel audio and sends answered/terminal callbacks. It passes the local attempt ID in `CustomField` and signs the callback with a per-call HMAC token. The webhook maps `CallSid`, `Status`, `To`, `From`, `RecordingUrl`, `ConversationDuration` and `Direction` back to the TeleSuite call record.
+The adapter uses Exotel's **Connect Two Numbers** API: it rings the selected agent first (`From`), then the customer (`To`), presents the ExoPhone caller ID, records dual-channel audio and sends answered/terminal callbacks. It passes the local attempt ID in `CustomField` and signs the callback with a per-call HMAC token. The webhook maps `CallSid`, `Status`, `To`, `From`, `RecordingUrl`, `ConversationDuration` and `Direction` back to the TeleSuite call record. The End Call control queries Exotel's active legs and issues the documented hangup action; the record stays in an `ending` state until the terminal callback confirms completion.
 
 The current Exotel adapter intentionally supports manual/preview two-leg calls. It rejects progressive/power/predictive mode selection because a single-call Connect request is not a campaign pacing engine. Configure a campaign-capable adapter before enabling those modes.
 
