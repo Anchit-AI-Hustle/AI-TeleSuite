@@ -395,6 +395,19 @@ export async function GET(req: NextRequest) {
   }
 }
 
+function isSafePublicHttpsUrl(value: string): boolean {
+  try {
+    const url = new URL(value);
+    const host = url.hostname.toLowerCase();
+    const privateHost = host === 'localhost' || host.endsWith('.local') || host === '::1' || host === '0.0.0.0' ||
+      /^127\./.test(host) || /^10\./.test(host) || /^192\.168\./.test(host) || /^169\.254\./.test(host) ||
+      /^172\.(1[6-9]|2\d|3[01])\./.test(host) || /^fc[0-9a-f]{2}:/i.test(host) || /^fe80:/i.test(host);
+    return url.protocol === 'https:' && !url.username && !url.password && !privateHost;
+  } catch {
+    return false;
+  }
+}
+
 const createSourceSchema = z.object({
   action: z.literal('create_source'),
   name: z.string().trim().min(1).max(120),
@@ -417,7 +430,7 @@ const ingestSingleSchema = z.object({
   sourceId: z.string().uuid().optional().nullable(),
   product: z.string().trim().min(1).max(100),
   fileName: z.string().trim().min(1).max(200),
-  audioUrl: z.string().url(),
+  audioUrl: z.string().url().refine(isSafePublicHttpsUrl, 'Recording URL must be a public HTTPS URL'),
   callerPhone: z.string().trim().max(40).default(''),
   agentName: z.string().trim().max(100).default(''),
   productContext: z.string().max(30000).optional(),
@@ -469,7 +482,7 @@ export async function POST(req: NextRequest) {
       if (!String(job.external_file_id || '').trim()) {
         return reply({ error: 'This job has no stable recording ID. Re-ingest the recording to create a retryable job.' }, 400);
       }
-      if (!String(job.audio_url || '').startsWith('https://')) {
+      if (!isSafePublicHttpsUrl(String(job.audio_url || ''))) {
         return reply({ error: 'This job has no valid HTTPS recording URL to retry.' }, 400);
       }
       const result = await processSingleRecordingJob({
