@@ -101,7 +101,7 @@ export async function POST(req: NextRequest) {
       | undefined;
     const resolvedProduct = productHint || matchedLead?.product || 'General';
 
-    const providerCallId = stringValue(body.callId, body.CallSid, body.call_id, body.uuid, body.id);
+    const providerCallId = stringValue(body.clientCallId, body.client_call_id, body.callId, body.CallSid, body.call_id, body.uuid, body.id);
     const stableCallId = providerCallId || crypto.createHash('sha256')
       .update([dialer.id, canonicalPhone, agentName, startedAt.toISOString(), durationSeconds, recordingUrl].join('|'))
       .digest('hex');
