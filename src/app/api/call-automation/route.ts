@@ -485,7 +485,7 @@ export async function processSingleRecordingJob(params: {
       `;
     }
 
-    await syncCallLogFromRecording({
+    const callLogId = await syncCallLogFromRecording({
       q, ownerId, product: resolvedProduct, recording, jobId, matchedLeadId,
       status: 'completed',
       score: {
@@ -494,6 +494,17 @@ export async function processSingleRecordingJob(params: {
         callDisposition: scoreResult.callDisposition,
         conversionReadiness: scoreResult.conversionReadiness,
         transcript: scoreResult.transcript,
+      },
+    });
+    await createAutoFollowUpDraft({
+      q,
+      ownerId,
+      leadId: matchedLeadId,
+      callLogId,
+      product: resolvedProduct,
+      signal: {
+        callDisposition: scoreResult.callDisposition,
+        nextBestAction: scoreResult.nextBestAction,
       },
     });
     return {
