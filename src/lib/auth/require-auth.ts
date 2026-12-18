@@ -65,3 +65,14 @@ export async function requireAuthSession(
 
   return { ok: true, auth: { userId, role } };
 }
+
+
+/**
+ * Convenience guard for legacy route handlers that only need the workspace
+ * owner id. It still performs the same server-side role check; a denied role
+ * returns null and the route must not continue with tenant data access.
+ */
+export async function authorizedUserId(req: NextRequest, minimumRole: AppRole = 'agent'): Promise<string | null> {
+  const result = await requireAuthSession(req, minimumRole);
+  return result.ok ? result.auth.userId : null;
+}

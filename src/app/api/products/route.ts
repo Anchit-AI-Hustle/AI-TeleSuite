@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { neon } from '@neondatabase/serverless';
 import { z } from 'zod';
-import { SESSION_COOKIE, sessionSecret, verifySessionToken } from '@/lib/auth/session';
+import { authorizedUserId } from '@/lib/auth/require-auth';
 import { databaseUrl } from '@/lib/auth/users';
 import { DEFAULT_PRODUCT_NAMES, DEFAULT_PRODUCTS, mergeWithDefaultProducts, productIdentityKey } from '@/lib/products/catalog';
 import type { ProductObject } from '@/types';
@@ -50,7 +50,7 @@ const productSchema = z.object({
 });
 
 async function access(req: NextRequest) {
-  return verifySessionToken(req.cookies.get(SESSION_COOKIE)?.value, sessionSecret());
+  return authorizedUserId(req, 'agent');
 }
 
 async function db() {

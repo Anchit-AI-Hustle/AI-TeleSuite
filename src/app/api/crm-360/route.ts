@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
-import { SESSION_COOKIE, sessionSecret, verifySessionToken } from '@/lib/auth/session';
+import { authorizedUserId } from '@/lib/auth/require-auth';
 import { getCrmDb } from '@/lib/crm/db';
 import { normalizeCrmPhone } from '@/lib/crm-phone';
 import { computeClosedLoopMetrics, type CrmLeadRecord, type ClosedLoopEventRecord, type ClosedLoopJobRecord } from '@/lib/crm/intelligence';
@@ -9,7 +9,7 @@ export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 
 async function access(req: NextRequest) {
-  return verifySessionToken(req.cookies.get(SESSION_COOKIE)?.value, sessionSecret());
+  return authorizedUserId(req, 'agent');
 }
 
 function reply(data: unknown, status = 200) {

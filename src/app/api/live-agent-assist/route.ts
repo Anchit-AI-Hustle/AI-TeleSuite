@@ -1,6 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
-import { SESSION_COOKIE, sessionSecret, verifySessionToken } from '@/lib/auth/session';
+import { authorizedUserId } from '@/lib/auth/require-auth';
 import { ai } from '@/ai/genkit';
 import { AI_MODELS } from '@/ai/config/models';
 import { rateLimiter, RATE_LIMITS } from '@/lib/rate-limiter';
@@ -20,7 +20,7 @@ export const dynamic = 'force-dynamic';
 export const maxDuration = 60;
 
 async function access(req: NextRequest) {
-  return verifySessionToken(req.cookies.get(SESSION_COOKIE)?.value, sessionSecret());
+  return authorizedUserId(req, 'agent');
 }
 
 function reply(data: unknown, status = 200) {

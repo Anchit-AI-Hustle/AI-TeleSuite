@@ -1,5 +1,5 @@
 import { NextRequest } from 'next/server';
-import { SESSION_COOKIE, sessionSecret, verifySessionToken } from '@/lib/auth/session';
+import { authorizedUserId } from '@/lib/auth/require-auth';
 import { rateLimiter, RATE_LIMITS } from '@/lib/rate-limiter';
 
 export const runtime = 'nodejs';
@@ -60,7 +60,7 @@ function resolveLocaleFromVoice(voice: string, explicitLanguageCode?: unknown): 
 }
 
 export async function POST(req: NextRequest) {
-  const owner = await verifySessionToken(req.cookies.get(SESSION_COOKIE)?.value, sessionSecret());
+  const owner = await authorizedUserId(req, 'agent');
   if (!owner) return fail('Sign in required', 401);
   if (req.headers.get('origin') !== req.nextUrl.origin) return fail('Invalid origin', 403);
 
@@ -185,7 +185,7 @@ export async function POST(req: NextRequest) {
 }
 
 export async function GET(req: NextRequest) {
-  const owner = await verifySessionToken(req.cookies.get(SESSION_COOKIE)?.value, sessionSecret());
+  const owner = await authorizedUserId(req, 'agent');
   if (!owner) return fail('Sign in required', 401);
 
   const configured =

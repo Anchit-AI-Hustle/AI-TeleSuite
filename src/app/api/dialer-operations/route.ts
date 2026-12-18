@@ -2,13 +2,13 @@ import {NextRequest,NextResponse} from 'next/server';
 import {neon} from '@neondatabase/serverless';
 import {z} from 'zod';
 import {databaseUrl} from '@/lib/auth/users';
-import {SESSION_COOKIE,sessionSecret,verifySessionToken} from '@/lib/auth/session';
+import { authorizedUserId } from '@/lib/auth/require-auth';
 import {normalizeCrmPhone} from '@/lib/crm-phone';
 export const runtime='nodejs';
 export const dynamic='force-dynamic';
 const event=z.object({externalId:z.string().trim().min(1).max(160),agentId:z.string().trim().min(1).max(160),agentName:z.string().trim().max(160).default(''),product:z.string().trim().min(1).max(100),phone:z.string().refine(v=>!!normalizeCrmPhone(v)),direction:z.enum(['inbound','outbound']),status:z.enum(['queued','ringing','connected','completed','missed','failed']),startedAt:z.string().datetime({offset:true}),duration:z.number().int().min(0).max(86400).default(0),disposition:z.string().max(200).default('')});
 const json=(d:unknown,status=200)=>NextResponse.json(d,{status,headers:{'Cache-Control':'no-store'}});
-async function owner(r:NextRequest){return verifySessionToken(r.cookies.get(SESSION_COOKIE)?.value,sessionSecret())}
+async function owner(r:NextRequest){return authorizedUserId(r, 'agent')}
 async function db(){const url=databaseUrl();if(!url)throw Error('Database unavailable');const q=neon(url);
 await q`create table if not exists ats_dialer_calls(owner_id uuid not null,external_id text not null,agent_id text not null,agent_name text not null,product text not null,phone text not null,direction text not null,status text not null,started_at timestamptz not null,duration integer not null,disposition text not null,updated_at timestamptz not null default now(),primary key(owner_id,external_id))`;
 return q}

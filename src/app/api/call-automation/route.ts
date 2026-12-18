@@ -1,7 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import crypto from 'node:crypto';
 import { z } from 'zod';
-import { SESSION_COOKIE, sessionSecret, verifySessionToken } from '@/lib/auth/session';
+import { authorizedUserId } from '@/lib/auth/require-auth';
 import { getCrmDb, type NeonQueryFn } from '@/lib/crm/db';
 import {
   buildDriveDownloadUrl,
@@ -22,7 +22,7 @@ export const dynamic = 'force-dynamic';
 export const maxDuration = 180;
 
 async function access(req: NextRequest) {
-  return verifySessionToken(req.cookies.get(SESSION_COOKIE)?.value, sessionSecret());
+  return authorizedUserId(req, 'agent');
 }
 
 function reply(data: unknown, status = 200) {
