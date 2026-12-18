@@ -86,7 +86,7 @@ const generateSchema = z.object({
   platform: z.string().trim().max(100).default(''),
   conversation: z.string().max(12000).default(''),
   language: z.enum(['English','Hindi','Hinglish']).default('English'),
-  approvedUrl: z.string().max(500).default(''),
+  approvedUrl: z.string().trim().max(2048).optional().default(''),
 });
 
 const ASSET_INSTRUCTIONS: Record<string,string> = {
