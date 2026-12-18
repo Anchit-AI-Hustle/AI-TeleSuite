@@ -257,6 +257,100 @@ export async function POST(req: NextRequest) {
       return reply({ agent: rows[0] }, 201);
     }
 
+    if (d.action === 'hangup_call') {
+      const callRows = await q`
+        select id, provider_call_id, call_status, dialer_config_id
+        from ats_call_logs
+        where owner_id=${owner} and external_call_id=${d.externalCallId}
+          and dialer_config_id=${d.dialerConfigId}
+        limit 1
+      `;
+      const call = callRows[0];
+      if (!call) return reply({ error: 'Call record not found for this dialer.' }, 404);
+      if (!call.provider_call_id) return reply({ error: 'The provider has not returned a call ID; this call cannot be remotely hung up.' }, 409);
+      if (['completed','failed','busy','missed','no-answer'].includes(String(call.call_status))) {
+        return reply({ error: 'The provider already marked this call as terminal.', status: String(call.call_status) }, 409);
+      }
+
+      const dialerRows = await q`
+        select * from ats_dialer_configs where owner_id=${owner} and id=${d.dialerConfigId} limit 1
+      `;
+      const dialer = dialerRows[0];
+      if (!dialer) return reply({ error: 'Dialer configuration not found.' }, 404);
+      const provider = String(dialer.provider || '').toLowerCase();
+      const providerCallId = String(call.provider_call_id);
+
+      try {
+        if (provider.includes('exotel')) {
+          const accountSid = process.env.EXOTEL_ACCOUNT_SID || '';
+          const apiKey = process.env.EXOTEL_API_KEY || '';
+          const apiToken = process.env.EXOTEL_API_TOKEN || '';
+          const host = (process.env.EXOTEL_API_HOST || 'api.in.exotel.com').toLowerCase();
+          if (!accountSid || !apiKey || !apiToken || !['api.in.exotel.com','api.exotel.com'].includes(host)) {
+            return reply({ error: 'Exotel hangup credentials are not configured.' }, 503);
+          }
+          const auth = 'Basic ' + Buffer.from(apiKey + ':' + apiToken).toString('base64');
+          const base = `https://${host}/v1/Accounts/${encodeURIComponent(accountSid)}/Calls/${encodeURIComponent(providerCallId)}`;
+          const activeResponse = await fetch(base + '/ActiveLegs.json', {
+            headers: { Authorization: auth },
+            signal: AbortSignal.timeout(10000),
+            redirect: 'error',
+          });
+          const activeData = await activeResponse.json().catch(() => null) as {
+            ActiveLegs?: Array<{ Sid?: string; LegSid?: string; sid?: string }>;
+            Legs?: Array<{ Sid?: string; LegSid?: string; sid?: string }>;
+          } | null;
+          if (!activeResponse.ok) {
+            return reply({ error: 'Exotel could not return active call legs.', detail: activeData }, 502);
+          }
+          const activeLegs = activeData?.ActiveLegs || activeData?.Legs || [];
+          const legIds = activeLegs.map((leg) => String(leg.Sid || leg.LegSid || leg.sid || '')).filter(Boolean);
+          if (!legIds.length) {
+            return reply({ error: 'Exotel returned no active leg IDs. The call may already have ended; wait for the terminal callback.' }, 409);
+          }
+          const results = await Promise.all(legIds.map(async (legId) => {
+            const response = await fetch(base + `/Legs/${encodeURIComponent(legId)}.json`, {
+              method: 'PUT',
+              headers: { Authorization: auth, 'Content-Type': 'application/x-www-form-urlencoded' },
+              body: new URLSearchParams({ Action: 'hangup' }),
+              signal: AbortSignal.timeout(10000),
+              redirect: 'error',
+            });
+            return response.ok;
+          }));
+          if (results.some((ok) => !ok)) return reply({ error: 'Exotel could not hang up every active leg.' }, 502);
+        } else {
+          const endpoint = typeof dialer.api_endpoint === 'string' ? dialer.api_endpoint : '';
+          let target: URL;
+          try { target = new URL(endpoint); } catch { return reply({ error: 'This provider has no hangup endpoint configured.' }, 409); }
+          const allowed = (process.env.DIALER_ALLOWED_HOSTS || '').split(',').map((x) => x.trim().toLowerCase()).filter(Boolean);
+          if (target.protocol !== 'https:' || target.username || target.password || target.port || !allowed.includes(target.hostname.toLowerCase())) {
+            return reply({ error: 'Provider hangup endpoint is not on the server-approved HTTPS host list.' }, 403);
+          }
+          const response = await fetch(endpoint, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'hangup', clientCallId: d.externalCallId, providerCallId }),
+            signal: AbortSignal.timeout(10000),
+            redirect: 'error',
+          });
+          if (!response.ok) return reply({ error: `Provider hangup failed with HTTP ${response.status}.` }, 502);
+        }
+
+        await q`
+          update ats_call_logs set
+            call_status='completed',
+            disposition='Call ended by agent',
+            notes=case when coalesce(notes,'')='' then 'Hangup requested through provider API' else notes || E'\nHangup requested through provider API' end
+          where owner_id=${owner} and id=${call.id}
+        `;
+        return reply({ ok: true, status: 'completed', externalCallId: d.externalCallId, providerCallId });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'Provider hangup request failed';
+        return reply({ error: message }, 502);
+      }
+    }
+
     if (d.action === 'click_to_call') {
       const leads = await q`
         select id, consent, stage, phone, product from ats_crm_leads
