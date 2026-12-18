@@ -345,6 +345,7 @@ export async function POST(req: NextRequest) {
           form.set('RecordingChannels', 'dual');
           form.set('TimeLimit', '14400');
           form.set('StatusCallback', callback.toString());
+          form.set('StatusCallbackContentType', 'application/json');
           form.append('StatusCallbackEvents[]', 'answered');
           form.append('StatusCallbackEvents[]', 'terminal');
           form.set('CustomField', JSON.stringify({ c: externalCallId, l: d.leadId }));
