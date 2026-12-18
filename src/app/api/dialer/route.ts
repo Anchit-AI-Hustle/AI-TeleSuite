@@ -186,6 +186,7 @@ const triggerDialSchema = z.object({
   agentName: z.string().trim().min(1).max(120),
   customerPhone: z.string().trim().min(4).max(30),
   product: z.string().trim().min(1).max(100),
+  dialingMode: z.enum(['manual','preview','progressive','power','predictive']).default('preview'),
 });
 
 const postSchema = z.discriminatedUnion('action', [
@@ -249,7 +250,6 @@ export async function POST(req: NextRequest) {
     }
 
     if (d.action === 'click_to_call') {
-      // Check lead consent before dialing
       const leads = await q`
         select id, consent, stage, phone, product from ats_crm_leads
         where owner_id=${owner} and id=${d.leadId} and archived_at is null limit 1
@@ -258,58 +258,93 @@ export async function POST(req: NextRequest) {
       if (!lead || !lead.consent || ['opted-out','won','lost'].includes(String(lead.stage))) {
         return reply({ error: 'Cannot dial: contact lacks active consent or is opted out.' }, 403);
       }
-
       if (String(lead.phone) !== d.customerPhone || String(lead.product) !== d.product) {
         return reply({ error: 'Call destination and product must match the selected CRM lead.' }, 400);
       }
+
+      let dialer: Record<string, unknown> | undefined;
       if (d.dialerConfigId) {
         const dialers = await q`
           select * from ats_dialer_configs where owner_id=${owner} and id=${d.dialerConfigId} limit 1
         `;
-        const dialer = dialers[0];
-        if (!dialer) return reply({error:'Dialer configuration not found'},404);
-        if (dialer.api_endpoint) {
-          let target: URL;
-          try { target = new URL(String(dialer.api_endpoint)); } catch { return reply({error:'Invalid dialer endpoint'},400); }
-          const allowed = (process.env.DIALER_ALLOWED_HOSTS || '').split(',').map(x=>x.trim().toLowerCase()).filter(Boolean);
-          if (target.protocol !== 'https:' || target.username || target.password || target.port || !allowed.includes(target.hostname.toLowerCase())) {
-            return reply({error:'Dialer endpoint is not on the server-approved HTTPS host list.'},403);
-          }
-          try {
-            const res = await fetch(String(dialer.api_endpoint), {
-              method: 'POST',
-              redirect: 'error',
-              signal: AbortSignal.timeout(15000),
-              headers: { 'Content-Type': 'application/json' },
-              body: JSON.stringify({
-                callerId: dialer.caller_id,
-                to: d.customerPhone,
-                agentName: d.agentName,
-                product: d.product,
-                leadId: d.leadId,
-              }),
-            });
-            if (!res.ok) {
-              return reply({
-                mode: 'dialer_error',
-                error: `Dialer API returned HTTP ${res.status}`,
-              }, 502);
-            }
-            await q`update ats_dialer_configs set last_heartbeat_at=now() where id=${dialer.id}`;
-            return reply({ mode: 'dialer_api_connected', ok: true });
-          } catch (err) {
+        dialer = dialers[0] as Record<string, unknown> | undefined;
+        if (!dialer) return reply({ error: 'Dialer configuration not found' }, 404);
+      }
+
+      const automatedModes = ['progressive', 'power', 'predictive'];
+      const endpoint = typeof dialer?.api_endpoint === 'string' ? dialer.api_endpoint : '';
+      if (automatedModes.includes(d.dialingMode) && !endpoint) {
+        return reply({
+          error: `${d.dialingMode} dialing requires a connected provider adapter. Manual/preview handoff remains available.`,
+          code: 'DIALER_MODE_NOT_CONFIGURED',
+        }, 409);
+      }
+
+      const externalCallId = crypto.randomUUID();
+      const saveAttempt = async (status: string, disposition: string, note: string) => {
+        const rows = await q`
+          insert into ats_call_logs (
+            owner_id, external_call_id, lead_id, dialer_config_id, product, agent_name,
+            customer_phone, phone, direction, call_status, disposition, duration_seconds,
+            recording_url, notes, call_intelligence_status
+          ) values (
+            ${owner}, ${externalCallId}, ${d.leadId}, ${d.dialerConfigId ?? null}, ${d.product},
+            ${d.agentName}, ${d.customerPhone}, ${d.customerPhone}, 'outbound', ${status},
+            ${disposition}, 0, '', ${note}, ${status === 'failed' ? 'not_scoreable' : 'awaiting_recording'}
+          )
+          returning id
+        `;
+        return String(rows[0].id);
+      };
+
+      if (endpoint) {
+        let target: URL;
+        try { target = new URL(endpoint); } catch { return reply({ error: 'Invalid dialer endpoint' }, 400); }
+        const allowed = (process.env.DIALER_ALLOWED_HOSTS || '').split(',').map(x => x.trim().toLowerCase()).filter(Boolean);
+        if (target.protocol !== 'https:' || target.username || target.password || target.port || !allowed.includes(target.hostname.toLowerCase())) {
+          return reply({ error: 'Dialer endpoint is not on the server-approved HTTPS host list.' }, 403);
+        }
+        try {
+          const res = await fetch(endpoint, {
+            method: 'POST',
+            redirect: 'error',
+            signal: AbortSignal.timeout(15000),
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({
+              clientCallId: externalCallId,
+              callerId: dialer?.caller_id || '',
+              to: d.customerPhone,
+              agentName: d.agentName,
+              product: d.product,
+              leadId: d.leadId,
+              dialingMode: d.dialingMode,
+            }),
+          });
+          if (!res.ok) {
+            const callLogId = await saveAttempt('failed', 'Dialer request failed', `Provider returned HTTP ${res.status}`);
             return reply({
               mode: 'dialer_error',
-              error: err instanceof Error ? err.message : 'Dialer endpoint unreachable',
+              callLogId,
+              externalCallId,
+              error: `Dialer API returned HTTP ${res.status}`,
             }, 502);
           }
+          await saveAttempt('ringing', 'Dialer accepted', `Dialing mode: ${d.dialingMode}`);
+          await q`update ats_dialer_configs set last_heartbeat_at=now(), updated_at=now() where owner_id=${owner} and id=${d.dialerConfigId}`;
+          return reply({ mode: 'dialer_api_connected', ok: true, externalCallId });
+        } catch (err) {
+          const message = err instanceof Error ? err.message : 'Dialer endpoint unreachable';
+          const callLogId = await saveAttempt('failed', 'Dialer request failed', message.slice(0, 500));
+          return reply({ mode: 'dialer_error', callLogId, externalCallId, error: message }, 502);
         }
       }
 
-      // Honest fallback: return tel: URI for local softphone / mobile dialer handoff
+      const callLogId = await saveAttempt('ringing', 'Softphone handoff initiated', `Dialing mode: ${d.dialingMode}`);
       return reply({
         mode: 'softphone_handoff',
         telUri: `tel:${d.customerPhone}`,
+        callLogId,
+        externalCallId,
       });
     }
 
