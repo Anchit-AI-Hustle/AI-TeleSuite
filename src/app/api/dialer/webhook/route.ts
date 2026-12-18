@@ -93,7 +93,7 @@ export async function POST(req: NextRequest) {
     const agentName = stringValue(body.agentName, body.agent_name, body.AgentName, body.agent) || 'Dialer Agent';
     const callStatus = normaliseStatus(stringValue(body.callStatus, body.status, body.CallStatus));
     const disposition = stringValue(body.disposition, body.Disposition, body.hangupCause, body.HangupCause) || 'Completed';
-    const durationSeconds = Math.max(0, Math.min(86400, Number(body.durationSeconds || body.duration_seconds || body.duration || body.DialCallDuration || body.Duration || 0) || 0));
+    const durationSeconds = Math.max(0, Math.min(86400, Number(body.durationSeconds || body.duration_seconds || body.duration || body.DialCallDuration || body.Duration || body.ConversationDuration || 0) || 0));
     const recordingUrl = safeRecordingUrl(stringValue(body.recordingUrl, body.recording_url, body.RecordingUrl, body.RecordingURL, body.recording));
     const notes = stringValue(body.notes, body.summary).slice(0, 2000);
     const productHint = stringValue(body.product, body.productName);
