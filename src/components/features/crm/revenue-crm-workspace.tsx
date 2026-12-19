@@ -986,7 +986,7 @@ export function RevenueCrmWorkspace() {
                 />
                 <select
                   aria-label="Filter stage"
-                  className="h-9 rounded-md border bg-background px-3 text-sm"
+                  className="h-10 rounded-md border border-input bg-card px-3 text-sm leading-normal"
                   value={filterStage}
                   onChange={(e) => setFilterStage(e.target.value)}
                 >

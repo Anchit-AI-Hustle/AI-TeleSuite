@@ -5,5 +5,5 @@ import React, { useState } from 'react';
 import { DemoBanner } from '@/components/layout/demo-banner';
 export default function MainAppLayout({children}:{children:React.ReactNode}) {
   const [,setIsPageLoading]=useState(false);
-  return <><AppSidebar setIsPageLoading={setIsPageLoading}/><SidebarInset className="bg-background relative"><DemoBanner/><div className="p-4">{children}</div></SidebarInset></>;
+  return <><AppSidebar setIsPageLoading={setIsPageLoading}/><SidebarInset className="min-w-0 overflow-x-hidden bg-background relative"><DemoBanner/><div className="min-w-0 p-4">{children}</div></SidebarInset></>;
 }

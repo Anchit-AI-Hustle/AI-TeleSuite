@@ -40,22 +40,31 @@ export const ProductProvider: React.FC<{ children: React.ReactNode }> = ({ child
     AVAILABLE_PRODUCTS_KEY,
     DEFAULT_PRODUCTS
   );
-  const [selectedProduct, setSelectedProduct] = useState<string | undefined>(() => {
-    if (typeof window !== 'undefined') {
-      const saved = window.localStorage.getItem(SELECTED_PRODUCT_KEY);
-      return saved ? resolveCanonicalProductName(saved) : undefined;
-    }
-    return undefined;
-  });
+  const [selectedProduct, setSelectedProduct] = useState<string | undefined>(undefined);
+  const [hasHydratedSelection, setHasHydratedSelection] = useState(false);
   const [isDbSynced, setIsDbSynced] = useState(false);
   const [isProductsLoaded, setIsProductsLoaded] = useState(false);
 
+  // Hydrate saved product selection after mount so SSR and initial client render match
+  useEffect(() => {
+    try {
+      const saved = window.localStorage.getItem(SELECTED_PRODUCT_KEY);
+      if (saved) {
+        setSelectedProduct(resolveCanonicalProductName(saved));
+      }
+    } catch {
+      // Ignore storage read errors
+    } finally {
+      setHasHydratedSelection(true);
+    }
+  }, []);
+
   // Persist selected product across reloads
   useEffect(() => {
-    if (typeof window !== 'undefined' && selectedProduct) {
+    if (hasHydratedSelection && typeof window !== 'undefined' && selectedProduct) {
       window.localStorage.setItem(SELECTED_PRODUCT_KEY, selectedProduct);
     }
-  }, [selectedProduct]);
+  }, [hasHydratedSelection, selectedProduct]);
 
   // Ensure default verticals & new intelligence fields are merged into local state
   useEffect(() => {
@@ -240,12 +249,13 @@ export const ProductProvider: React.FC<{ children: React.ReactNode }> = ({ child
   }, [storedProducts]);
 
   useEffect(() => {
+    if (!hasHydratedSelection) return;
     if (selectedProduct && !sortedAvailableProducts.some((p) => p.name === selectedProduct)) {
       setSelectedProduct(sortedAvailableProducts[0]?.name);
     } else if (!selectedProduct && sortedAvailableProducts.length > 0) {
       setSelectedProduct(sortedAvailableProducts[0].name);
     }
-  }, [sortedAvailableProducts, selectedProduct]);
+  }, [hasHydratedSelection, sortedAvailableProducts, selectedProduct]);
 
   const value = {
     availableProducts: sortedAvailableProducts,
