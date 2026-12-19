@@ -63,14 +63,14 @@ export function ProductSelector() {
 
   return (
     <>
-      <div className="w-full space-y-1">
-        <div className="flex items-center justify-between px-0.5">
-          <span className="text-[10px] font-medium uppercase tracking-wider text-sidebar-foreground/60 flex items-center gap-1">
-            <Layers className="h-3 w-3" />
+      <div className="w-full space-y-1.5">
+        <div className="flex flex-col gap-0.5 px-0.5">
+          <span className="text-[10px] font-semibold uppercase tracking-wider text-sidebar-foreground/65 flex items-center gap-1">
+            <Layers className="h-3 w-3 shrink-0" />
             Active Brand / Product
           </span>
           {activeProduct?.vertical && (
-            <span className="text-[10px] text-primary truncate max-w-[110px]" title={activeProduct.vertical}>
+            <span className="text-[11px] font-medium text-primary leading-tight truncate" title={activeProduct.vertical}>
               {activeProduct.vertical}
             </span>
           )}
@@ -78,7 +78,7 @@ export function ProductSelector() {
         <Select value={selectedProduct} onValueChange={handleSelectChange}>
           <SelectTrigger
             aria-label="Select active brand or product"
-            className="h-8 text-xs bg-sidebar-background border-sidebar-border focus:border-primary focus:ring-primary [&>span]:truncate"
+            className="h-9 text-xs bg-card border-sidebar-border focus:border-primary focus:ring-primary [&>span]:truncate"
           >
             <SelectValue placeholder="Select a Product">
               {activeProduct?.displayName || 'Select a Product'}

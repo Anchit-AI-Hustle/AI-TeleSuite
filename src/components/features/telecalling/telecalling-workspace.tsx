@@ -435,30 +435,30 @@ export function TelecallingWorkspace() {
   return (
     <div className="flex flex-col h-full">
       <PageHeader title="Dialer Portal & Agent Desktop" />
-      <main className="flex-1 overflow-y-auto p-4 md:p-6 space-y-6">
-        <div className="flex flex-wrap items-center justify-between gap-4">
-          <div>
-            <h1 className="text-2xl font-bold flex items-center gap-2">
-              <Headset className="h-6 w-6 text-primary" />
-              Unified Dialer Portal · Agent Desktop
-            </h1>
-            <p className="text-sm text-muted-foreground">
-              Preview, progressive, power and predictive campaign modes; CRM screen-pop, consent-safe calling, recording-linked QA and agent productivity. Automatic modes require a connected provider adapter.
+      <main className="flex-1 overflow-y-auto p-4 md:p-6 space-y-5">
+        <div className="rounded-xl border border-border/80 bg-card p-4 shadow-2xs flex flex-col gap-4 lg:flex-row lg:items-end lg:justify-between">
+          <div className="space-y-1 max-w-2xl">
+            <p className="text-sm font-semibold text-foreground flex items-center gap-2">
+              <Headset className="h-4 w-4 text-primary shrink-0" />
+              Active Calling Desk
+            </p>
+            <p className="text-xs text-muted-foreground leading-relaxed">
+              Preview, progressive, power, and predictive campaign modes with CRM screen-pop, consent-safe calling, recording-linked QA, and agent coaching. Automatic modes require a connected provider adapter.
             </p>
           </div>
-          <div className="flex items-center gap-3">
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 shrink-0">
             <div className="space-y-1">
-              <Label className="text-xs">Active Agent</Label>
+              <Label className="text-xs font-medium text-muted-foreground">Active Agent</Label>
               <Input
                 value={activeAgent}
                 onChange={(e) => setActiveAgent(e.target.value)}
-                className="h-8 w-36 text-xs"
+                className="h-9 w-full sm:w-36 text-xs"
               />
             </div>
             <div className="space-y-1">
-              <Label className="text-xs">Dialing Mode</Label>
+              <Label className="text-xs font-medium text-muted-foreground">Dialing Mode</Label>
               <Select value={dialingMode} onValueChange={(value) => setDialingMode(value as typeof dialingMode)}>
-                <SelectTrigger className="h-8 w-36 text-xs"><SelectValue /></SelectTrigger>
+                <SelectTrigger className="h-9 w-full sm:w-36 text-xs"><SelectValue /></SelectTrigger>
                 <SelectContent>
                   <SelectItem value="manual">Manual</SelectItem>
                   <SelectItem value="preview">Preview</SelectItem>
@@ -468,15 +468,15 @@ export function TelecallingWorkspace() {
                 </SelectContent>
               </Select>
               {['progressive', 'power', 'predictive'].includes(dialingMode) && (
-                <p className="max-w-36 text-[10px] leading-tight text-muted-foreground">
-                  Requires a connected provider adapter. This mode is never simulated.
+                <p className="max-w-44 text-[10px] leading-tight text-muted-foreground">
+                  Requires a connected provider adapter.
                 </p>
               )}
             </div>
             <div className="space-y-1">
-              <Label className="text-xs">Connected Dialer</Label>
+              <Label className="text-xs font-medium text-muted-foreground">Connected Dialer</Label>
               <Select value={selectedDialerId} onValueChange={setSelectedDialerId}>
-                <SelectTrigger className="h-8 w-44 text-xs">
+                <SelectTrigger className="h-9 w-full sm:w-44 text-xs">
                   <SelectValue placeholder="Softphone / Manual" />
                 </SelectTrigger>
                 <SelectContent>
@@ -492,12 +492,12 @@ export function TelecallingWorkspace() {
         </div>
 
         <Tabs defaultValue="queue" className="space-y-4">
-          <TabsList className="flex-wrap h-auto">
-            <TabsTrigger value="queue">Smart Dial Queue & Live AI Copilot</TabsTrigger>
-            <TabsTrigger value="offers">Verified Offers & Schemes (B2B/B2C)</TabsTrigger>
-            <TabsTrigger value="agents">Agent Syncup & AI Coaching Guide</TabsTrigger>
+          <TabsList>
+            <TabsTrigger value="queue">Dial Queue &amp; Copilot</TabsTrigger>
+            <TabsTrigger value="offers">Offers &amp; Plans</TabsTrigger>
+            <TabsTrigger value="agents">Agent Syncup &amp; Coaching</TabsTrigger>
             <TabsTrigger value="logs">Call History ({callLogs.length})</TabsTrigger>
-            <TabsTrigger value="setup">Dialer & Roster Setup</TabsTrigger>
+            <TabsTrigger value="setup">Dialer &amp; Roster Setup</TabsTrigger>
           </TabsList>
 
           <TabsContent value="queue" className="space-y-6">
@@ -706,7 +706,7 @@ export function TelecallingWorkspace() {
                   Live aggregation across dialer call logs and AI-scored call recordings.
                 </CardDescription>
               </CardHeader>
-              <CardContent>
+              <CardContent className="overflow-x-auto">
                 <Table>
                   <TableHeader>
                     <TableRow>
@@ -805,7 +805,7 @@ export function TelecallingWorkspace() {
               <CardHeader>
                 <CardTitle>Recent Dialer Call Logs</CardTitle>
               </CardHeader>
-              <CardContent>
+              <CardContent className="overflow-x-auto">
                 <Table>
                   <TableHeader>
                     <TableRow>

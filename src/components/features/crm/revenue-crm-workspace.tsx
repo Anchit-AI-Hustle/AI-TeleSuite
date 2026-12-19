@@ -964,15 +964,15 @@ export function RevenueCrmWorkspace() {
         {(activeTab==='tasks'&&sectionErrors.details || activeTab==='alerts'&&sectionErrors.alerts) && <p role="alert" className="text-sm text-destructive">{activeTab==='alerts'?sectionErrors.alerts:sectionErrors.details}</p>}
         {(leadsLoading || (activeTab==='tasks'&&sectionLoading.details) || (activeTab==='alerts'&&sectionLoading.alerts)) && <p role="status" className="text-sm text-muted-foreground">Loading CRM data…</p>}
         <Tabs value={activeTab} onValueChange={setActiveTab} className="space-y-4">
-          <TabsList className="flex-wrap">
-            <TabsTrigger value="pipeline">Pipeline & Leads ({productLeads.length})</TabsTrigger>
-            <TabsTrigger value="customer360">Customer 360 & Cross-Sell</TabsTrigger>
-            <TabsTrigger value="tasks">Tasks & Opportunities</TabsTrigger>
+          <TabsList>
+            <TabsTrigger value="pipeline">Pipeline &amp; Leads ({productLeads.length})</TabsTrigger>
+            <TabsTrigger value="customer360">Customer 360</TabsTrigger>
+            <TabsTrigger value="tasks">Tasks &amp; Deals</TabsTrigger>
             <TabsTrigger value="duplicates">Duplicates ({duplicateGroups.length})</TabsTrigger>
             <TabsTrigger value="alerts">
-              Data Health & Alerts {anomalies.length > 0 ? `(${anomalies.length})` : ''}
+              Data Health &amp; Alerts {anomalies.length > 0 ? `(${anomalies.length})` : ''}
             </TabsTrigger>
-            <TabsTrigger value="import">Bulk Import & Contact Form</TabsTrigger>
+            <TabsTrigger value="import">Import &amp; Add</TabsTrigger>
           </TabsList>
 
           <TabsContent value="pipeline" className="space-y-4">

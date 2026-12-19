@@ -125,23 +125,23 @@ export function OffersSchemesManager() {
   return (
     <div className="grid gap-6 lg:grid-cols-5">
       <Card className="lg:col-span-3">
-        <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-2">
-          <div>
-            <CardTitle className="flex items-center gap-2">
-              <Tag className="h-5 w-5 text-primary" />
-              Verified Offers & Schemes Registry ({visibleOffers.length})
+        <CardHeader className="flex flex-col sm:flex-row sm:items-start sm:justify-between gap-3">
+          <div className="space-y-1">
+            <CardTitle className="flex items-center gap-2 text-lg">
+              <Tag className="h-5 w-5 text-primary shrink-0" />
+              Verified Offers &amp; Plans Registry ({visibleOffers.length})
             </CardTitle>
             <CardDescription>
               Live commercial truth injected into Human Agent Copilot, B2B/B2C Voice Assistants, and Rebuttal Cards.
             </CardDescription>
           </div>
-          <div className="flex gap-1">
+          <div className="inline-flex shrink-0 items-center rounded-md border border-border/80 bg-muted/40 p-0.5 gap-0.5 self-start">
             {(['ALL', 'B2C', 'B2B'] as const).map((seg) => (
               <Button
                 key={seg}
                 size="sm"
-                variant={segmentFilter === seg ? 'default' : 'outline'}
-                className="h-7 px-2.5 text-xs"
+                variant={segmentFilter === seg ? 'default' : 'ghost'}
+                className="h-7 px-3 text-xs"
                 onClick={() => setSegmentFilter(seg)}
               >
                 {seg}
@@ -150,6 +150,11 @@ export function OffersSchemesManager() {
           </div>
         </CardHeader>
         <CardContent className="space-y-3 max-h-[560px] overflow-y-auto">
+          {visibleOffers.length === 0 ? (
+            <p className="text-sm text-muted-foreground py-8 text-center">
+              No verified offers or plans match the current product and segment filter. Add one using the form on the right.
+            </p>
+          ) : null}
           {visibleOffers.map((o) => (
             <div key={`${o.product}-${o.code}`} className="rounded-lg border p-3 space-y-1.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
@@ -205,7 +210,7 @@ export function OffersSchemesManager() {
         </CardHeader>
         <CardContent>
           <form onSubmit={(e) => void handleSaveOffer(e)} className="space-y-3">
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1">
                 <Label className="text-xs">Product</Label>
                 <Select value={product} onValueChange={setProduct}>
@@ -238,7 +243,7 @@ export function OffersSchemesManager() {
               </div>
             </div>
 
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1">
                 <Label className="text-xs">Offer Code *</Label>
                 <Input
@@ -283,7 +288,7 @@ export function OffersSchemesManager() {
               />
             </div>
 
-            <div className="grid grid-cols-2 gap-2">
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div className="space-y-1">
                 <Label className="text-xs">Min B2B Seats</Label>
                 <Input
