@@ -1,23 +1,18 @@
 
 "use client";
 
+import { responseError } from '@/lib/api/client-error';
 import { useState, useId } from 'react';
 import type { DataAnalysisInput, DataAnalysisReportOutput } from '@/types';
 import { DataAnalysisForm, DataAnalysisFormValues } from '@/components/features/data-analysis/data-analysis-form';
 import { LoadingSpinner } from '@/components/common/loading-spinner';
-import { Alert, AlertTitle } from "@/components/ui/alert";
+import { Alert, AlertTitle, AlertDescription } from "@/components/ui/alert";
 import { Terminal, Brain } from 'lucide-react';
 import { useToast } from '@/hooks/use-toast';
 import { useActivityLogger } from '@/hooks/use-activity-logger';
 import { PageHeader } from '@/components/layout/page-header';
 import { DataAnalysisResultsCard } from '@/components/features/data-analysis/data-analysis-results-card';
 import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
-import {
-  Accordion,
-  AccordionContent,
-  AccordionItem,
-  AccordionTrigger,
-} from "@/components/ui/accordion";
 
 
 export interface AnalysisReportResultItem {
@@ -80,7 +75,7 @@ export default function DataAnalysisPage() {
         body: JSON.stringify(flowInput),
       });
       if (!response.ok) {
-        throw new Error(`Data Analysis API failed: ${response.statusText}`);
+        throw await responseError(response, 'Data analysis failed');
       }
       const result = (await response.json()) as DataAnalysisReportOutput;
       
@@ -91,29 +86,14 @@ export default function DataAnalysisPage() {
           analysisOutput: result,
       };
       
-      if (result.reportTitle.startsWith("Data Analysis Failed") || result.reportTitle.startsWith("Critical System Error")) {
-        setFormError(result.executiveSummary || "An AI error occurred during analysis.");
-        setAnalysisResult(null);
-        toast({
-            variant: "destructive",
-            title: result.reportTitle,
-            description: "The AI model encountered an issue. See error details below.",
-            duration: 7000,
-        });
-      } else {
-        setAnalysisResult(resultItem);
-        toast({
-            title: "Data Analysis Complete!",
-            description: "Your analysis report is ready.",
-        });
-      }
+      setAnalysisResult(resultItem);
+      toast({ title: "Data Analysis Complete!", description: "Your analysis report is ready." });
 
       logActivity({ 
         module: "Data Analysis",
         details: {
           inputData: flowInput,
-          analysisOutput: result,
-          error: result.reportTitle.includes("Failed") || result.reportTitle.includes("Error") ? result.executiveSummary : undefined
+          analysisOutput: result
         }
       });
 
@@ -181,14 +161,7 @@ export default function DataAnalysisPage() {
           <Alert variant="destructive" className="mt-4 max-w-lg">
             <Terminal className="h-4 w-4" />
             <AlertTitle>Analysis Generation Error</AlertTitle>
-             <Accordion type="single" collapsible className="w-full">
-                <AccordionItem value="item-1" className="border-b-0">
-                    <AccordionTrigger className="p-0 hover:no-underline text-sm [&_svg]:ml-1">An error occurred. Click to view details.</AccordionTrigger>
-                    <AccordionContent className="pt-2">
-                        <pre className="text-xs whitespace-pre-wrap break-all bg-destructive/10 p-2 rounded-md font-mono">{formError}</pre>
-                    </AccordionContent>
-                </AccordionItem>
-            </Accordion>
+             <AlertDescription className="whitespace-pre-wrap wrap-break-word">{formError}</AlertDescription>
           </Alert>
         )}
         {!isLoading && analysisResult && !formError && (

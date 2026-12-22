@@ -1,6 +1,7 @@
 
 "use client";
 
+import { responseError } from '@/lib/api/client-error';
 import { useMemo, useState, useId } from 'react';
 import { CallScoringForm } from '@/components/features/call-scoring/call-scoring-form';
 import { CallScoringResultsTable } from '@/components/features/call-scoring/call-scoring-results-table';
@@ -16,12 +17,6 @@ import { Card, CardHeader, CardTitle, CardContent } from '@/components/ui/card';
 import type { ActivityLogEntry, ScoreCallOutput, HistoricalScoreItem, KnowledgeFile, ProductObject, TranscriptionOutput } from '@/types';
 import { useProductContext } from '@/hooks/useProductContext';
 import { useKnowledgeBase } from '@/hooks/use-knowledge-base';
-import {
-  Accordion,
-  AccordionContent,
-  AccordionItem,
-  AccordionTrigger,
-} from "@/components/ui/accordion";
 import type { BatchProgressItem } from '@/components/common/batch-progress-list';
 import { useAppVersion } from '@/context/app-version-context';
 
@@ -238,14 +233,12 @@ export default function CallScoringPage() {
           body: JSON.stringify({ audioDataUri: item.audioDataUri }),
         });
         if (!transcriptionResponse.ok) {
-          throw new Error('Transcription API failed');
+          throw await responseError(transcriptionResponse, 'Transcription failed');
         }
         const transcriptionResult = await transcriptionResponse.json() as TranscriptionOutput;
 
         // Format the transcript using standard utility
         const diarizedTranscript = formatTranscriptSegments(transcriptionResult);
-
-        const accuracyAssessment = transcriptionResult.summary.overview.includes('Error') ? 'Error' : 'High';
 
         updateProgress(itemId, {
           step: 'Analyzing transcript',
@@ -253,10 +246,6 @@ export default function CallScoringPage() {
           progress: 55,
           message: 'Transcription complete, preparing scoring request',
         });
-
-        if (accuracyAssessment === "Error" || diarizedTranscript.includes("[Critical Transcription System Error")) {
-          throw new Error(`Transcription failed: ${diarizedTranscript}`);
-        }
 
         // Step 2: Scoring
         setCurrentStatus('Scoring...');
@@ -277,7 +266,7 @@ export default function CallScoringPage() {
           body: JSON.stringify(scoreInput),
         });
         if (!response.ok) {
-          throw new Error(`Call Scoring API failed: ${response.statusText}`);
+          throw await responseError(response, 'Call scoring failed');
         }
         finalScoreOutput = await response.json() as ScoreCallOutput;
         updateProgress(itemId, {
@@ -290,7 +279,6 @@ export default function CallScoringPage() {
         // Ensure the final transcript from scoring is the one from the transcription step.
         if (finalScoreOutput) {
           finalScoreOutput.transcript = diarizedTranscript;
-          finalScoreOutput.transcriptAccuracy = accuracyAssessment;
         } else {
           throw new Error("Scoring function returned undefined result");
         }
@@ -392,14 +380,7 @@ export default function CallScoringPage() {
           <Alert variant="destructive" className="mt-4 max-w-lg">
             <Terminal className="h-4 w-4" />
             <AlertTitle>An Error Occurred</AlertTitle>
-             <Accordion type="single" collapsible className="w-full">
-              <AccordionItem value="item-1" className="border-b-0">
-                  <AccordionTrigger className="p-0 hover:no-underline text-sm [&_svg]:ml-1">A validation error occurred. Click to view details.</AccordionTrigger>
-                  <AccordionContent className="pt-2">
-                      <pre className="text-xs whitespace-pre-wrap break-all bg-destructive/10 p-2 rounded-md font-mono">{formError}</pre>
-                  </AccordionContent>
-              </AccordionItem>
-            </Accordion>
+             <AlertDescription className="whitespace-pre-wrap wrap-break-word">{formError}</AlertDescription>
           </Alert>
         )}
         {results.length > 0 && (
@@ -423,11 +404,9 @@ export default function CallScoringPage() {
                 <p>
                     3. Optionally, enter the <strong>Agent Name</strong>.
                 </p>
-                <div>
-                  <p>                <p>
+                <p>
                     4. Click <strong>Score Call(s)</strong>. The process will start immediately. The AI will first transcribe the audio and then score it based on both the content and tonality. For large files (50MB+), processing may take 10-20 minutes per file. Please wait for it to complete.
-                </p></p>
-                </div>
+                </p>
             </CardContent>
           </Card>
         )}

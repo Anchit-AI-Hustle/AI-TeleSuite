@@ -1,22 +1,12 @@
 // Accounts: one per mobile number, each with its own 4-digit PIN.
 //
-// WHY POSTGRES AND NOT FIRESTORE
-//   `firebase` and `firebase-admin` are in package.json, and firestore.rules
-//   exists, but nothing in src/ actually talks to Firestore: the one module
-//   that claimed to (activity-log-server.ts) is a deprecated stub that logs to
-//   the console, and the voiceAgent files carry TODOs rather than calls. So
-//   "use Firestore" would have meant standing up a service account and rules
-//   from nothing. Neon is one connection string, has a free tier, and the
-//   phone-and-PIN sign-in this is ported from already runs on it - so the
-//   schema and the queries are proven rather than invented.
-//
 // WHAT IS STORED
 //   The number in E.164, a display name, and the scrypt salt and hash of the
 //   PIN. Never the PIN. A copy of this table is not a set of working logins:
 //   each PIN still costs a scrypt derivation per guess, and the per-number
 //   lockout in lockout.ts caps how fast guesses can be made at all.
 import { neon } from '@neondatabase/serverless';
-import { hashPin, verifyPin, type PinHash } from './pin';
+import { hashPin, verifyPin, type PinHash } from './pin.ts';
 
 export type AuthRole = 'admin' | 'manager' | 'agent' | 'qa' | 'readonly';
 

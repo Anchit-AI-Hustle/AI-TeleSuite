@@ -42,6 +42,23 @@ export function isWithinCallingWindowIst(nowMs: number = Date.now()): boolean {
  * - WhatsApp concise length guard (<= 1024 chars)
  * - Email HTML fallback wrapper alongside plain text
  */
+// 3GPP TS 23.038. Extension characters take two of the 160 places.
+const GSM7_BASIC = new Set(
+  '@£$¥èéùìòÇ\nØø\rÅåΔ_ΦΓΛΩΠΨΣΘΞÆæßÉ !"#¤%&\'()*+,-./0123456789:;<=>?¡ABCDEFGHIJKLMNOPQRSTUVWXYZÄÖÑÜ§¿abcdefghijklmnopqrstuvwxyzäöñüà'
+);
+const GSM7_EXTENSION = new Set('\f^{}\\[~]|€');
+
+/** Places used in GSM-7, or null when the text needs Unicode (70 per message). */
+function gsm7Length(text: string): number | null {
+  let length = 0;
+  for (const character of text) {
+    if (GSM7_BASIC.has(character)) length += 1;
+    else if (GSM7_EXTENSION.has(character)) length += 2;
+    else return null;
+  }
+  return length;
+}
+
 export function computeChannelContract(params: {
   channel: 'whatsapp' | 'email' | 'sms';
   subject?: string;
@@ -52,21 +69,23 @@ export function computeChannelContract(params: {
   const characterCount = body.length;
 
   if (channel === 'sms') {
-    const isAsciiGsm = Array.from(body).every((character) => character.charCodeAt(0) <= 0x7f);
-    const singleLimit = isAsciiGsm ? 160 : 70;
-    const multiLimit = isAsciiGsm ? 153 : 67;
+    const gsmLength = gsm7Length(body);
+    const isGsm = gsmLength !== null;
+    const units = gsmLength ?? characterCount;
+    const singleLimit = isGsm ? 160 : 70;
+    const multiLimit = isGsm ? 153 : 67;
     const smsSegments =
-      characterCount <= singleLimit ? 1 : Math.ceil(characterCount / multiLimit);
+      units <= singleLimit ? 1 : Math.ceil(units / multiLimit);
     if (smsSegments > 1) {
       warnings.push(
-        `SMS spans ${smsSegments} segments (${characterCount} chars, ${isAsciiGsm ? 'GSM-7' : 'Unicode'}).`
+        `SMS spans ${smsSegments} segments (${characterCount} chars, ${isGsm ? 'GSM-7' : 'Unicode'}).`
       );
     }
     return {
       channel,
       characterCount,
       smsSegments,
-      encoding: isAsciiGsm ? 'gsm7' : 'ucs2',
+      encoding: isGsm ? 'gsm7' : 'ucs2',
       withinRecommendedLimit: smsSegments <= 2,
       warnings,
     };

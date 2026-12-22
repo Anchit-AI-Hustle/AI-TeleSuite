@@ -1,4 +1,5 @@
 import { NextRequest } from 'next/server';
+import { readJsonObject } from '@/lib/api/request';
 import { requireAuthSession } from '@/lib/auth/require-auth';
 
 const DEFAULT_COQUI_ENDPOINT = process.env.COQUI_TTS_ENDPOINT || 'http://localhost:5002/api/tts';
@@ -6,8 +7,10 @@ const DEFAULT_COQUI_ENDPOINT = process.env.COQUI_TTS_ENDPOINT || 'http://localho
 export async function POST(req: NextRequest) {
   const auth = await requireAuthSession(req, 'agent');
   if (!auth.ok) return auth.response;
+  const body = await readJsonObject(req);
+  if (!body.ok) return body.response;
   try {
-    const { text } = await req.json();
+    const { text } = body.data;
     if (!text || typeof text !== 'string') {
       return new Response('Missing text field', { status: 400 });
     }
@@ -40,7 +43,8 @@ export async function POST(req: NextRequest) {
       },
     });
   } catch (error) {
-    return new Response(`TTS_ERROR: ${(error as Error).message}`, { status: 500 });
+    console.error('oss/tts failed:', error instanceof Error ? error.message : error);
+    return new Response('TTS_ERROR: The self-hosted speech server could not be reached.', { status: 503 });
   }
 }
 

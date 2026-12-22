@@ -587,12 +587,12 @@ const transcriptionFlow = ai.defineFlow(
   },
   async (input: TranscriptionInput): Promise<TranscriptionOutput> => {
     console.log('Starting transcription flow for audio input...');
-    const audioReference = input.audioUrl
-      ? { url: input.audioUrl }
-      : await resolveGeminiAudioReference(input.audioDataUri!, { displayName: 'transcription-audio' });
+    const audioReference = await resolveGeminiAudioReference(input.audioUrl || input.audioDataUri!, {
+      displayName: 'transcription-audio',
+    });
 
     if (!audioReference) {
-      console.error("Failed to resolve audio reference. Input provided:", { audioUrl: input.audioUrl, hasAudioDataUri: !!input.audioDataUri });
+      console.error("Failed to resolve audio reference. Input provided:", { hasAudioUrl: !!input.audioUrl, hasAudioDataUri: !!input.audioDataUri });
       throw new Error("Could not resolve audio reference from either URL or data URI.");
     }
 

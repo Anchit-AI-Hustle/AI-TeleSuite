@@ -2,6 +2,8 @@ import { NextRequest, NextResponse } from 'next/server';
 import { generatePitch } from '@/ai/flows/pitch-generator';
 import { GeneratePitchInputSchema } from '@/types';
 import type { GeneratePitchInput, GeneratePitchOutput } from '@/types';
+import { aiErrorResponse } from '@/lib/api/ai-error';
+import { readJson } from '@/lib/api/request';
 import { rateLimiter, RATE_LIMITS } from '@/lib/rate-limiter';
 import { AI_MODELS } from '@/ai/config/models';
 import { requireAuthSession } from '@/lib/auth/require-auth';
@@ -15,9 +17,11 @@ export async function POST(request: NextRequest) {
   const auth = await requireAuthSession(request, 'agent');
   if (!auth.ok) return auth.response;
 
+  const json = await readJson(request);
+  if (!json.ok) return json.response;
+
   try {
-    const json = await request.json();
-    const parsed = GeneratePitchInputSchema.safeParse(json);
+    const parsed = GeneratePitchInputSchema.safeParse(json.data);
 
     if (!parsed.success) {
       return NextResponse.json(
@@ -85,20 +89,7 @@ export async function POST(request: NextRequest) {
     const responsePayload: GeneratePitchOutput = await generatePitch(body);
     return NextResponse.json(responsePayload);
   } catch (error) {
-    const err = error as Error;
-    console.error('Pitch Generator API error:', {
-      message: err.message,
-      stack: err.stack,
-      name: err.name,
-    });
-
-    return NextResponse.json(
-      {
-        error: 'Pitch generator failed',
-        details: process.env.NODE_ENV === 'development' ? err.message : 'Internal server error',
-      },
-      { status: 500 }
-    );
+    return aiErrorResponse(error, 'Pitch generation');
   }
 }
 

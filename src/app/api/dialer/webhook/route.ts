@@ -3,6 +3,9 @@ import crypto from 'node:crypto';
 import { getCrmDb } from '@/lib/crm/db';
 import { normalizeCrmPhone } from '@/lib/crm-phone';
 import { normalizeProductIdentity } from '@/lib/products/catalog';
+import { isUuid } from '@/lib/api/fields';
+import { isDoNotCall, isFollowUp, resolveCallStatus, resolveDisposition } from '@/lib/compliance/disposition';
+import { isSafePublicHttpsUrl } from '@/lib/security/public-url';
 import { processSingleRecordingJob } from '@/app/api/call-automation/route';
 
 export const runtime = 'nodejs';
@@ -10,8 +13,9 @@ export const dynamic = 'force-dynamic';
 export const maxDuration = 180;
 
 function stringValue(...values: unknown[]): string {
-  const value = values.find((item) => typeof item === 'string' && item.trim());
-  return typeof value === 'string' ? value.trim() : '';
+  // Phone numbers and call ids arrive as JSON numbers from some providers.
+  const value = values.find((item) => (typeof item === 'string' && item.trim()) || Number.isFinite(item));
+  return value === undefined ? '' : String(value).trim();
 }
 
 function normaliseStatus(value: string): string {
@@ -31,19 +35,13 @@ function parseStartedAt(body: Record<string, unknown>): Date {
 }
 
 function safeRecordingUrl(value: string): string {
-  if (!value) return '';
-  try {
-    const url = new URL(value);
-    if (url.protocol !== 'https:' || url.username || url.password) return '';
-    const host = url.hostname.toLowerCase();
-    if (host === 'localhost' || host.endsWith('.local') || host === '::1' || host === '0.0.0.0' ||
-        /^127\./.test(host) || /^10\./.test(host) || /^192\.168\./.test(host) || /^169\.254\./.test(host) ||
-        /^172\.(1[6-9]|2\d|3[01])\./.test(host) || /^fc[0-9a-f]{2}:/i.test(host) || /^fe80:/i.test(host)) return '';
-    return url.toString();
-  } catch {
-    return '';
-  }
+  return isSafePublicHttpsUrl(value) ? new URL(value).toString() : '';
 }
+
+type ExistingCall = {
+  id: string; external_call_id: string; automation_job_id: string | null;
+  lead_id: string | null; product: string; agent_name: string; call_status: string; disposition: string;
+};
 
 export async function POST(req: NextRequest) {
   try {
@@ -61,6 +59,10 @@ export async function POST(req: NextRequest) {
     }
     if (!dialerId || !body) {
       return NextResponse.json({ error: 'dialerId and a JSON or form-encoded payload are required.' }, { status: 400 });
+    }
+
+    if (!isUuid(dialerId)) {
+      return NextResponse.json({ error: 'Unknown dialer configuration' }, { status: 401 });
     }
 
     const customField = stringValue(body.CustomField, body.customField);
@@ -131,9 +133,12 @@ export async function POST(req: NextRequest) {
       (configuredCallerId && toCanonical === configuredCallerId ? fromPhone : '') ||
       (direction === 'inbound' ? fromPhone || toPhone : toPhone || fromPhone);
     const canonicalPhone = normalizeCrmPhone(rawPhone);
-    const agentName = stringValue(body.agentName, body.agent_name, body.AgentName, body.agent) || String(localCall?.agent_name || 'Dialer Agent');
-    const callStatus = normaliseStatus(stringValue(body.callStatus, body.status, body.CallStatus));
-    const disposition = stringValue(body.disposition, body.Disposition, body.hangupCause, body.HangupCause) || 'Completed';
+    const reportedAgent = stringValue(body.agentName, body.agent_name, body.AgentName, body.agent) || String(localCall?.agent_name || '');
+    let agentName = reportedAgent || 'Dialer Agent';
+    let callStatus = normaliseStatus(stringValue(body.callStatus, body.status, body.CallStatus));
+    const reportedDisposition = stringValue(body.disposition, body.Disposition);
+    const fallbackDisposition = stringValue(body.hangupCause, body.HangupCause) || 'Completed';
+    let disposition = reportedDisposition || fallbackDisposition;
     const durationSeconds = Math.max(0, Math.min(86400, Number(body.durationSeconds || body.duration_seconds || body.duration || body.DialCallDuration || body.Duration || body.ConversationDuration || 0) || 0));
     const recordingUrl = safeRecordingUrl(stringValue(body.recordingUrl, body.recording_url, body.RecordingUrl, body.RecordingURL, body.recording));
     const notes = stringValue(body.notes, body.summary).slice(0, 2000);
@@ -155,10 +160,10 @@ export async function POST(req: NextRequest) {
     `;
     const leadCandidates = matchedLeads as Array<{ id: string; product: string; consent: boolean; stage: string }>;
     const productKey = normalizeProductIdentity(productHint);
-    const matchedLead = (productKey
+    let matchedLead = (productKey
       ? leadCandidates.find((lead) => normalizeProductIdentity(lead.product) === productKey)
       : undefined) || leadCandidates[0];
-    const resolvedProduct = matchedLead?.product || productHint || 'General';
+    let resolvedProduct = matchedLead?.product || productHint || 'General';
 
     const providerCallId = stringValue(body.callId, body.CallSid, body.call_id, body.call_sid, body.uuid, body.id);
     const stableCallId = clientCallId || providerCallId || crypto.createHash('sha256')
@@ -167,7 +172,7 @@ export async function POST(req: NextRequest) {
     let externalCallId = stableCallId.slice(0, 160);
 
     const existingRows = await q`
-      select id, external_call_id, automation_job_id
+      select id, external_call_id, automation_job_id, lead_id, product, agent_name, call_status, disposition
       from ats_call_logs
       where owner_id = ${String(dialer.owner_id)}
         and (
@@ -176,14 +181,14 @@ export async function POST(req: NextRequest) {
         )
       order by created_at asc limit 1
     `;
-    let existing = existingRows[0] as { id: string; external_call_id: string; automation_job_id: string | null } | undefined;
+    let existing = existingRows[0] as ExistingCall | undefined;
 
     // Some providers do not echo the clientCallId. Correlate their first
     // webhook to the recent pending attempt using the phone and agent while
     // preserving our local ID for the agent's eventual wrap-up.
     if (!existing && providerCallId && !clientCallId) {
       const pendingRows = await q`
-        select id, external_call_id, automation_job_id
+        select id, external_call_id, automation_job_id, lead_id, product, agent_name, call_status, disposition
         from ats_call_logs
         where owner_id = ${String(dialer.owner_id)}
           and customer_phone = ${canonicalPhone}
@@ -192,11 +197,23 @@ export async function POST(req: NextRequest) {
           and created_at >= now() - interval '15 minutes'
         order by created_at desc limit 1
       `;
-      const pending = pendingRows[0] as { id: string; external_call_id: string; automation_job_id: string | null } | undefined;
+      const pending = pendingRows[0] as ExistingCall | undefined;
       if (pending) {
         existing = pending;
         externalCallId = pending.external_call_id;
       }
+    }
+
+    if (existing) {
+      // What we already know about this call beats a guess from the phone number.
+      const linkedId = existing.lead_id;
+      if (!productKey && linkedId) {
+        matchedLead = leadCandidates.find((lead) => lead.id === linkedId) || matchedLead;
+      }
+      resolvedProduct = matchedLead?.product || productHint || existing.product || 'General';
+      agentName = reportedAgent || existing.agent_name || agentName;
+      callStatus = resolveCallStatus(existing.call_status, callStatus);
+      disposition = resolveDisposition(existing.disposition, reportedDisposition, fallbackDisposition);
     }
 
     let callLogId: string;
@@ -240,28 +257,35 @@ export async function POST(req: NextRequest) {
 
     await q`update ats_dialer_configs set last_heartbeat_at = now(), updated_at = now() where id = ${dialer.id}`;
 
-    if (matchedLead && !existing) {
+    if (matchedLead) {
+      // One event per call and status, so provider retries do not repeat it.
       await q`
         insert into ats_crm_events (owner_id, lead_id, kind, detail)
-        values (
-          ${String(dialer.owner_id)}, ${matchedLead.id}, 'dialer_webhook_cdr',
+        select ${String(dialer.owner_id)}::uuid, ${matchedLead.id}::uuid, 'dialer_webhook_cdr',
           ${JSON.stringify({externalCallId, agentName, disposition, durationSeconds, callStatus, recordingAvailable: !!recordingUrl})}::jsonb
+        where not exists (
+          select 1 from ats_crm_events
+          where owner_id = ${String(dialer.owner_id)}::uuid and lead_id = ${matchedLead.id}::uuid
+            and kind = 'dialer_webhook_cdr'
+            and detail->>'externalCallId' = ${externalCallId}
+            and detail->>'callStatus' = ${callStatus}
         )
       `;
-
-      if (disposition.toLowerCase().includes('dnc') || disposition.toLowerCase().includes('do not call')) {
-        await q`
-          update ats_crm_leads set consent = false, stage = 'opted-out', updated_at = now()
-          where owner_id = ${String(dialer.owner_id)} and id = ${matchedLead.id}
-        `;
-      } else if (disposition.toLowerCase().includes('sale completed')) {
-        // A dialer disposition is not payment confirmation; revenue is reconciled separately.
-      } else if (['callback requested', 'follow-up required', 'interested'].includes(disposition.toLowerCase())) {
-        await q`
-          update ats_crm_leads set stage = 'follow-up', updated_at = now()
-          where owner_id = ${String(dialer.owner_id)} and id = ${matchedLead.id} and consent
-        `;
-      }
+    }
+    if (isDoNotCall(disposition)) {
+      // The request is about the person, so it covers every product they are listed under.
+      await q`
+        update ats_crm_leads set consent = false, stage = 'opted-out', updated_at = now()
+        where owner_id = ${String(dialer.owner_id)} and phone = ${canonicalPhone}
+          and (consent or stage <> 'opted-out')
+      `;
+    } else if (matchedLead && isFollowUp(disposition)) {
+      // A dialer disposition is never payment confirmation, so nothing here sets
+      // or removes "won"; revenue is reconciled separately.
+      await q`
+        update ats_crm_leads set stage = 'follow-up', updated_at = now()
+        where owner_id = ${String(dialer.owner_id)} and id = ${matchedLead.id} and consent and stage <> 'won'
+      `;
     }
 
     let queuedJobId = existing?.automation_job_id ? String(existing.automation_job_id) : null;

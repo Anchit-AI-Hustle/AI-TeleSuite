@@ -161,8 +161,15 @@ export function CallAutomationView() {
       if (!res.ok) throw new Error(data.error || 'Sync failed');
       await loadData();
       toast({
-        title: 'Sync Complete',
-        description: `Discovered ${data.discoveredCount} file(s), processed ${data.processedCount}, skipped ${data.skippedDuplicates} duplicate(s).`,
+        variant: data.failedCount ? 'destructive' : 'default',
+        title: data.remainingCount ? 'Batch synced, more to do' : 'Sync Complete',
+        description: [
+          `Discovered ${data.discoveredCount} file(s), processed ${data.processedCount}, skipped ${data.skippedDuplicates} duplicate(s).`,
+          data.failedCount ? `${data.failedCount} failed; open them below to retry.` : '',
+          data.remainingCount ? `${data.remainingCount} still waiting: press Sync again.` : '',
+        ]
+          .filter(Boolean)
+          .join(' '),
       });
     } catch (err) {
       toast({

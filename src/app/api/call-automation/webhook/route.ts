@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { isUuid } from '@/lib/api/fields';
 import { getCrmDb } from '@/lib/crm/db';
 import { parseDialerFeedPayload } from '@/lib/automation/drive-parser';
 import { processSingleRecordingJob } from '@/app/api/call-automation/route';
@@ -14,6 +15,10 @@ export async function POST(req: NextRequest) {
 
   if (!sourceId || !secret) {
     return NextResponse.json({ error: 'sourceId and secret are required' }, { status: 401 });
+  }
+
+  if (!isUuid(sourceId)) {
+    return NextResponse.json({ error: 'Invalid webhook source or secret' }, { status: 403 });
   }
 
   try {

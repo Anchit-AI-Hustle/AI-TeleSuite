@@ -1,4 +1,5 @@
 import { normalizeCrmPhone } from '../crm-phone.ts';
+import { isPrivateHost } from '../security/public-url.ts';
 
 export type ExternalDbType = 'postgres_neon' | 'supabase_rest' | 'rest_json';
 
@@ -30,18 +31,6 @@ export interface MappedExternalLead {
   profession: string;
 }
 
-const PRIVATE_IP_PATTERNS = [
-  /^127\./,
-  /^10\./,
-  /^192\.168\./,
-  /^169\.254\./,
-  /^172\.(1[6-9]|2\d|3[01])\./,
-  /^0\./,
-  /^::1$/i,
-  /^fc00:/i,
-  /^fe80:/i,
-];
-
 export function validateExternalDbUrl(
   rawUrl: string,
   dbType: ExternalDbType
@@ -58,13 +47,7 @@ export function validateExternalDbUrl(
     return { ok: false, error: 'Enter a valid connection URL.' };
   }
 
-  const hostname = parsed.hostname.toLowerCase();
-  if (
-    hostname === 'localhost' ||
-    hostname.endsWith('.local') ||
-    hostname.endsWith('.internal') ||
-    PRIVATE_IP_PATTERNS.some((re) => re.test(hostname))
-  ) {
+  if (isPrivateHost(parsed.hostname)) {
     return { ok: false, error: 'Private or loopback hostnames are blocked for security.' };
   }
 

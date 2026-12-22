@@ -12,14 +12,14 @@ import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, 
 import { useActivityLogger } from "@/hooks/use-activity-logger";
 
 export default function KnowledgeBaseDashboardPage() {
-    const { files, deleteFile, setFiles } = useKnowledgeBase();
+    const { files, deleteFile, clearFiles } = useKnowledgeBase();
     const { toast } = useToast();
     const { logActivity } = useActivityLogger();
     const [isClearAlertOpen, setIsClearAlertOpen] = useState(false);
 
     const handleDeleteFile = (fileId: string) => {
         const fileName = files.find(f => f.id === fileId)?.name || "Unknown file";
-        deleteFile(fileId);
+        if (!deleteFile(fileId)) return;
         toast({
         title: "Entry Deleted",
         description: `"${fileName}" has been removed from the knowledge base.`,
@@ -31,11 +31,10 @@ export default function KnowledgeBaseDashboardPage() {
     };
 
     const handleClearAllKnowledgeBase = () => {
-        const count = files.length;
-        setFiles([]);
+        const count = clearFiles();
         toast({
         title: "Knowledge Base Cleared",
-        description: `${count} entr(y/ies) have been removed.`,
+        description: `${count} ${count === 1 ? 'entry' : 'entries'} removed. Entries that come with the app stay.`,
         });
         logActivity({
             module: "Knowledge Base Management",

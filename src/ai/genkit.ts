@@ -1,10 +1,14 @@
 import { GoogleGenerativeAI, type GenerativeModel, type Part, type ResponseSchema } from '@google/generative-ai';
 import type { ZodType, ZodTypeDef } from 'zod';
+import { schemaInstruction } from './utils/schema-prompt.ts';
+import { renderTemplate, type TemplateContext } from './utils/template.ts';
 
 type PromptPart = { text: string } | { media: { url: string; contentType?: string } };
 
 type GenerateOptions<TOutput = unknown> = {
   model: string;
+  /** Tried once when `model` fails or its answer cannot be used. */
+  fallbackModel?: string;
   prompt: string | PromptPart[];
   output?: {
     format?: 'json' | 'text';
@@ -29,12 +33,12 @@ type PromptConfig<I extends TemplateContext, O = unknown> = {
   output?: { schema?: ZodType<O, ZodTypeDef, unknown> };
   prompt: string | PromptPart[] | (( _input: I) => string | PromptPart[]);
   model: string;
+  fallbackModel?: string;
   config?: { temperature?: number };
 };
 
 const GOOGLE_API_VERSION = process.env.GOOGLE_AI_API_VERSION || 'v1beta';
 
-type TemplateContext = Record<string, unknown>;
 
 const isObject = (value: unknown): value is TemplateContext =>
   typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -44,90 +48,6 @@ const cloneForTemplate = (value: unknown): Record<string, unknown> => {
     return {};
   }
   return JSON.parse(JSON.stringify(value)) as TemplateContext;
-};
-
-const resolvePath = (path: string, context: TemplateContext): unknown => {
-  if (!path) return '';
-  const segments = path.split('.').map((segment) => segment.trim()).filter(Boolean);
-  if (segments.length === 0) return '';
-  let current: unknown = context;
-  for (const segment of segments) {
-    if (segment === 'this') continue;
-    if (segment === '@index' && isObject(current) && typeof current['@index'] === 'number') {
-      current = current['@index'];
-      continue;
-    }
-    if (Array.isArray(current)) {
-      const numericIndex = Number(segment);
-      current = Number.isNaN(numericIndex) ? undefined : current[numericIndex];
-      continue;
-    }
-    if (isObject(current)) {
-      current = current[segment];
-      continue;
-    }
-    return undefined;
-  }
-  return current;
-};
-
-const formatValue = (value: unknown): string => {
-  if (value === null || value === undefined) return '';
-  if (typeof value === 'string') return value;
-  if (typeof value === 'number' || typeof value === 'boolean') return String(value);
-  if (Array.isArray(value)) return value.join(', ');
-  if (isObject(value)) return JSON.stringify(value);
-  return '';
-};
-
-const renderTemplate = (template: string, context: TemplateContext): string => {
-  if (!template) return '';
-
-  const render = (input: string, ctx: TemplateContext): string => {
-    let output = input;
-
-    // Handle {{#each ...}} sections
-    output = output.replace(/{{#each\s+([^}]+)}}([\s\S]*?){{\/each}}/g, (_match: string, sectionPath: string, block: string) => {
-      const iterable = resolvePath(sectionPath.trim(), ctx);
-      if (!Array.isArray(iterable) || iterable.length === 0) {
-        return '';
-      }
-      return iterable
-        .map((item, index) => {
-          const childContext: TemplateContext = { ...ctx, this: item, '@index': index };
-          if (isObject(item)) {
-            Object.assign(childContext, item);
-          } else {
-            childContext.value = item;
-          }
-          return render(block, childContext);
-        })
-        .join('');
-    });
-
-    // Handle {{#if ...}} sections (with optional else)
-    output = output.replace(/{{#if\s+([^}]+)}}([\s\S]*?)(?:{{else}}([\s\S]*?))?{{\/if}}/g, (_match: string, conditionPath: string, truthy: string, falsy?: string) => {
-      const value = resolvePath(conditionPath.trim(), ctx);
-      const isTruthy = Array.isArray(value) ? value.length > 0 : Boolean(value);
-      return render(isTruthy ? truthy : falsy || '', ctx);
-    });
-
-    // Handle triple-stache
-    output = output.replace(/{{{\s*([^}]+)\s*}}}/g, (_match: string, triplePath: string) => {
-      const value = resolvePath(triplePath.trim(), ctx);
-      return formatValue(value);
-    });
-
-    // Handle double-stache
-    output = output.replace(/{{\s*([^#/][^}]*)}}/g, (_match: string, simplePath: string) => {
-      const value = resolvePath(simplePath.trim(), ctx);
-      return formatValue(value);
-    });
-
-    return output;
-  };
-
-  return render(template, context);
 };
 
 export const extractJson = (text: string): unknown => {
@@ -258,12 +178,28 @@ class GoogleAIClient {
   }
 
   async generate<TOutput = unknown>(options: GenerateOptions<TOutput>): Promise<{ output: TOutput; usage?: unknown }> {
+    const { fallbackModel, ...request } = options;
+    if (!fallbackModel || fallbackModel === options.model) return this.generateOnce(request);
+    try {
+      return await this.generateOnce(request);
+    } catch (error) {
+      console.warn(`${options.model} failed, trying ${fallbackModel}:`, error instanceof Error ? error.message.slice(0, 300) : error);
+      return this.generateOnce({ ...request, model: fallbackModel });
+    }
+  }
+
+  private async generateOnce<TOutput>(options: GenerateOptions<TOutput>): Promise<{ output: TOutput; usage?: unknown }> {
     const model = this.ensureModel(options.model);
     const wantsJson = options.output?.format === 'json' || Boolean(options.output?.schema);
     const contents = [
       {
         role: 'user',
-        parts: this.normalizePrompt(options.prompt),
+        parts: [
+          ...this.normalizePrompt(options.prompt),
+          ...(options.output?.schema && !options.output.responseSchema
+            ? [{ text: schemaInstruction(options.output.schema) }]
+            : []),
+        ],
       },
     ];
 
@@ -316,6 +252,7 @@ class GoogleAIClient {
 
       const result = await this.generate<O>({
         model: config.model,
+        fallbackModel: config.fallbackModel,
         prompt: promptPayload,
         output: config.output,
         config: config.config,

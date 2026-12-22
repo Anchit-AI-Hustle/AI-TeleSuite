@@ -16,6 +16,11 @@ export function noteRateLimited(path: string, retryAfterSeconds = 60): void {
 
 /** fetch() that refuses to call a path the server has just throttled. */
 export async function guardedFetch(path: string, init?: RequestInit): Promise<Response> {
+  // The data providers wrap every page, the sign-in page included. Nobody is
+  // signed in there, so the answer is known without asking.
+  if (typeof window !== 'undefined' && /^\/(login|signup)\/?$/.test(window.location.pathname)) {
+    return new Response(JSON.stringify({ error: 'signed_out' }), { status: 401 });
+  }
   const wait = blockedFor(path);
   if (wait > 0) {
     return new Response(JSON.stringify({ error: 'rate_limited', retryAfter: wait }), {

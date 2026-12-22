@@ -21,6 +21,8 @@ import type {
     OptimizedPitchGenerationOutput,
     GeneratePitchOutput
 } from '@/types';
+import { applyBatchFacts } from '@/ai/utils/batch-facts';
+import { describeAiError } from '@/lib/api/ai-error';
 import { generatePitch } from './pitch-generator';
 
 // Helper function to truncate transcript for prompt context
@@ -37,7 +39,6 @@ const combinedCallAnalysisFlow = ai.defineFlow(
     outputSchema: CombinedCallAnalysisReportSchema,
   },
   async (input: CombinedCallAnalysisInput): Promise<CombinedCallAnalysisReportOutput> => {
-    try {
       const individualReportsSummary = input.callReports.map(report => {
         const scoreOutput = report.scoreOutput;
         return `
@@ -72,7 +73,7 @@ Key instructions for your output:
 1.  **reportTitle**: e.g., "Combined Call Analysis for ${input.product} - Batch of ${input.callReports.length} Calls".
 2.  **productFocus**: This is '${input.product}'.
 3.  **numberOfCallsAnalyzed**: This is ${input.callReports.length}.
-4.  **averageOverallScore**: Calculate the average overallScore from all valid individual reports (scores > 0).
+4.  **averageOverallScore**: Leave out. The app calculates averages from the reports.
 5.  **overallBatchCategorization**: A qualitative summary for the entire batch (e.g., 'Good overall performance with opportunities in X').
 6.  **batchExecutiveSummary**: A concise (2-4 sentences) summary of critical findings. This MUST include a clear statement on **what is driving sales and what is preventing them**, based on the data.
 7.  **commonStrengthsObserved**: List 2-4 SPECIFIC, **revenue-driving strengths** frequently observed. Explain *why* these behaviors are leading to conversions (e.g., "Effective use of scarcity in closing led to immediate sign-ups").
@@ -87,52 +88,18 @@ Be analytical, insightful, and ensure your output is structured JSON conforming 
 
       const { output } = await ai.generate({
         model: AI_MODELS.MULTIMODAL_PRIMARY,
+        fallbackModel: AI_MODELS.MULTIMODAL_SECONDARY,
         prompt: promptText,
         output: { schema: CombinedCallAnalysisReportSchema, format: "json" },
         config: { temperature: 0.3 },
       });
 
-      if (!output) {
-        throw new Error("AI failed to generate the combined call analysis report. The model returned no content.");
-      }
-      return output;
-
-    } catch (error: unknown) {
-      const errorMessage = error instanceof Error ? error.message : String(error);
-      console.error("Error in combinedCallScoringAnalysisFlow:", error);
-      return {
-        reportTitle: `Error: Combined Analysis Failed for ${input.product}`,
-        productFocus: input.product,
-        numberOfCallsAnalyzed: input.callReports.length,
-        batchExecutiveSummary: `An error occurred while generating the combined analysis: ${errorMessage}. Please check the input data and server logs.`,
-        commonStrengthsObserved: [],
-        commonAreasForImprovement: [`Investigate error: ${errorMessage}`],
-        commonRedFlags: [`System error occurred during analysis: ${errorMessage}`],
-        keyThemesAndTrends: [{ theme: "Error", description: `Analysis failed: ${errorMessage}` }],
-        metricPerformanceSummary: [{ metricName: "Batch Processing", batchPerformanceAssessment: "Failed", specificObservations: errorMessage }],
-      };
-    }
+      return applyBatchFacts(output, input);
   }
 );
 
 export async function analyzeCallBatch(input: CombinedCallAnalysisInput): Promise<CombinedCallAnalysisReportOutput> {
-  try {
-    return await combinedCallAnalysisFlow(input);
-  } catch (error: unknown) {
-    const errorMessage = error instanceof Error ? error.message : String(error);
-    console.error("Catastrophic error calling combinedCallScoringAnalysisFlow from exported function:", error);
-    return {
-      reportTitle: `Critical Error: Combined Analysis System Failure for ${input.product}`,
-      productFocus: input.product,
-      numberOfCallsAnalyzed: input.callReports?.length || 0,
-      batchExecutiveSummary: `A critical system error occurred: ${errorMessage}. Please check server logs.`,
-      commonStrengthsObserved: [],
-      commonAreasForImprovement: ["Resolve critical system error."],
-      commonRedFlags: [`Critical system error: ${errorMessage}`],
-      keyThemesAndTrends: [{ theme: "Critical System Error", description: errorMessage }],
-      metricPerformanceSummary: [{ metricName: "System Stability", batchPerformanceAssessment: "Critical Failure", specificObservations: errorMessage }],
-    };
-  }
+  return combinedCallAnalysisFlow(input);
 }
 
 // --- New Flow for Optimized Pitch Generation ---
@@ -144,14 +111,15 @@ const generateOptimizedPitchesFlow = ai.defineFlow(
     outputSchema: OptimizedPitchGenerationOutputSchema,
   },
   async (input: OptimizedPitchGenerationInput): Promise<OptimizedPitchGenerationOutput> => {
+    let lastError: unknown;
     const optimizedPitches: { cohort: string; pitch: GeneratePitchOutput }[] = [];
 
     const analysisSummary = `
       **Key Strengths to Emphasize:**
-      ${input.analysisReport.commonStrengthsObserved.join('\n- ')}
+      ${input.analysisReport.commonStrengthsObserved.map((v) => `- ${v}`).join('\n')}
 
       **Key Weaknesses to Address/Improve:**
-      ${input.analysisReport.commonAreasForImprovement.join('\n- ')}
+      ${input.analysisReport.commonAreasForImprovement.map((v) => `- ${v}`).join('\n')}
 
       **Key Sales-Driving Themes to Incorporate:**
       ${input.analysisReport.keyThemesAndTrends.map(t => `- ${t.theme}: ${t.description}`).join('\n')}
@@ -171,13 +139,10 @@ const generateOptimizedPitchesFlow = ai.defineFlow(
         // The pitch generator prompt needs to be updated to use this.
         const generatedPitch = await generatePitch(pitchInput);
         
-        if (generatedPitch.pitchTitle.includes("Failed")) {
-          throw new Error(`Failed to generate pitch for cohort: ${cohort}. Reason: ${generatedPitch.warmIntroduction}`);
-        }
-
         optimizedPitches.push({ cohort, pitch: generatedPitch });
       } catch (error: unknown) {
-        const errorMessage = error instanceof Error ? error.message : String(error);
+        lastError = error;
+        const errorMessage = describeAiError(error).message;
         console.error(`Failed to generate pitch for cohort ${cohort}:`, error);
         // Create a placeholder error pitch to return
         const errorPitch: GeneratePitchOutput = {
@@ -196,6 +161,8 @@ const generateOptimizedPitchesFlow = ai.defineFlow(
       }
     }
 
+    // One cohort failing keeps the others; all of them failing is a failure.
+    if (optimizedPitches.every((p) => p.pitch.pitchTitle.startsWith('Error:'))) throw lastError;
     return { optimizedPitches };
   }
 );

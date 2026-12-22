@@ -18,9 +18,9 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { isPinShape, pinError, readPinHashFromEnv, verifyPin } from '@/lib/auth/pin';
 import { lockoutStore, lockMessage, wrongPinMessage, claimCapped, capMessage, MAX_TRIES } from '@/lib/auth/lockout';
-import { SESSION_COOKIE, createSessionToken, sessionCookieOptions, sessionSecret } from '@/lib/auth/session';
+import { SESSION_COOKIE, createSessionToken, sessionCookieOptions, sessionSecret, verifySessionToken } from '@/lib/auth/session';
 import { normPhone, phoneError } from '@/lib/auth/phone';
-import { checkPin, createUser, databaseUrl, findByPhone, type UserRow } from '@/lib/auth/users';
+import { checkPin, createUser, databaseUrl, findById, findByPhone, type UserRow } from '@/lib/auth/users';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -30,7 +30,8 @@ export const dynamic = 'force-dynamic';
 // the endpoint tells a stranger which numbers are registered.
 const NO_MATCH = 'That mobile number and PIN do not match an account.';
 
-const SIGNUP_MAX_PER_IP = 5;
+// A sales floor shares one address, so this has to fit a team signing up together.
+const SIGNUP_MAX_PER_IP = 20;
 
 // The owner's pre-accounts session still needs an id to put in the token. A
 // fixed uuid keeps that one session the same shape as every other, instead of
@@ -42,6 +43,10 @@ function reply(status: number, body: Record<string, unknown>) {
 }
 
 function clientIp(req: NextRequest): string {
+  // Cloudflare appends to whatever x-forwarded-for the caller sent, so its first
+  // entry can be made up; cf-connecting-ip cannot. Vercel is the reverse.
+  const cloudflare = !process.env.VERCEL && req.headers.get('cf-connecting-ip');
+  if (cloudflare) return cloudflare;
   const fwd = req.headers.get('x-forwarded-for') || '';
   return fwd.split(',')[0].trim() || req.headers.get('x-real-ip') || 'unknown';
 }
@@ -88,6 +93,20 @@ async function guard(
 }
 
 type Body = { action?: unknown; phone?: unknown; cc?: unknown; pin?: unknown; name?: unknown };
+
+/** Who is signed in, for the page to show and to label their work with. */
+export async function GET(req: NextRequest) {
+  const id = await verifySessionToken(req.cookies.get(SESSION_COOKIE)?.value, sessionSecret());
+  if (!id) return reply(200, { ok: true, user: null });
+  if (id === OWNER_UUID) return reply(200, { ok: true, user: { id, name: 'Owner' } });
+  try {
+    const user = await findById(id);
+    return reply(200, { ok: true, user: user && { id, name: user.name || `Agent ${user.phone.slice(-4)}` } });
+  } catch (err) {
+    console.error('GET /api/auth failed:', err instanceof Error ? err.message : err);
+    return reply(503, { ok: false, error: 'Accounts are not available right now.' });
+  }
+}
 
 export async function POST(req: NextRequest) {
   const secret = sessionSecret();
@@ -136,7 +155,7 @@ export async function POST(req: NextRequest) {
     const bad = pinError(pin);
     if (bad) return reply(400, { ok: false, error: bad });
 
-    // Five from one address, then a 15-minute pause. The pause is what ends
+    // Twenty from one address, then a 15-minute pause. The pause is what ends
     // the refusal: a whole office signs up from one address, and a count that
     // nothing clears turns "try again later" into never.
     try {

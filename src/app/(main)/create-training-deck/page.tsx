@@ -1,6 +1,7 @@
 
 "use client";
 
+import { responseError } from '@/lib/api/client-error';
 import React, { useState, useMemo, useEffect, ChangeEvent, useRef } from "react";
 import { PageHeader } from "@/components/layout/page-header";
 import { Card, CardContent, CardHeader, CardTitle, CardDescription } from "@/components/ui/card";
@@ -227,18 +228,12 @@ export default function CreateTrainingDeckPage() {
         body: JSON.stringify(flowInput),
       });
       if (!response.ok) {
-        throw new Error(`Training deck API failed: ${response.statusText}`);
+        throw await responseError(response, 'Training material failed');
       }
       const result = await response.json();
       const materialType = selectedFormat === "Brochure" ? "Brochure" : "Deck";
-      if (result.deckTitle.startsWith("Error Generating") || result.deckTitle.startsWith("Critical Error") || result.deckTitle.startsWith("Input Error")) {
-        setError(result.sections[0]?.content || `AI failed to generate ${materialType.toLowerCase()} content.`);
-        setGeneratedMaterial(null);
-        toast({ variant: "destructive", title: `${materialType} Generation Failed`, description: result.sections[0]?.content || `AI reported an error.` });
-      } else {
-        setGeneratedMaterial(result);
-        toast({ title: `Training ${materialType} Generated!`, description: `${materialType} for ${selectedProduct} is ready.` });
-      }
+      setGeneratedMaterial(result);
+      toast({ title: `Training ${materialType} Generated!`, description: `${materialType} for ${selectedProduct} is ready.` });
       logActivity({
         module: "Create Training Material",
         product: selectedProduct,

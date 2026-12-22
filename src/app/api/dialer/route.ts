@@ -5,7 +5,10 @@ import { authorizedUserId } from '@/lib/auth/require-auth';
 import { getCrmDb } from '@/lib/crm/db';
 import { normalizeCrmPhone } from '@/lib/crm-phone';
 import { scoreLeadPriority, type CrmLeadRecord } from '@/lib/crm/intelligence';
-import { processSingleRecordingJob } from '@/app/api/call-automation/route';
+import { optionalTimestamp } from '@/lib/api/fields';
+import { isDoNotCall } from '@/lib/compliance/disposition';
+import { isSafePublicHttpsUrl } from '@/lib/security/public-url';
+import { processSingleRecordingJob, releaseInterruptedJobs } from '@/app/api/call-automation/route';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -25,12 +28,29 @@ export async function GET(req: NextRequest) {
 
   try {
     const q = await getCrmDb();
-    const [dialers, agents, callLogs, leads, scoredJobs] = await Promise.all([
+    await releaseInterruptedJobs(q, owner);
+    const [dialers, agents, callLogs, leads, attemptRows, agentCallRows, agentScoreRows] = await Promise.all([
       q`select * from ats_dialer_configs where owner_id=${owner} order by created_at desc limit 20`,
       q`select * from ats_agent_roster where owner_id=${owner} order by agent_name asc limit 100`,
       q`select c.*, d.id as engagement_draft_id from ats_call_logs c left join ats_engagement_drafts d on d.owner_id=c.owner_id and d.call_log_id=c.id where c.owner_id=${owner} order by c.created_at desc limit 200`,
       q`select id, name, phone, product, source, consent, stage, notes, details, archived_at, created_at, updated_at from ats_crm_leads where owner_id=${owner} and archived_at is null order by updated_at desc limit 500`,
-      q`select agent_name, overall_score, disposition, status from ats_automation_jobs where owner_id=${owner} order by created_at desc limit 300`,
+      // Totals are counted by the database over every call. Counting the 200 most
+      // recent rows would under-report attempts and agents on a busy day.
+      q`select lead_id, count(*)::int as attempts, max(created_at) as last_called_at from ats_call_logs where owner_id=${owner} and lead_id is not null group by lead_id`,
+      q`
+        select agent_name, count(*)::int as total,
+          count(*) filter (where call_status in ('completed','connected') and duration_seconds > 0)::int as connected,
+          coalesce(sum(duration_seconds), 0)::bigint as duration_seconds,
+          count(*) filter (where disposition = 'Sale Completed')::int as sales,
+          count(*) filter (where disposition in ('Callback Requested','Follow-up Required','Interested'))::int as follow_ups
+        from ats_call_logs where owner_id=${owner} group by agent_name
+      `,
+      q`
+        select agent_name, count(*)::int as scored, sum(overall_score) as score_sum
+        from ats_automation_jobs
+        where owner_id=${owner} and agent_name <> '' and overall_score is not null
+        group by agent_name
+      `,
     ]);
 
     // Compute retry & cooldown stats per lead from ats_call_logs + active dialer policy
@@ -39,16 +59,12 @@ export async function GET(req: NextRequest) {
     const cooldownMinutes = Number(activeDialer?.cooldown_minutes || 120);
     const nowMs = Date.now();
 
-    const callStatsByLead = new Map<string, { attempts: number; lastCalledMs: number }>();
-    for (const c of callLogs as Array<{ lead_id?: string | null; created_at?: string }>) {
-      if (!c.lead_id) continue;
-      const prev = callStatsByLead.get(c.lead_id) || { attempts: 0, lastCalledMs: 0 };
-      const ts = c.created_at ? new Date(c.created_at).getTime() : 0;
-      callStatsByLead.set(c.lead_id, {
-        attempts: prev.attempts + 1,
-        lastCalledMs: Math.max(prev.lastCalledMs, Number.isNaN(ts) ? 0 : ts),
-      });
-    }
+    const callStatsByLead = new Map(
+      (attemptRows as Array<{ lead_id: string; attempts: number; last_called_at: string }>).map((r) => [
+        r.lead_id,
+        { attempts: Number(r.attempts), lastCalledMs: new Date(r.last_called_at).getTime() || 0 },
+      ])
+    );
 
     // Build prioritized smart dial queue (consented, non-won/non-lost/non-opted-out)
     const prioritizedQueue = (leads as unknown as CrmLeadRecord[])
@@ -110,24 +126,19 @@ export async function GET(req: NextRequest) {
       ensureAgent(String(a.agent_name));
     }
 
-    for (const c of callLogs) {
-      const stat = ensureAgent(String(c.agent_name));
-      stat.totalCalls++;
-      if (['completed', 'connected'].includes(String(c.call_status)) && Number(c.duration_seconds) > 0) {
-        stat.connectedCalls++;
-      }
-      stat.totalDurationSeconds += Number(c.duration_seconds || 0);
-      if (c.disposition === 'Sale Completed') stat.salesClosed++;
-      if (['Callback Requested', 'Follow-up Required', 'Interested'].includes(String(c.disposition))) {
-        stat.followUps++;
-      }
+    for (const r of agentCallRows) {
+      const stat = ensureAgent(String(r.agent_name));
+      stat.totalCalls += Number(r.total);
+      stat.connectedCalls += Number(r.connected);
+      stat.totalDurationSeconds += Number(r.duration_seconds);
+      stat.salesClosed += Number(r.sales);
+      stat.followUps += Number(r.follow_ups);
     }
 
-    for (const j of scoredJobs) {
-      if (!j.agent_name || j.overall_score === null) continue;
-      const stat = ensureAgent(String(j.agent_name));
-      stat.scoredCalls++;
-      stat.totalAiScore += Number(j.overall_score);
+    for (const r of agentScoreRows) {
+      const stat = ensureAgent(String(r.agent_name));
+      stat.scoredCalls += Number(r.scored);
+      stat.totalAiScore += Number(r.score_sum);
     }
 
     const agentLeaderboard = Array.from(agentStatsMap.values()).map((s) => ({
@@ -178,7 +189,7 @@ const logCallSchema = z.object({
   recordingUrl: z.string().trim().max(2048).default(''),
   externalCallId: z.string().trim().max(160).optional(),
   notes: z.string().trim().max(2000).default(''),
-  callbackAt: z.string().optional().nullable(),
+  callbackAt: optionalTimestamp,
 });
 
 const triggerDialSchema = z.object({
@@ -582,23 +593,10 @@ export async function POST(req: NextRequest) {
     }
     // log_call: Persist call log, update CRM lead stage/consent if DNC, log event, and create callback task
     const externalCallId = d.externalCallId || crypto.randomUUID();
-    const recordingUrl = d.recordingUrl.trim();
-    let safeRecordingUrl = '';
-    if (recordingUrl) {
-      try {
-        const parsedUrl = new URL(recordingUrl);
-        const host = parsedUrl.hostname.toLowerCase();
-        const privateHost = host === 'localhost' || host.endsWith('.local') || host === '::1' || host === '0.0.0.0' ||
-          /^127\./.test(host) || /^10\./.test(host) || /^192\.168\./.test(host) || /^169\.254\./.test(host) ||
-          /^172\.(1[6-9]|2\d|3[01])\./.test(host) || /^fc[0-9a-f]{2}:/i.test(host) || /^fe80:/i.test(host);
-        if (parsedUrl.protocol !== 'https:' || parsedUrl.username || parsedUrl.password || privateHost) {
-          return reply({ error: 'Recording URL must be a public HTTPS link without credentials or a private-network destination.' }, 400);
-        }
-        safeRecordingUrl = parsedUrl.toString();
-      } catch {
-        return reply({ error: 'Recording URL is invalid.' }, 400);
-      }
+    if (d.recordingUrl && !isSafePublicHttpsUrl(d.recordingUrl)) {
+      return reply({ error: 'Recording URL must be a public HTTPS link without credentials or a private-network destination.' }, 400);
     }
+    const safeRecordingUrl = d.recordingUrl ? new URL(d.recordingUrl).toString() : '';
     const existingCallRows = d.externalCallId
       ? await q`select id from ats_call_logs where owner_id=${owner} and external_call_id=${externalCallId} order by created_at asc limit 1`
       : [];
@@ -618,7 +616,7 @@ export async function POST(req: NextRequest) {
             duration_seconds=${d.durationSeconds},
             recording_url=case when ${safeRecordingUrl} <> '' then ${safeRecordingUrl} else recording_url end,
             notes=${d.notes},
-            callback_at=${d.callbackAt || null},
+            callback_at=${d.callbackAt},
             call_intelligence_status=case
               when ${safeRecordingUrl} <> '' then 'queued'
               when ${['failed','no-answer','busy'].includes(d.callStatus)} then 'not_scoreable'
@@ -636,7 +634,7 @@ export async function POST(req: NextRequest) {
             ${owner}, ${externalCallId}, ${d.leadId ?? null}, ${d.dialerConfigId ?? null},
             ${d.product}, ${d.agentName}, ${d.customerPhone}, ${d.customerPhone},
             ${d.direction}, ${d.callStatus}, ${d.disposition}, ${d.durationSeconds},
-            ${safeRecordingUrl}, ${d.notes}, ${d.callbackAt || null},
+            ${safeRecordingUrl}, ${d.notes}, ${d.callbackAt},
             ${safeRecordingUrl ? 'queued' : (['failed','no-answer','busy'].includes(d.callStatus) ? 'not_scoreable' : 'awaiting_recording')}
           )
           returning *
@@ -735,17 +733,12 @@ export async function POST(req: NextRequest) {
       `;
 
       // Auto-sync CRM stage & consent based on disposition
-      if (d.disposition === 'DNC - Do Not Call') {
-        await q`
-          update ats_crm_leads set consent=false, stage='opted-out', updated_at=now()
-          where owner_id=${owner} and id=${d.leadId}
-        `;
-      } else if (d.disposition === 'Sale Completed') {
+      if (d.disposition === 'Sale Completed') {
         // A disposition is not payment confirmation. Keep the existing stage until reconciliation.
       } else if (['Callback Requested', 'Follow-up Required', 'Interested'].includes(d.disposition)) {
         await q`
           update ats_crm_leads set stage='follow-up', updated_at=now()
-          where owner_id=${owner} and id=${d.leadId} and consent
+          where owner_id=${owner} and id=${d.leadId} and consent and stage <> 'won'
         `;
         await q`
           insert into ats_crm_tasks (owner_id, lead_id, product, title, description, priority, assigned_agent, due_at, source)
@@ -755,7 +748,7 @@ export async function POST(req: NextRequest) {
             ${d.notes || `Follow-up scheduled from dialer disposition (${d.disposition})`},
             ${d.disposition === 'Interested' ? 'high' : 'medium'},
             ${d.agentName},
-            ${d.callbackAt || null},
+            ${d.callbackAt},
             'dialer'
           )
         `;
@@ -765,6 +758,15 @@ export async function POST(req: NextRequest) {
           where owner_id=${owner} and id=${d.leadId} and consent
         `;
       }
+    }
+
+    // Applies with or without a linked lead, and to every product the person is
+    // listed under: the request is about the person.
+    if (isDoNotCall(d.disposition)) {
+      await q`
+        update ats_crm_leads set consent=false, stage='opted-out', updated_at=now()
+        where owner_id=${owner} and (id=${d.leadId ?? null}::uuid or phone=${normalizeCrmPhone(d.customerPhone) || d.customerPhone})
+      `;
     }
 
     return reply({ callLog, externalCallId, queuedJobId, intelligenceStatus, overallScore }, 201);

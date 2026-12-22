@@ -12,12 +12,6 @@ import { useActivityLogger } from '@/hooks/use-activity-logger';
 import { PageHeader } from '@/components/layout/page-header';
 import { useKnowledgeBase } from '@/hooks/use-knowledge-base';
 import { Card, CardContent, CardHeader, CardTitle, CardDescription as UiCardDescription } from '@/components/ui/card';
-import {
-  Accordion,
-  AccordionContent,
-  AccordionItem,
-  AccordionTrigger,
-} from "@/components/ui/accordion";
 import { useProductContext } from '@/hooks/useProductContext';
 import { useAppVersion } from '@/context/app-version-context';
 import { buildProductKnowledgeBaseContext } from '@/lib/knowledge-base-context';
@@ -201,14 +195,7 @@ export default function PitchGeneratorPage() {
           <Alert variant="destructive" className="mt-4 max-w-lg">
             <Terminal className="h-4 w-4" />
             <AlertTitle>Pitch Generation Error</AlertTitle>
-            <Accordion type="single" collapsible className="w-full">
-                <AccordionItem value="item-1" className="border-b-0">
-                    <AccordionTrigger className="p-0 hover:no-underline text-sm [&_svg]:ml-1">A generation error occurred. Click to view details.</AccordionTrigger>
-                    <AccordionContent className="pt-2">
-                        <pre className="text-xs whitespace-pre-wrap break-all bg-destructive/10 p-2 rounded-md font-mono">{error}</pre>
-                    </AccordionContent>
-                </AccordionItem>
-            </Accordion>
+            <AlertDescription className="whitespace-pre-wrap wrap-break-word">{error}</AlertDescription>
           </Alert>
         )}
         {pitch && !isLoading && (

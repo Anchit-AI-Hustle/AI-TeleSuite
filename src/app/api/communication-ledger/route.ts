@@ -1,6 +1,7 @@
 import crypto from 'node:crypto';
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
+import { isUuid } from '@/lib/api/fields';
 import { getCrmDb } from '@/lib/crm/db';
 import { requireAuthSession } from '@/lib/auth/require-auth';
 import { evaluateOutreachEligibility } from '@/lib/compliance/consent-service';
@@ -13,6 +14,9 @@ export async function GET(req: NextRequest) {
   if (!auth.ok) return auth.response;
 
   const leadId = req.nextUrl.searchParams.get('leadId');
+  if (leadId && !isUuid(leadId)) {
+    return NextResponse.json({ ok: false, error: 'Invalid contact identifier' }, { status: 400 });
+  }
   try {
     const q = await getCrmDb();
     const entries = leadId
@@ -67,6 +71,13 @@ export async function POST(req: NextRequest) {
 
     if (!leads.length) {
       return NextResponse.json({ ok: false, error: 'Lead not found' }, { status: 404 });
+    }
+
+    if (d.campaignId) {
+      const campaigns = await q`select id from ats_campaigns where owner_id = ${auth.auth.userId}::uuid and id = ${d.campaignId}`;
+      if (!campaigns.length) {
+        return NextResponse.json({ ok: false, error: 'Campaign not found' }, { status: 404 });
+      }
     }
 
     const recentRows = (await q`

@@ -39,7 +39,7 @@ const ALL_PROMPTS_TEXT = `
 
 ** Products ('/products') **
 - **Purpose:** Manage the product catalog that other features use for context.
-- **Implementation:** A page displaying a table of \`ProductObject\` items. It uses \`useProductContext\` to interact with \`localStorage\`.
+- **Implementation:** A page displaying a table of \`ProductObject\` items. It uses \`useProductContext\` to read and save products to the account, with a copy in the browser.
 - **Logic:** Allows adding, editing, and deleting products. A "Generate with AI" button calls the \`generateProductDescription\` flow.
 */
 
@@ -64,7 +64,7 @@ Instructions:
 - **Logic:**
     1.  The user selects a product, category, and entry type (file or text).
     2.  For files, it reads metadata. For text, it captures content.
-    3.  On submission, it calls the \`useKnowledgeBase\` hook's \`addFile\` or \`addFilesBatch\` function to persist to \`localStorage\`.
+    3.  On submission, it calls the \`useKnowledgeBase\` hook's \`addFile\` or \`addFilesBatch\` function to save to the account, with a copy in the browser.
 */
 
 
@@ -350,7 +350,7 @@ Your Analytical Process (Simulated based on User's Description):
 /*
 ** All Dashboards (e.g., '/call-scoring-dashboard', '/transcription-dashboard') **
 - **Purpose:** To view historical activity for a specific module.
-- **Implementation:** All dashboards are client components that use the \`useActivityLogger\` hook to read data from \`localStorage\`.
+- **Implementation:** All dashboards are client components that use the \`useActivityLogger\` hook to read the account's activity history.
 - **Logic:** They filter activities by module, render them in a table, and provide a "View Details" dialog that often reuses the primary feature's results card. They all include data export functionality.
 
 ** Global Activity Log ('/activity-dashboard') **
@@ -363,7 +363,7 @@ Your Analytical Process (Simulated based on User's Description):
 `;
 
 export default function KnowledgeBaseManagementPage() {
-  const { files, addFile, addFilesBatch, deleteFile, setFiles } = useKnowledgeBase();
+  const { files, addFile, addFilesBatch, deleteFile, clearFiles } = useKnowledgeBase();
   const { logActivity } = useActivityLogger();
   const { toast } = useToast();
   const [isClearAlertOpen, setIsClearAlertOpen] = useState(false);
@@ -393,7 +393,7 @@ export default function KnowledgeBaseManagementPage() {
 
   const handleDeleteFile = (fileId: string) => {
     const fileName = files.find(f => f.id === fileId)?.name || "Unknown file";
-    deleteFile(fileId);
+    if (!deleteFile(fileId)) return;
     toast({
       title: "Entry Deleted",
       description: `"${fileName}" has been removed from the knowledge base.`,
@@ -405,11 +405,10 @@ export default function KnowledgeBaseManagementPage() {
   };
 
   const handleClearAllKnowledgeBase = () => {
-    const count = files.length;
-    setFiles([]);
+    const count = clearFiles();
     toast({
       title: "Knowledge Base Cleared",
-      description: `${count} entr(y/ies) have been removed.`,
+      description: `${count} ${count === 1 ? 'entry' : 'entries'} removed. Entries that come with the app stay.`,
     });
     logActivity({
         module: "Knowledge Base Management",

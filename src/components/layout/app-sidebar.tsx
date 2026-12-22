@@ -29,7 +29,6 @@ import { useUserProfile } from '@/hooks/useUserProfile';
 import { Accordion, AccordionContent, AccordionItem, AccordionTrigger } from "@/components/ui/accordion";
 import { useFeatureLogger } from '@/lib/feature-logger';
 import { Button } from "@/components/ui/button";
-import { USER_PROFILES } from "@/types";
 import { ProductSelector } from "@/components/layout/product-selector";
 
 interface AppSidebarProps {
@@ -128,7 +127,7 @@ const getItemIsActive = (itemHref: string, currentPath: string): boolean => {
 export function AppSidebar({ setIsPageLoading }: AppSidebarProps) {
   const pathname = usePathname();
   const [isTransitioningTo, setIsTransitioningTo] = useState<string | null>(null);
-  const { currentProfile, setCurrentProfile } = useUserProfile();
+  const { currentProfile } = useUserProfile();
   const { logNavigation, logComponent } = useFeatureLogger();
 
   const activeGroupLabel = useMemo(() => {
@@ -181,10 +180,6 @@ export function AppSidebar({ setIsPageLoading }: AppSidebarProps) {
     });
     setIsTransitioningTo(null);
     setIsPageLoading(true);
-    if (typeof window !== 'undefined') {
-      window.localStorage.removeItem('aiTeleSuiteActiveUserProfile');
-    }
-    setCurrentProfile(USER_PROFILES[0] ?? "Anchit");
     // Clear the httpOnly session cookie on the server, then load the sign-in
     // page fresh so no cached signed-in page survives.
     leaveDemo();   // "Sign out" in the demo leaves the demo

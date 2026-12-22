@@ -12,6 +12,7 @@ import { ShieldCheck, LockKeyhole } from 'lucide-react';
 import { Alert, AlertDescription } from '@/components/ui/alert';
 import { safeNextPath } from '@/lib/auth/next-path';
 import { leaveDemo } from '@/lib/demo';
+import { claimStorage } from '@/lib/storage-owner';
 import { PHONE_CC, DEFAULT_CC } from '@/lib/auth/phone';
 
 type Mode = 'signin' | 'signup';
@@ -95,10 +96,11 @@ export default function LoginPage() {
         body: JSON.stringify({ action: mode, phone: phone.trim(), cc, pin, name: name.trim() || undefined }),
       });
       const data = (await res.json().catch(() => null)) as
-        | { ok?: boolean; error?: string; exists?: boolean }
+        | { ok?: boolean; error?: string; exists?: boolean; user?: { id?: string } }
         | null;
       if (res.ok && data?.ok) {
         leaveDemo();   // signing in ends the demo, so the app loads the person's own data
+        try { if (data.user?.id) claimStorage(window.localStorage, data.user.id); } catch { /* storage blocked */ }
         const next = new URLSearchParams(window.location.search).get('next');
         window.location.assign(safeNextPath(next, window.location.origin));
         return;

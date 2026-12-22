@@ -386,6 +386,9 @@ export interface ClosedLoopMetrics {
   };
 }
 
+/** Calls are scored 1-5; call automation sends anything below this to QA. */
+export const QA_REVIEW_BELOW = 3.5;
+
 export function computeClosedLoopMetrics(params: {
   leads: CrmLeadRecord[];
   events: ClosedLoopEventRecord[];
@@ -431,7 +434,7 @@ export function computeClosedLoopMetrics(params: {
       totalScored++;
       scoreSum += score;
       const analysis = (job.analysis_json || {});
-      if (Boolean(analysis.needsQaReview) || score < 6) {
+      if (Boolean(analysis.needsQaReview) || score < QA_REVIEW_BELOW) {
         needsReviewCount++;
       }
     }

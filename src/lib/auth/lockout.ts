@@ -9,9 +9,15 @@
 //   UPSTASH_REDIS_REST_TOKEN, or the Vercel KV names KV_REST_API_URL +
 //   KV_REST_API_TOKEN), the claim is one Lua script there, so it is atomic
 //   across every server instance.
-// - Otherwise it lives in this server process. The claim is synchronous, so it
+// - Otherwise, when accounts have a Postgres database, one atomic upsert there.
+//   Serverless hosts run many short-lived processes, so a count kept in one of
+//   them would neither add up nor survive.
+// - Otherwise (local development) it lives in this server process. The claim is synchronous, so it
 //   is atomic within the process, but a serverless platform may run several
 //   processes, each with its own count. See the PR notes.
+import { neon } from '@neondatabase/serverless';
+import { databaseUrl } from './users.ts';
+
 export const MAX_TRIES = 5;
 export const LOCK_MINUTES = 15;
 export const LOCK_MS = LOCK_MINUTES * 60_000;
@@ -105,13 +111,70 @@ export function upstashStore(url: string, token: string, fetchImpl: FetchLike = 
   };
 }
 
+// ---- Postgres --------------------------------------------------------------
+type Query = (_s: TemplateStringsArray, ..._v: unknown[]) => Promise<Record<string, unknown>[]>;
+
+export function postgresStore(q: Query): LockoutStore {
+  let ready: Promise<unknown> | null = null;
+  const table = () => {
+    ready ??= q`
+      create table if not exists auth_lockouts (
+        id text primary key,
+        tries integer not null default 0,
+        locked_until timestamptz not null default 'epoch',
+        updated_at timestamptz not null default now()
+      )
+    `.catch((e) => { ready = null; throw e; });
+    return ready;
+  };
+  return {
+    async claim(id) {
+      await table();
+      // A count nobody has touched for a day starts again, so a few typos months
+      // apart never add up to a lock.
+      const [row] = await q`
+        insert into auth_lockouts as l (id, tries) values (${id}, 1)
+        on conflict (id) do update set
+          tries = case
+            when l.locked_until > now() then l.tries
+            when l.updated_at < now() - interval '1 day' then 1
+            else l.tries + 1
+          end,
+          updated_at = now()
+        returning tries, locked_until > now() as locked, extract(epoch from locked_until) * 1000 as until_ms
+      `;
+      return row.locked ? { ok: false, lockedUntil: Number(row.until_ms) } : { ok: true, tries: Number(row.tries) };
+    },
+    async lock(id) {
+      await table();
+      const [row] = await q`
+        insert into auth_lockouts as l (id, tries, locked_until)
+        values (${id}, 0, now() + ${LOCK_MS} * interval '1 millisecond')
+        on conflict (id) do update set
+          tries = 0,
+          locked_until = case when l.locked_until > now() then l.locked_until else excluded.locked_until end,
+          updated_at = now()
+        returning extract(epoch from locked_until) * 1000 as until_ms
+      `;
+      return Number(row.until_ms);
+    },
+    async reset(id) {
+      await table();
+      await q`update auth_lockouts set tries = 0 where id = ${id}`;
+    },
+  };
+}
+
 // ---- choose once per process ----------------------------------------------
 let chosen: LockoutStore | null = null;
 export function lockoutStore(): LockoutStore {
   if (chosen) return chosen;
   const url = process.env.UPSTASH_REDIS_REST_URL || process.env.KV_REST_API_URL;
   const token = process.env.UPSTASH_REDIS_REST_TOKEN || process.env.KV_REST_API_TOKEN;
-  chosen = url && token ? upstashStore(url, token) : memoryStore();
+  const db = databaseUrl();
+  if (url && token) chosen = upstashStore(url, token);
+  else if (db) chosen = postgresStore(neon(db) as unknown as Query);
+  else chosen = memoryStore();
   return chosen;
 }
 
@@ -138,7 +201,7 @@ export async function claimCapped(
 // ---- words ----------------------------------------------------------------
 export function capMessage(lockedUntil: number, now: number = Date.now()): string {
   const mins = Math.max(1, Math.ceil((lockedUntil - now) / 60_000));
-  return `Too many accounts created from here. Try again in ${mins} ${mins === 1 ? 'minute' : 'minutes'}.`;
+  return `Too many sign-ups from here. Try again in ${mins} ${mins === 1 ? 'minute' : 'minutes'}.`;
 }
 
 export function lockMessage(lockedUntil: number, now: number = Date.now()): string {

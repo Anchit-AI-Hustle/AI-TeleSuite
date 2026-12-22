@@ -183,10 +183,10 @@ function buildResponsiveEmailHtml(params: {
         <h2 style="font-size:20px;color:#0f172a;">${esc(section.heading)}</h2>
         ${section.subject ? '<p><strong>Subject:</strong> '+esc(section.subject)+'</p>' : ''}
         ${section.preheader ? '<p><strong>Preheader:</strong> '+esc(section.preheader)+'</p>' : ''}
-        <p class="email-copy" style="color:#1e293b;line-height:1.6;">${esc(section.body).replace(/\\n/g,'<br/>')}</p>
+        <p class="email-copy" style="color:#1e293b;line-height:1.6;">${esc(section.body).replace(/\\n|\n/g,'<br/>')}</p>
         ${section.ctaText && params.brandUrl ? '<p><a href="'+esc(params.brandUrl)+'" style="color:'+esc(params.primaryColor)+';font-weight:700;">'+esc(section.ctaText)+'</a></p>' : ''}
       </section>`).join('')
-    : `<p class="email-copy" style="margin:0 0 16px;color:#1e293b;font-size:16px;line-height:1.6;">${esc(params.copy.emailBody).replace(/\\n/g, '<br/>')}</p>
+    : `<p class="email-copy" style="margin:0 0 16px;color:#1e293b;font-size:16px;line-height:1.6;">${esc(params.copy.emailBody).replace(/\\n|\n/g, '<br/>')}</p>
        <ul style="margin:0 0 24px;padding-left:20px;">${bulletsHtml}</ul>`;
 
   return `<!DOCTYPE html>
@@ -392,7 +392,7 @@ Return only schema-conforming JSON. Keep every field specific to the selected as
     if (v.templateType === 'data_visualization' && (copy.sections?.length || 0) < 3) {
       return reply({error:'A data visualization needs at least three structured elements such as chart title, data summary and source/caveat notes.'},422);
     }
-    if (v.templateType === 'data_visualization' && !/\\d/.test(v.approvedFacts)) {
+    if (v.templateType === 'data_visualization' && !/\d/.test(v.approvedFacts)) {
       const note='Approved numeric source data and provenance are required before a data visualization can be finalized.';
       if (!copy.missingFacts.some(fact=>/data|number|metric|source/i.test(fact))) {
         if (copy.missingFacts.length < 10) copy.missingFacts.push(note);

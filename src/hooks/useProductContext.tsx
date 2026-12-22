@@ -4,6 +4,7 @@ import React, { createContext, useContext, useState, useEffect, useCallback, use
 import { guardedFetch } from '@/lib/client-rate-limit';
 import { useLocalStorage } from './use-local-storage';
 import { ProductObject } from '@/types';
+import { storageKeyFor } from '@/lib/demo';
 import { useToast } from './use-toast';
 import {
   DEFAULT_PRODUCTS,
@@ -48,7 +49,7 @@ export const ProductProvider: React.FC<{ children: React.ReactNode }> = ({ child
   // Hydrate saved product selection after mount so SSR and initial client render match
   useEffect(() => {
     try {
-      const saved = window.localStorage.getItem(SELECTED_PRODUCT_KEY);
+      const saved = window.localStorage.getItem(storageKeyFor(SELECTED_PRODUCT_KEY, document.cookie));
       if (saved) {
         setSelectedProduct(resolveCanonicalProductName(saved));
       }
@@ -62,7 +63,7 @@ export const ProductProvider: React.FC<{ children: React.ReactNode }> = ({ child
   // Persist selected product across reloads
   useEffect(() => {
     if (hasHydratedSelection && typeof window !== 'undefined' && selectedProduct) {
-      window.localStorage.setItem(SELECTED_PRODUCT_KEY, selectedProduct);
+      window.localStorage.setItem(storageKeyFor(SELECTED_PRODUCT_KEY, document.cookie), selectedProduct);
     }
   }, [hasHydratedSelection, selectedProduct]);
 

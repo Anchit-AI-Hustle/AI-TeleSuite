@@ -9,17 +9,21 @@ import {
   parseDialerFeedPayload,
   type ParsedDialerRecording,
 } from '@/lib/automation/drive-parser';
+import { QA_REVIEW_BELOW } from '@/lib/crm/intelligence';
 import { normalizeCrmPhone } from '@/lib/crm-phone';
 import { normalizeProductIdentity } from '@/lib/products/catalog';
 import { scoreCall } from '@/ai/flows/call-scoring';
 import { ai } from '@/ai/genkit';
 import { AI_MODELS } from '@/ai/config/models';
 import { CHANNEL_BRIEFS, reviewChannelAsset } from '@/lib/creative-channel-contract';
+import { fetchPublicUrl, isSafePublicHttpsUrl } from '@/lib/security/public-url';
 import { computeChannelContract, evaluateOutreachEligibility } from '@/lib/compliance/consent-service';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
 export const maxDuration = 180;
+
+const SYNC_BATCH_SIZE = 10;
 
 async function access(req: NextRequest) {
   return authorizedUserId(req, 'agent');
@@ -261,6 +265,27 @@ async function createAutoFollowUpDraft(args: {
   }
 }
 
+/**
+ * Scoring stops without a trace when the host ends the request early. Mark such
+ * jobs failed so they can be retried instead of reading "scoring" forever. A
+ * queued job without a source came from the dialer webhook, which scores it at
+ * once, so it is stuck too; queued jobs of a source wait for the user by design.
+ */
+export async function releaseInterruptedJobs(q: NeonQueryFn, ownerId: string): Promise<void> {
+  const message = 'Scoring was interrupted before it finished. Retry the call.';
+  await q`
+    with stuck as (
+      update ats_automation_jobs set status='failed', error_message=${message}
+      where owner_id=${ownerId}
+        and (status='scoring' or (status='queued' and source_id is null))
+        and coalesce(scoring_started_at, created_at) < now() - interval '15 minutes'
+      returning id
+    )
+    update ats_call_logs set call_intelligence_status='failed', call_intelligence_error=${message}
+    where owner_id=${ownerId} and automation_job_id in (select id from stuck)
+  `;
+}
+
 export async function processSingleRecordingJob(params: {
   q: NeonQueryFn;
   ownerId: string;
@@ -291,7 +316,7 @@ export async function processSingleRecordingJob(params: {
         retryJobId = String(job.id);
         await q`
           update ats_automation_jobs set
-            status='scoring', error_message='',
+            status='scoring', error_message='', scoring_started_at=now(),
             source_id=coalesce(${sourceId}, source_id),
             audio_url=${recording.audioUrl},
             file_name=${recording.fileName},
@@ -356,11 +381,11 @@ export async function processSingleRecordingJob(params: {
   } else {
     const inserted = await q`
       insert into ats_automation_jobs (
-        owner_id, source_id, external_file_id, file_name, audio_url, caller_phone, agent_name, product, status, matched_lead_id
+        owner_id, source_id, external_file_id, file_name, audio_url, caller_phone, agent_name, product, status, matched_lead_id, scoring_started_at
       ) values (
         ${ownerId}, ${sourceId}, ${recording.externalFileId}, ${recording.fileName}, ${recording.audioUrl},
         ${canonicalPhone || recording.callerPhone}, ${recording.agentName}, ${resolvedProduct},
-        ${autoScore ? 'scoring' : 'queued'}, ${matchedLeadId}
+        ${autoScore ? 'scoring' : 'queued'}, ${matchedLeadId}, ${autoScore ? new Date().toISOString() : null}::timestamptz
       )
       returning id
     `;
@@ -397,7 +422,7 @@ export async function processSingleRecordingJob(params: {
 
     const rubricVersion = 'v2.1-vertical-calibrated';
     const needsQaReview =
-      scoreResult.overallScore < 3.5 ||
+      scoreResult.overallScore < QA_REVIEW_BELOW ||
       (scoreResult.redFlags?.length ?? 0) > 0 ||
       (scoreResult.transcript?.trim().length ?? 0) < 60;
 
@@ -540,6 +565,7 @@ export async function GET(req: NextRequest) {
 
   try {
     const q = await getCrmDb();
+    await releaseInterruptedJobs(q, owner);
     const [sources, jobs] = await Promise.all([
       q`select * from ats_ingestion_sources where owner_id=${owner} order by created_at desc limit 50`,
       q`select * from ats_automation_jobs where owner_id=${owner} order by created_at desc limit 100`,
@@ -547,19 +573,6 @@ export async function GET(req: NextRequest) {
     return reply({ sources, jobs });
   } catch {
     return reply({ error: 'Call automation database unavailable' }, 503);
-  }
-}
-
-function isSafePublicHttpsUrl(value: string): boolean {
-  try {
-    const url = new URL(value);
-    const host = url.hostname.toLowerCase();
-    const privateHost = host === 'localhost' || host.endsWith('.local') || host === '::1' || host === '0.0.0.0' ||
-      /^127\./.test(host) || /^10\./.test(host) || /^192\.168\./.test(host) || /^169\.254\./.test(host) ||
-      /^172\.(1[6-9]|2\d|3[01])\./.test(host) || /^fc[0-9a-f]{2}:/i.test(host) || /^fe80:/i.test(host);
-    return url.protocol === 'https:' && !url.username && !url.password && !privateHost;
-  } catch {
-    return false;
   }
 }
 
@@ -666,8 +679,8 @@ export async function POST(req: NextRequest) {
           return reply({ error: 'Enter a valid Google Drive folder URL or Folder ID.' }, 400);
         }
         folderId = extracted;
-      } else if (d.sourceType === 'dialer_feed' && !d.sourceUrl.startsWith('http')) {
-        return reply({ error: 'Enter a valid http(s) Dialer feed URL.' }, 400);
+      } else if (d.sourceType === 'dialer_feed' && !isSafePublicHttpsUrl(d.sourceUrl)) {
+        return reply({ error: 'Enter a public https:// dialer feed URL.' }, 400);
       }
 
       const secret = crypto.randomBytes(16).toString('hex');
@@ -685,6 +698,10 @@ export async function POST(req: NextRequest) {
     }
 
     if (d.action === 'ingest_and_score') {
+      if (d.sourceId) {
+        const owned = await q`select id from ats_ingestion_sources where owner_id=${owner} and id=${d.sourceId}`;
+        if (!owned.length) return reply({ error: 'Source not found' }, 404);
+      }
       const result = await processSingleRecordingJob({
         q,
         ownerId: owner,
@@ -724,8 +741,8 @@ export async function POST(req: NextRequest) {
         );
       }
       const query = `'${source.folder_id}' in parents and trashed = false`;
-      const apiUrl = `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(query)}&fields=files(id,name,mimeType,createdTime)&orderBy=createdTime desc&pageSize=25&key=${encodeURIComponent(driveKey)}`;
-      const res = await fetch(apiUrl);
+      const apiUrl = `https://www.googleapis.com/drive/v3/files?q=${encodeURIComponent(query)}&fields=files(id,name,mimeType,createdTime)&orderBy=createdTime desc&pageSize=100&key=${encodeURIComponent(driveKey)}`;
+      const res = await fetch(apiUrl, { signal: AbortSignal.timeout(20000) });
       if (!res.ok) {
         const msg = `Google Drive API HTTP ${res.status}. Ensure the folder is shared ("Anyone with the link can view") or use the Webhook trigger.`;
         await q`update ats_ingestion_sources set last_synced_at=now(), last_error=${msg}, updated_at=now() where id=${source.id}`;
@@ -744,20 +761,44 @@ export async function POST(req: NextRequest) {
           agentName: '',
         }));
     } else if (source.source_type === 'dialer_feed') {
-      const res = await fetch(String(source.source_url));
-      if (!res.ok) {
-        const msg = `Dialer feed HTTP ${res.status}`;
+      const res = await fetchPublicUrl(String(source.source_url), {
+        headers: { Accept: 'application/json' },
+        signal: AbortSignal.timeout(20000),
+      }).catch((error: unknown) => (error instanceof Error ? error : new Error('unreachable')));
+      if (res instanceof Error || !res.ok) {
+        const msg = `Dialer feed could not be read: ${res instanceof Error ? res.message : `HTTP ${res.status}`}`.slice(0, 300);
         await q`update ats_ingestion_sources set last_synced_at=now(), last_error=${msg}, updated_at=now() where id=${source.id}`;
         return reply({ error: msg }, 400);
       }
       const json = await res.json().catch(() => null);
+      if (json === null) {
+        const msg = 'The dialer feed did not return JSON.';
+        await q`update ats_ingestion_sources set last_synced_at=now(), last_error=${msg}, updated_at=now() where id=${source.id}`;
+        return reply({ error: msg }, 400);
+      }
       discovered = parseDialerFeedPayload(json);
     }
 
     await q`update ats_ingestion_sources set last_synced_at=now(), last_error='', updated_at=now() where id=${source.id}`;
 
+    // Leave out what is already done before taking a batch. Taking the batch
+    // first would re-check the same newest files forever and never reach the rest.
+    const known = await q`
+      select external_file_id, status from ats_automation_jobs
+      where owner_id=${owner}
+        and external_file_id in (select jsonb_array_elements_text(${JSON.stringify(discovered.map((r) => r.externalFileId))}::jsonb))
+    `;
+    const statusById = new Map(known.map((r) => [String(r.external_file_id), String(r.status)]));
+    const isPending = (rec: ParsedDialerRecording) => {
+      const status = statusById.get(rec.externalFileId);
+      return !status || (Boolean(source.auto_score) && ['failed', 'queued'].includes(status));
+    };
+    const pending = discovered
+      .filter(isPending)
+      .sort((x, y) => Number(statusById.has(x.externalFileId)) - Number(statusById.has(y.externalFileId)));
+
     const results = [];
-    for (const rec of discovered.slice(0, 10)) {
+    for (const rec of pending.slice(0, SYNC_BATCH_SIZE)) {
       const r = await processSingleRecordingJob({
         q,
         ownerId: owner,
@@ -773,7 +814,9 @@ export async function POST(req: NextRequest) {
     return reply({
       discoveredCount: discovered.length,
       processedCount: results.filter((r) => !r.skipped).length,
-      skippedDuplicates: results.filter((r) => r.skipped).length,
+      skippedDuplicates: discovered.length - pending.length + results.filter((r) => r.skipped).length,
+      failedCount: results.filter((r) => r.status === 'failed').length,
+      remainingCount: Math.max(0, pending.length - SYNC_BATCH_SIZE),
       results,
     });
   } catch {

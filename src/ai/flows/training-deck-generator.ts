@@ -10,6 +10,7 @@
 import { ai } from '@/ai/genkit';
 import { AI_MODELS } from '@/ai/config/models';
 import { GenerateTrainingDeckInputSchema, GenerateTrainingDeckOutputSchema } from '@/types';
+import { UserFacingError } from '@/lib/api/ai-error';
 import type { GenerateTrainingDeckInput, GenerateTrainingDeckOutput } from '@/types';
 
 const generateTrainingMaterialPrompt = ai.definePrompt<GenerateTrainingDeckInput, GenerateTrainingDeckOutput>({
@@ -69,7 +70,8 @@ Focus on clarity, professionalism, and business relevance to {{{product}}}. Ensu
 If the contextual information is very sparse or too generic to create meaningful content for the chosen product and format, explicitly state that in the output, perhaps in the first section, and provide a placeholder structure or general advice.
 Ensure your output strictly adheres to the 'GenerateTrainingDeckOutputSchema'.
 `,
-  model: AI_MODELS.COST_EFFICIENT
+  model: AI_MODELS.COST_EFFICIENT,
+  fallbackModel: AI_MODELS.BASIC_TEXT,
 });
 
 const generateTrainingDeckFlow = ai.defineFlow<GenerateTrainingDeckInput, GenerateTrainingDeckOutput>(
@@ -79,11 +81,7 @@ const generateTrainingDeckFlow = ai.defineFlow<GenerateTrainingDeckInput, Genera
     outputSchema: GenerateTrainingDeckOutputSchema,
   },
   async (input: GenerateTrainingDeckInput): Promise<GenerateTrainingDeckOutput> => {
-    try {
       const {output} = await generateTrainingMaterialPrompt(input);
-      if (!output) {
-        throw new Error("AI failed to generate training material content.");
-      }
       const minimumSections = input.deckFormatHint === 'PPT' ? 8 : input.deckFormatHint === 'Brochure' ? 4 : 6;
       const meetsQualityGate = (candidate: GenerateTrainingDeckOutput | null | undefined) => {
         if (!candidate?.deckTitle || !Array.isArray(candidate.sections) || candidate.sections.length < minimumSections) return false;
@@ -104,59 +102,20 @@ const generateTrainingDeckFlow = ai.defineFlow<GenerateTrainingDeckInput, Genera
       }
       // Reject thin, repetitive or note-free material rather than exporting a weak artifact.
       if (!meetsQualityGate(acceptedOutput)) {
-        console.error("AI output missing required fields (deckTitle or sections array). Input was:", JSON.stringify(input, null, 2));
-        const materialType = input.deckFormatHint === "Brochure" ? "Brochure" : "Deck";
-        return {
-            deckTitle: `Error Generating ${materialType} - Invalid AI Response Structure`,
-            sections: [
-            { title: "Structural Error", content: `The AI's response did not match the expected structure. It may have failed to generate a title or section details. Please try again or simplify the input context.`, notes: "AI response structure was malformed." },
-            { title: "Input Context Sent", content: `Product: ${input.product}, Format: ${input.deckFormatHint}, Source: ${input.sourceDescriptionForAi || 'N/A'}` },
-            { title: "How to Retry", content: "Select the correct product, attach readable source text, and regenerate. The system requires complete sections and presenter notes for PPT output." },
-            ]
-        };
+        throw new UserFacingError('The AI draft was too thin or repetitive to use. Add more source text for this product and try again.', 502);
       }
       return acceptedOutput;
-    } catch (err) {
-      const error = err as Error;
-      console.error("Error in generateTrainingDeckFlow:", error);
-      const materialType = input.deckFormatHint === "Brochure" ? "Brochure" : "Deck";
-      return {
-        deckTitle: `Error Generating ${materialType} - AI Failed`,
-        sections: [
-          { title: "Error", content: `AI service failed: ${error.message}. Ensure Google API Key is set and valid.`, notes: "Check API key and try again." },
-          { title: "Instructions", content: "The AI could not generate the content. Please review your input and ensure all selected knowledge base items (if any) are appropriate." },
-          { title: "Support", content: "If the issue persists, contact support." }
-        ]
-      };
-    }
   }
 );
 
 export async function generateTrainingDeck(input: GenerateTrainingDeckInput): Promise<GenerateTrainingDeckOutput> {
-   try {
     // An "entire KB" request is not permission to invent content when the
     // product has no matching items. All source modes need at least one item.
-    if (!input.knowledgeBaseItems || input.knowledgeBaseItems.length === 0) {
-      const materialType = input.deckFormatHint === "Brochure" ? "Brochure" : "Deck";
-       console.warn("generateTrainingDeck called with no KB items/prompt/uploads and not generateFromAllKb. Input:", JSON.stringify(input, null, 2));
-       return {
-        deckTitle: `Input Error - No Context for ${materialType}`,
-        sections: [
-          { title: "Missing Context", content: "No knowledge base items, direct prompt, or file uploads were provided to generate the training material. Please select items from the Knowledge Base, upload files, or provide a direct prompt on the 'Create Training Material' page.", notes: "User did not provide sufficient context." },
-        ]
-      };
+    if (!input.knowledgeBaseItems.length) {
+      throw new UserFacingError('No source material was provided. Select Knowledge Base items, upload files or write a prompt first.');
     }
-    
-    const hasReadableSource = (input.knowledgeBaseItems || []).some((item) => (item.textContent || '').trim().length > 0);
-    if (!hasReadableSource) {
-      return {
-        deckTitle: 'Input Error - No Readable Source Text',
-        sections: [
-          { title: 'Source text required', content: 'The selected files are present, but this request contains no extracted text. The generator will not infer product facts from filenames or file types.' },
-          { title: 'Supported direct uploads', content: 'Upload DOCX, XLSX, XLS, TXT, CSV, Markdown, JSON or HTML. Convert PDFs to DOCX or TXT before uploading.' },
-          { title: 'Knowledge Base', content: 'For a Knowledge Base item, make sure extracted textContent is available before generating a training deliverable.' },
-        ],
-      };
+    if (!input.knowledgeBaseItems.some((item) => (item.textContent || '').trim())) {
+      throw new UserFacingError('The selected files contain no readable text. Upload DOCX, XLSX, TXT, CSV, Markdown, JSON or HTML; convert PDFs to DOCX or TXT first.');
     }
 
     // Keep useful source text while enforcing a predictable prompt budget.
@@ -185,17 +144,4 @@ export async function generateTrainingDeck(input: GenerateTrainingDeckInput): Pr
     };
 
     return await generateTrainingDeckFlow(processedInput);
-  } catch (e) {
-    const error = e as Error;
-    console.error("Catastrophic error calling generateTrainingDeckFlow:", error);
-    const materialType = input.deckFormatHint === "Brochure" ? "Brochure" : "Deck";
-    return {
-        deckTitle: `Critical Error Generating ${materialType}`,
-        sections: [
-          { title: "System Error", content: `A critical server-side error occurred: ${error.message}. Check server logs.`, notes: "This indicates a system-level problem." },
-          { title: "Failure", content: "The training material generation service encountered a critical failure." },
-          { title: "Next Steps", content: "Please try again later or contact support if the issue persists." }
-        ]
-    };
-  }
 }

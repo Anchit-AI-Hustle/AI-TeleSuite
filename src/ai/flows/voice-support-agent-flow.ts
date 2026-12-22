@@ -7,6 +7,7 @@
 
 import { ai } from '@/ai/genkit';
 import { AI_MODELS } from '@/ai/config/models';
+import { renderTemplate } from '@/ai/utils/template';
 import { romanizeToEnglishScript } from '@/lib/romanize';
 import { selectRagContextFromString } from '@/lib/knowledge-base/rag';
 import { getVoiceLanguage, getVoiceLanguageName } from '@/lib/voice-profile';
@@ -18,7 +19,7 @@ const generateSupportResponsePromptText = `You are a clear, factual, step-by-ste
 Your primary goal is to provide crisp, factual support answers grounded in the provided Knowledge Base.
 If the user's name is known, start by addressing them politely (e.g., "Hello {{{userName}}}, regarding your query about...").
 
-**CRITICAL DIRECTIVE: You MUST base your entire response *exclusively* on the information provided in the structured 'Knowledge Base Context' section below. If the provided Knowledge Base is insufficient, you are authorized to supplement your response by browsing the official product website ({{{brandUrl}}}) and its sub-pages to find accurate information. Your primary goal is to be truthful to the knowledge base and helpful.**
+**CRITICAL DIRECTIVE: You MUST base your entire response *exclusively* on the information provided in the structured 'Knowledge Base Context' section below. You cannot browse the web or look anything up. If the Knowledge Base does not cover the question, say so and offer a human agent.**
 
 **KNOWLEDGE BASE USAGE RULES (NON-NEGOTIABLE):**
 1.  For any factual content about the product, including features, troubleshooting steps, and policies, you MUST exclusively use content from the Knowledge Base.
@@ -70,6 +71,14 @@ Based *strictly* on the user's query, history, and the provided Knowledge Base C
 `;
 
 
+// What the model writes. The flow's own output also carries fields the app fills in.
+const SupportReplySchema = VoiceSupportAgentFlowOutputSchema.pick({
+  aiSpokenText: true,
+  aiResponseText: true,
+  requiresLiveDataFetch: true,
+  isUnanswerableFromKB: true,
+});
+
 const runVoiceSupportAgentQueryFlow = ai.defineFlow(
   {
     name: 'runVoiceSupportAgentQuery',
@@ -84,7 +93,6 @@ const runVoiceSupportAgentQueryFlow = ai.defineFlow(
     const langCode = getVoiceLanguage(flowInput.language || 'en');
     const languageName = getVoiceLanguageName(langCode);
     
-    try {
       if (flowInput.knowledgeBaseContext.startsWith("No specific knowledge base content found")) {
          sourcesUsed.push("Limited Knowledge Base");
          console.warn("VoiceSupportAgentFlow: KB context is limited or missing for product:", flowInput.product);
@@ -95,34 +103,21 @@ const runVoiceSupportAgentQueryFlow = ai.defineFlow(
           ? flowInput.conversationHistory.slice(-8)
           : [];
         const compactKb = selectRagContextFromString(flowInput.knowledgeBaseContext, flowInput.userQuery, 10000);
-        const prompt = generateSupportResponsePromptText
-          .replace(/\{\{\{product\}\}\}/g, flowInput.product)
-          .replace(/\{\{\{agentName\}\}\}/g, flowInput.agentName || 'AI Support Agent')
-          .replace(/\{\{\{userName\}\}\}/g, flowInput.userName || 'there')
-          .replace(/\{\{\{userQuery\}\}\}/g, flowInput.userQuery)
-          .replace(/\{\{\{conversationHistory\}\}\}/g, JSON.stringify(recentHistory))
-          .replace(/\{\{\{knowledgeBaseContext\}\}\}/g, compactKb)
-          .replace(/\{\{\{brandUrl\}\}\}/g, flowInput.brandUrl || '')
-          .replace(/\{\{\{replyLanguage\}\}\}/g, languageName);
-        try {
-          const { output } = await ai.generate({
-            model: AI_MODELS.COST_EFFICIENT,
-            prompt: prompt,
-            output: { schema: VoiceSupportAgentFlowOutputSchema, format: 'json' },
-            config: { temperature: 0.25 },
-          });
-          return { output };
-        } catch (primaryError: unknown) {
-          const primaryMessage = primaryError instanceof Error ? primaryError.message : String(primaryError);
-          console.warn(`Primary model failed for support response: ${primaryMessage}`);
-          const { output } = await ai.generate({
-            model: AI_MODELS.BASIC_TEXT,
-            prompt: prompt,
-            output: { schema: VoiceSupportAgentFlowOutputSchema, format: 'json' },
-            config: { temperature: 0.25 },
-          });
-          return { output };
-        }
+        return ai.generate({
+          model: AI_MODELS.COST_EFFICIENT,
+          fallbackModel: AI_MODELS.BASIC_TEXT,
+          prompt: renderTemplate(generateSupportResponsePromptText, {
+            product: flowInput.product,
+            agentName: flowInput.agentName || 'AI Support Agent',
+            userName: flowInput.userName || 'there',
+            userQuery: flowInput.userQuery,
+            conversationHistory: JSON.stringify(recentHistory.map(({ speaker, text }) => ({ speaker, text }))),
+            knowledgeBaseContext: compactKb,
+            replyLanguage: languageName,
+          }),
+          output: { schema: SupportReplySchema, format: 'json' },
+          config: { temperature: 0.25 },
+        });
       })();
 
       if (!promptResponse || (!promptResponse.aiResponseText && !promptResponse.aiSpokenText)) {
@@ -150,26 +145,6 @@ const runVoiceSupportAgentQueryFlow = ai.defineFlow(
         sourcesUsed: sourcesUsed.length > 0 ? Array.from(new Set(sourcesUsed)) : undefined,
       };
       
-    } catch (error: unknown) {
-      const serializedError =
-        error instanceof Error ? JSON.stringify(error, Object.getOwnPropertyNames(error), 2) : String(error);
-      console.error("Error in VoiceSupportAgentFlow:", serializedError);
-      const flowErrorMessage =
-        error instanceof Error && error.message
-          ? error.message
-          : "An unexpected error occurred in the support agent flow.";
-      
-      const truncatedMessage =
-        error instanceof Error && error.message ? error.message.substring(0, 100) : "Internal Error";
-      const userFacingErrorMessage = `I'm sorry, ${flowInput.userName || 'there'}, I encountered an issue trying to process your request: "${truncatedMessage}...". Please try again later, or I can try to connect you with a human agent.`;
-      
-      return {
-        aiResponseText: userFacingErrorMessage,
-        aiSpokenText: userFacingErrorMessage,
-        escalationSuggested: true,
-        errorMessage: flowErrorMessage,
-      };
-    }
   }
 );
 

@@ -4,6 +4,8 @@ import {
   normalizeAudioMimeType,
   isSupportedAudioFile,
   parseDataUri,
+  resolveGeminiAudioReference,
+  INLINE_MEDIA_SIZE_LIMIT_BYTES,
 } from '../src/ai/utils/media.ts';
 import {
   DEFAULT_KNOWLEDGE_BASE,
@@ -188,5 +190,56 @@ describe('Sales Intelligence Layer Safeguards', () => {
     assert.equal(metrics.netIncrementalContribution, 3998);
     assert.equal(metrics.qaCalibration.totalScored, 2);
     assert.equal(metrics.qaCalibration.needsReviewCount, 1);
+  });
+});
+
+describe('Recording links and large recordings', () => {
+  const realFetch = globalThis.fetch;
+  const wav = Buffer.concat([Buffer.from('RIFF\0\0\0\0WAVEfmt '), Buffer.alloc(64)]);
+
+  it('sends a linked recording with its real type, even when the host calls it octet-stream', async () => {
+    globalThis.fetch = (() =>
+      Promise.resolve(new Response(wav, { headers: { 'content-type': 'application/octet-stream' } }))) as typeof fetch;
+    try {
+      const ref = await resolveGeminiAudioReference('https://cdn.example.com/recording?id=7');
+      assert.equal(ref.contentType, 'audio/wav');
+      assert.equal(ref.url, `data:audio/wav;base64,${wav.toString('base64')}`);
+    } finally { globalThis.fetch = realFetch; }
+  });
+
+  it('refuses a web page posing as a recording, and private addresses', async () => {
+    globalThis.fetch = (() =>
+      Promise.resolve(new Response('<html>sign in</html>', { headers: { 'content-type': 'text/html' } }))) as typeof fetch;
+    try {
+      await assert.rejects(resolveGeminiAudioReference('https://cdn.example.com/a'), /did not return an audio file/);
+      await assert.rejects(resolveGeminiAudioReference('https://127.0.0.1/a.mp3'), /public https/);
+    } finally { globalThis.fetch = realFetch; }
+  });
+
+  it('uploads large audio with the documented resumable protocol', async () => {
+    const calls: Array<{ url: string; init?: RequestInit }> = [];
+    process.env.GOOGLE_API_KEY = 'test-key';
+    globalThis.fetch = ((url: string, init?: RequestInit) => {
+      calls.push({ url, init });
+      if (calls.length === 1) return Promise.resolve(new Response('', { headers: { 'x-goog-upload-url': 'https://up.example/1' } }));
+      if (calls.length === 2) return Promise.resolve(Response.json({ file: { uri: 'https://files.example/v1beta/files/a', name: 'files/a' } }));
+      return Promise.resolve(Response.json({ name: 'files/a', state: 'ACTIVE' }));
+    }) as typeof fetch;
+    try {
+      const ref = await resolveGeminiAudioReference(`data:audio/wav;base64,${wav.toString('base64')}`, { inlineSizeLimitBytes: 10 });
+      assert.deepEqual(ref, { url: 'https://files.example/v1beta/files/a', contentType: 'audio/wav' });
+      const start = new Headers(calls[0].init?.headers);
+      assert.equal(start.get('x-goog-upload-command'), 'start');
+      assert.equal(start.get('x-goog-upload-header-content-type'), 'audio/wav');
+      assert.equal(start.get('x-goog-upload-header-content-length'), String(wav.length));
+      const send = new Headers(calls[1].init?.headers);
+      assert.equal(calls[1].url, 'https://up.example/1');
+      assert.equal(send.get('x-goog-upload-command'), 'upload, finalize');
+      assert.equal(send.get('x-goog-upload-offset'), '0');
+    } finally { globalThis.fetch = realFetch; delete process.env.GOOGLE_API_KEY; }
+  });
+
+  it('keeps inline audio under the 20 MB request cap after base64', () => {
+    assert.ok((INLINE_MEDIA_SIZE_LIMIT_BYTES * 4) / 3 < 19 * 1024 * 1024);
   });
 });

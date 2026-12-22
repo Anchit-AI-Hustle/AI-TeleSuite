@@ -33,7 +33,6 @@ import { useActivityLogger } from '@/hooks/use-activity-logger';
 import { AlertDialog, AlertDialogAction, AlertDialogCancel, AlertDialogContent, AlertDialogDescription, AlertDialogFooter, AlertDialogHeader, AlertDialogTitle } from "@/components/ui/alert-dialog";
 import { TranscriptViewer } from '@/components/transcript/TranscriptViewer';
 import { normalizeTranscript } from '@/lib/transcript/normalize';
-import { TranscriptFeedbackComponent, TranscriptFeedbackBadge } from '../transcript-feedback';
 import { formatTranscriptSegments } from '@/lib/transcript-utils';
 
 interface TranscriptionDashboardTableProps {
@@ -120,14 +119,6 @@ export function TranscriptionDashboardTable({ history, selectedIds, onSelectionC
     return sortDirection === 'asc' ? <ArrowUpDown className="ml-1 h-3 w-3 inline transform rotate-180" /> : <ArrowUpDown className="ml-1 h-3 w-3 inline" />;
   };
 
-  const getAccuracyIcon = (assessment?: string) => {
-    if (!assessment) return <ShieldAlert className="h-4 w-4 text-muted-foreground" />;
-    const lowerAssessment = assessment.toLowerCase();
-    if (lowerAssessment.includes("high")) return <ShieldCheck className="h-4 w-4 text-green-500" />;
-    if (lowerAssessment.includes("medium")) return <ShieldCheck className="h-4 w-4 text-yellow-500" />;
-    if (lowerAssessment.includes("low") || lowerAssessment.includes("error")) return <ShieldAlert className="h-4 w-4 text-red-500" />;
-    return <ShieldAlert className="h-4 w-4 text-muted-foreground" />;
-  };
 
   const sortedHistory = useMemo(() => {
     return [...history].sort((a, b) => {

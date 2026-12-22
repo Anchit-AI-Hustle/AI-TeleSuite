@@ -101,23 +101,9 @@ export interface ActivityLogEntry {
   product?: string;
   agentName?: string;
   details?: unknown; // Changed from Json to unknown for flexibility with complex nested types
-  userFeedback?: TranscriptFeedback; // User feedback on transcript quality
 }
 
-// Transcript Quality Feedback Schema
-export const TranscriptFeedbackSchema = z.object({
-  rating: z.enum(['excellent', 'good', 'fair', 'poor']).describe("Overall quality rating of the transcript"),
-  accuracyIssues: z.boolean().describe("Are there accuracy issues? (wrong words, missing words, etc.)"),
-  speakerAttributionIssues: z.boolean().describe("Are speakers incorrectly identified?"),
-  languageIssues: z.boolean().describe("Issues with transliteration or language handling?"),
-  comments: z.string().optional().describe("Detailed feedback comments from the user"),
-  timestamp: z.string().describe("When feedback was provided"),
-  reviewedBy: z.string().optional().describe("Who provided the feedback"),
-});
-export type TranscriptFeedback = z.infer<typeof TranscriptFeedbackSchema>;
-
-export type UserProfile = "Anchit";
-export const USER_PROFILES: UserProfile[] = ["Anchit"];
+export type UserProfile = string;
 
 
 // =================================================================
@@ -451,20 +437,6 @@ export const VoiceSupportAgentFlowOutputSchema = z.object({
 });
 export type VoiceSupportAgentFlowOutput = z.infer<typeof VoiceSupportAgentFlowOutputSchema>;
 
-export const GenerateFullCallAudioInputSchema = z.object({
-    conversationHistory: z.array(z.custom<ConversationTurn>()).optional().describe("The full history of the conversation, with 'AI' and 'User' speakers."),
-    agentVoiceProfile: z.string().optional().describe("The voice profile ID from Google's catalog (e.g., 'en-IN-Wavenet-D')."),
-    singleSpeakerText: z.string().optional().describe("If provided, generate audio for this single text string instead of the conversation history."),
-});
-export type GenerateFullCallAudioInput = z.infer<typeof GenerateFullCallAudioInputSchema>;
-
-export const GenerateFullCallAudioOutputSchema = z.object({
-    audioDataUri: z.string().describe("The Data URI of the generated WAV audio file for the full call."),
-    errorMessage: z.string().optional(),
-});
-export type GenerateFullCallAudioOutput = z.infer<typeof GenerateFullCallAudioOutputSchema>;
-
-
 // =================================================================
 // Combined Call Analysis & Pitch Optimization Flows
 // =================================================================
@@ -506,7 +478,7 @@ export const CombinedCallAnalysisReportSchema = z.object({
   individualCallHighlights: z.array(z.object({
     fileName: z.string(),
     overallScore: z.number(),
-    briefSummary: z.string().max(150).describe("A one or two-sentence summary highlighting the most notable aspect of this individual call."),
+    briefSummary: z.string().describe("A one or two-sentence summary (at most 150 characters) highlighting the most notable aspect of this individual call."),
   })).optional().describe("Optional: Brief highlights from up to 3-5 notable individual calls that exemplify key findings.")
 });
 export type CombinedCallAnalysisReportOutput = z.infer<typeof CombinedCallAnalysisReportSchema>;

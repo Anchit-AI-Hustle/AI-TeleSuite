@@ -197,7 +197,8 @@ async function initializeCrmDb(url: string): Promise<NeonQueryFn> {
     q`alter table ats_automation_jobs add column if not exists analysis_json jsonb not null default '{}'::jsonb`,
     q`alter table ats_automation_jobs add column if not exists error_message text not null default ''`,
     q`alter table ats_automation_jobs add column if not exists completed_at timestamptz`,
-    q`DO $ BEGIN IF NOT EXISTS (SELECT 1 FROM (SELECT owner_id, external_file_id FROM ats_automation_jobs WHERE external_file_id <> '' GROUP BY owner_id, external_file_id HAVING COUNT(*) > 1) duplicates) THEN CREATE UNIQUE INDEX IF NOT EXISTS ats_automation_jobs_owner_external_unique ON ats_automation_jobs(owner_id, external_file_id) WHERE external_file_id <> ''; END IF; END $`,
+    q`alter table ats_automation_jobs add column if not exists scoring_started_at timestamptz`,
+    q`DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM (SELECT owner_id, external_file_id FROM ats_automation_jobs WHERE external_file_id <> '' GROUP BY owner_id, external_file_id HAVING COUNT(*) > 1) duplicates) THEN CREATE UNIQUE INDEX IF NOT EXISTS ats_automation_jobs_owner_external_unique ON ats_automation_jobs(owner_id, external_file_id) WHERE external_file_id <> ''; END IF; END $$`,
 
     q`create table if not exists ats_creative_assets (
     id uuid primary key default gen_random_uuid(),
@@ -339,9 +340,9 @@ async function initializeCrmDb(url: string): Promise<NeonQueryFn> {
     q`alter table ats_call_logs add column if not exists engagement_draft_error text not null default ''`,
     q`update ats_call_logs set customer_phone=phone where customer_phone='' and phone<>''`,
     q`update ats_call_logs set phone=customer_phone where phone='' and customer_phone<>''`,
-    q`DO $ BEGIN IF NOT EXISTS (SELECT 1 FROM (SELECT owner_id, external_call_id FROM ats_call_logs WHERE external_call_id <> '' GROUP BY owner_id, external_call_id HAVING COUNT(*) > 1) duplicates) THEN CREATE UNIQUE INDEX IF NOT EXISTS ats_call_logs_owner_external_unique ON ats_call_logs(owner_id, external_call_id) WHERE external_call_id <> ''; END IF; END $`,
+    q`DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM (SELECT owner_id, external_call_id FROM ats_call_logs WHERE external_call_id <> '' GROUP BY owner_id, external_call_id HAVING COUNT(*) > 1) duplicates) THEN CREATE UNIQUE INDEX IF NOT EXISTS ats_call_logs_owner_external_unique ON ats_call_logs(owner_id, external_call_id) WHERE external_call_id <> ''; END IF; END $$`,
     q`create index if not exists ats_call_logs_owner_product_created_idx on ats_call_logs(owner_id, product, created_at desc)`,
-    q`DO $ BEGIN IF NOT EXISTS (SELECT 1 FROM (SELECT owner_id, provider_call_id FROM ats_call_logs WHERE provider_call_id <> '' GROUP BY owner_id, provider_call_id HAVING COUNT(*) > 1) duplicates) THEN CREATE UNIQUE INDEX IF NOT EXISTS ats_call_logs_owner_provider_call_unique ON ats_call_logs(owner_id, provider_call_id) WHERE provider_call_id <> ''; END IF; END $`,
+    q`DO $$ BEGIN IF NOT EXISTS (SELECT 1 FROM (SELECT owner_id, provider_call_id FROM ats_call_logs WHERE provider_call_id <> '' GROUP BY owner_id, provider_call_id HAVING COUNT(*) > 1) duplicates) THEN CREATE UNIQUE INDEX IF NOT EXISTS ats_call_logs_owner_provider_call_unique ON ats_call_logs(owner_id, provider_call_id) WHERE provider_call_id <> ''; END IF; END $$`,
 
     q`create table if not exists ats_knowledge_base (
     id text primary key,
@@ -356,6 +357,11 @@ async function initializeCrmDb(url: string): Promise<NeonQueryFn> {
     text_content text,
     is_text_entry boolean not null default true
   )`,
+
+    // Starter entries carry the same ids in every account, so an id is only
+    // unique within its owner. With the id alone as key, the first account to
+    // sign in owned the starter entries and nobody else could store them.
+    q`DO $$ BEGIN IF (SELECT array_length(conkey, 1) FROM pg_constraint WHERE conrelid = 'ats_knowledge_base'::regclass AND contype = 'p') = 1 THEN ALTER TABLE ats_knowledge_base DROP CONSTRAINT ats_knowledge_base_pkey, ADD PRIMARY KEY (owner_id, id); END IF; END $$`,
 
     q`create table if not exists ats_activity_logs (
     id text primary key,
@@ -471,6 +477,9 @@ async function initializeCrmDb(url: string): Promise<NeonQueryFn> {
     created_at timestamptz not null default now(),
     updated_at timestamptz not null default now()
   )`,
+
+    q`alter table ats_crm_db_links add column if not exists db_schema text not null default 'public'`,
+    q`alter table ats_crm_db_links add column if not exists api_key_header text not null default 'Authorization'`,
 
     // Compatibility migration: older Post-call Engagement builds created a
     // different ledger shape. Add the canonical CRM columns without dropping

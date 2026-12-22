@@ -13,6 +13,16 @@ window.__ATS_DEMO_ACTIVITIES__ = function () { return [{"id": "demo-01", "timest
         localStorage.setItem(KEY, JSON.stringify(window.__ATS_DEMO_ACTIVITIES__()));
       }
       document.documentElement.setAttribute('data-demo', '1');
+      /* The server refuses every API call from the demo. Answer here instead of asking it. */
+      var realFetch = window.fetch;
+      window.fetch = function (input, init) {
+        var url = new URL(typeof input === 'string' ? input : input.url || String(input), location.href);
+        if (url.origin !== location.origin || url.pathname.indexOf('/api/') !== 0 || url.pathname === '/api/auth' ||
+            !/(?:^|;\s*)ats_demo=1(?:;|$)/.test(document.cookie)) return realFetch.call(window, input, init);
+        return Promise.resolve(new Response(JSON.stringify({ ok: false, demo: true,
+          error: 'This is the public demo with sample data. Sign up free to run this on your own calls.' }),
+          { status: 403, headers: { 'Content-Type': 'application/json' } }));
+      };
     } else {
       var gone = [];
       for (var i = 0; i < localStorage.length; i++) { var k = localStorage.key(i); if (k && k.indexOf(PREFIX) === 0) gone.push(k); }
