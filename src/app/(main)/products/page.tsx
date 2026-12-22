@@ -1,6 +1,7 @@
 
 "use client";
 
+import { responseError } from '@/lib/api/client-error';
 import { useState, useEffect } from 'react';
 import { useProductContext } from '@/hooks/useProductContext';
 import { PageHeader } from '@/components/layout/page-header';
@@ -136,7 +137,7 @@ export default function ProductsPage() {
         const input = {
             productName: productData.displayName,
             brandName: brandNameValue,
-            brandUrl: productData.brandUrl
+            brandUrl: productData.brandUrl || undefined
         };
 
         const response = await fetch('/api/product-description', {
@@ -145,7 +146,7 @@ export default function ProductsPage() {
           body: JSON.stringify(input),
         });
         if (!response.ok) {
-          throw new Error(`Product Description API failed: ${response.statusText}`);
+          throw await responseError(response, 'Description failed');
         }
         const result = await response.json();
         if (context === 'add') {
@@ -156,7 +157,7 @@ export default function ProductsPage() {
         toast({ title: 'Description Generated', description: 'AI has generated a product description based on the provided context.' });
     } catch (error) {
         console.error("Error generating product description:", error);
-        toast({ variant: 'destructive', title: 'Generation Failed', description: 'Could not generate description from AI.' });
+        toast({ variant: 'destructive', title: 'Generation Failed', description: error instanceof Error ? error.message : 'Could not generate description from AI.' });
     } finally {
         setIsGeneratingDesc(false);
     }

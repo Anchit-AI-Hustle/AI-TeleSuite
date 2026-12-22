@@ -9,7 +9,7 @@ import { ai } from '@/ai/genkit';
 import { z } from 'zod';
 import { AI_MODELS } from '@/ai/config/models';
 
-const GenerateProductDescriptionInputSchema = z.object({
+export const GenerateProductDescriptionInputSchema = z.object({
   productName: z.string().min(1).describe('The display name of the product for which to generate a description.'),
   brandName: z.string().optional().describe("The official brand name associated with the product. The AI will use this for context."),
   brandUrl: z.string().url().optional().describe("An official URL for the brand or product. This provides additional context."),
@@ -35,9 +35,10 @@ const generateDescriptionPrompt = ai.definePrompt<GenerateProductDescriptionInpu
         Instructions:
         1.  Use your general knowledge about the provided Brand Name and Product Name to generate a description.
         2.  Synthesize this knowledge into a single, engaging sentence that summarizes the product's core value.
-        3.  If you have no knowledge of the product or brand, generate a plausible description based on the names alone.
+        3.  If you do not know the product or brand, describe only what the names themselves say. Never invent features, prices or figures.
     `,
-  model: AI_MODELS.COST_EFFICIENT,
+    model: AI_MODELS.COST_EFFICIENT,
+    fallbackModel: AI_MODELS.BASIC_TEXT,
     config: { temperature: 0.7 },
 });
 
@@ -63,19 +64,5 @@ const generateDescriptionFlow = ai.defineFlow<GenerateProductDescriptionInput, G
 export async function generateProductDescription(
   input: GenerateProductDescriptionInput
 ): Promise<GenerateProductDescriptionOutput> {
-  try {
-    return await generateDescriptionFlow(input);
-  } catch (e) {
-    const error = e as Error;
-    console.error(`Catastrophic error in generateProductDescription: ${error.message}`, error);
-    let userMessage = `AI failed to generate description. Error: ${error.message}`;
-    if (error.message?.toLowerCase().includes('quota') || error.message?.toLowerCase().includes('429')) {
-      userMessage = "The AI service is currently at its quota limit. Please try again later.";
-    } else if (error.message?.toLowerCase().includes('permission denied') || error.message?.toLowerCase().includes('authentication')) {
-      userMessage = "AI service authentication failed. Please check the server configuration.";
-    }
-    throw new Error(userMessage);
-
-
-  }
+  return generateDescriptionFlow(input);
 }

@@ -1,5 +1,6 @@
 'use client';
 
+import { localSpeechUrl } from './local-speech.ts';
 import { getVoiceLocale, resolveBrowserVoice } from './voice-profile.ts';
 
 export type SynthesisOrSpeakResult =
@@ -35,9 +36,10 @@ export async function getTtsAvailability(): Promise<{ googleCloud: boolean; maya
     };
   }
 
+  const local = localSpeechUrl();
   const [serverResult, localResult] = await Promise.allSettled([
     fetch('/api/tts', { method: 'GET', cache: 'no-store', signal: AbortSignal.timeout(5000) }),
-    fetch('http://127.0.0.1:8000/health', { method: 'GET', cache: 'no-store', signal: AbortSignal.timeout(2000) }),
+    !local ? Promise.reject(new Error('no local speech model')) : fetch(`${local}/health`, { method: 'GET', cache: 'no-store', signal: AbortSignal.timeout(2000) }),
   ]);
 
   let googleCloud = false;

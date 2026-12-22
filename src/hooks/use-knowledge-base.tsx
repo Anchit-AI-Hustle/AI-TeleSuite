@@ -4,11 +4,34 @@ import type { KnowledgeFile, CustomerCohort } from '@/types';
 import { guardedFetch } from '@/lib/client-rate-limit';
 import { useLocalStorage } from './use-local-storage';
 import { useCallback, useEffect, useMemo, useState, createContext, useContext, ReactNode } from 'react';
+import { isDemoVisitor } from '@/lib/demo';
+import { responseError } from '@/lib/api/client-error';
+import { toast } from './use-toast';
 import { LIVE_KB_PREFIX } from '@/lib/product-sources';
 import { fileToDataUrl } from '@/lib/file-utils';
 import { DEFAULT_KNOWLEDGE_BASE, mergeWithDefaultKnowledgeBase } from '@/lib/knowledge-base/defaults';
 
 const KNOWLEDGE_BASE_KEY = 'aiTeleSuiteKnowledgeBase_v6_all_products';
+
+const BUILT_IN_IDS = new Set(DEFAULT_KNOWLEDGE_BASE.map((f) => f.id));
+const isBuiltIn = (id: string) => BUILT_IN_IDS.has(id) || id.startsWith(LIVE_KB_PREFIX);
+
+// The server's copy is what comes back on the next load, so a change that did
+// not reach it has to be said out loud.
+function syncToServer(method: 'POST' | 'DELETE', body: unknown) {
+  if (isDemoVisitor()) return;
+  void fetch('/api/knowledge-base', {
+    method,
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  })
+    .then(async (res) => { if (!res.ok) throw await responseError(res, 'The server refused it'); })
+    .catch((err) => toast({
+      variant: 'destructive',
+      title: method === 'POST' ? 'Not saved to your account' : 'Not deleted from your account',
+      description: `${err instanceof Error ? err.message : 'The server could not be reached.'} Please try again.`,
+    }));
+}
 
 const inferCategoryFromName = (name: string): string => {
   const lowerName = name.toLowerCase();
@@ -53,8 +76,10 @@ interface KnowledgeBaseContextType {
   isKbLoaded: boolean;
   addFile: (entry: RawTextKnowledgeEntry) => Promise<KnowledgeFile>;
   addFilesBatch: (entries: RawKnowledgeEntry[]) => Promise<KnowledgeFile[]>;
-  deleteFile: (id: string) => void;
-  setFiles: React.Dispatch<React.SetStateAction<KnowledgeFile[]>>;
+  /** False when the entry is one that ships with the app and so cannot be removed. */
+  deleteFile: (id: string) => boolean;
+  /** Removes everything the person added; returns how many entries that was. */
+  clearFiles: () => number;
 }
 
 const KnowledgeBaseContext = createContext<KnowledgeBaseContextType | undefined>(undefined);
@@ -172,11 +197,7 @@ export const KnowledgeBaseProvider = ({ children }: { children: ReactNode }) => 
           (a, b) => new Date(b.uploadDate).getTime() - new Date(a.uploadDate).getTime()
         );
       });
-      void fetch('/api/knowledge-base', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ entries: [{ ...newEntry, dataUri: undefined }] }),
-      }).catch(() => undefined);
+      syncToServer('POST', { entries: [{ ...newEntry, dataUri: undefined }] });
 
       return newEntry;
     },
@@ -218,11 +239,7 @@ export const KnowledgeBaseProvider = ({ children }: { children: ReactNode }) => 
           (a, b) => new Date(b.uploadDate).getTime() - new Date(a.uploadDate).getTime()
         );
       });
-      void fetch('/api/knowledge-base', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ entries: newEntriesForStorage }),
-      }).catch(() => undefined);
+      syncToServer('POST', { entries: newEntriesForStorage });
 
       return newEntriesWithDataUri;
     },
@@ -230,16 +247,24 @@ export const KnowledgeBaseProvider = ({ children }: { children: ReactNode }) => 
   );
 
   const deleteFile = useCallback(
-    (id: string) => {
+    (id: string): boolean => {
+      if (isBuiltIn(id)) {
+        toast({ variant: 'destructive', title: 'Built-in entry', description: 'Entries that come with the app cannot be deleted.' });
+        return false;
+      }
       setFiles((prevFiles) => (prevFiles || []).filter((file) => file.id !== id));
-      void fetch('/api/knowledge-base', {
-        method: 'DELETE',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ id }),
-      }).catch(() => undefined);
+      syncToServer('DELETE', { id });
+      return true;
     },
     [setFiles]
   );
+
+  const clearFiles = useCallback((): number => {
+    const added = files.filter((file) => !isBuiltIn(file.id)).length;
+    setFiles((prev) => prev.filter((file) => isBuiltIn(file.id)));
+    if (added) syncToServer('DELETE', { clearAll: true });
+    return added;
+  }, [files, setFiles]);
 
   const mergedFiles = useMemo(
     () => [
@@ -256,9 +281,9 @@ export const KnowledgeBaseProvider = ({ children }: { children: ReactNode }) => 
       addFile,
       addFilesBatch,
       deleteFile,
-      setFiles,
+      clearFiles,
     }),
-    [mergedFiles, isKbLoaded, addFile, addFilesBatch, deleteFile, setFiles]
+    [mergedFiles, isKbLoaded, addFile, addFilesBatch, deleteFile, clearFiles]
   );
 
   return <KnowledgeBaseContext.Provider value={value}>{children}</KnowledgeBaseContext.Provider>;

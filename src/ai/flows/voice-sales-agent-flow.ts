@@ -3,6 +3,7 @@
 import { SchemaType, type ResponseSchema } from '@google/generative-ai';
 import { ai } from '@/ai/genkit';
 import { AI_MODELS } from '@/ai/config/models';
+import { renderTemplate } from '@/ai/utils/template';
 import { romanizeToEnglishScript } from '@/lib/romanize';
 import { selectRagContextFromString } from '@/lib/knowledge-base/rag';
 import { getVoiceLanguage, getVoiceLanguageName } from '@/lib/voice-profile';
@@ -191,20 +192,22 @@ const runVoiceSalesAgentTurnFlow = ai.defineFlow(
           return response;
         }
 
-        const prompt = UNIFIED_TURN_PROMPT
-          .replace('{{agentName}}', flowInput.agentName || 'Alex')
-          .replace('{{brandName}}', flowInput.brandName || flowInput.productDisplayName)
-          .replace('{{productDisplayName}}', flowInput.productDisplayName)
-          .replace('{{userName}}', flowInput.userName || 'Customer')
-          .replace('{{customerCohort}}', flowInput.customerCohort)
-          .replace(/\{\{language\}\}/g, languageName)
-          .replace('{{salesPlan}}', flowInput.salesPlan || 'Unspecified')
-          .replace('{{specialPlan}}', flowInput.specialPlanConfigurations || 'None selected')
-          .replace('{{offer}}', flowInput.offer || 'None supplied')
-          .replace('{{{pitchSummary}}}', summarizePitch(response.generatedPitch))
-          .replace('{{{knowledgeBaseContext}}}', compactKbContext(knowledgeBaseContext, currentUserInputText.trim(), 8000))
-          .replace('{{{conversationHistory}}}', serializeRecentHistory(response.conversationTurns, 6))
-          .replace('{{{lastUserResponse}}}', currentUserInputText.trim());
+        const customerText = currentUserInputText.trim();
+        const prompt = renderTemplate(UNIFIED_TURN_PROMPT, {
+          agentName: flowInput.agentName || 'Alex',
+          brandName: flowInput.brandName || flowInput.productDisplayName,
+          productDisplayName: flowInput.productDisplayName,
+          userName: flowInput.userName || 'Customer',
+          customerCohort: flowInput.customerCohort,
+          language: languageName,
+          salesPlan: flowInput.salesPlan || 'Unspecified',
+          specialPlan: flowInput.specialPlanConfigurations || 'None selected',
+          offer: flowInput.offer || 'None supplied',
+          pitchSummary: summarizePitch(response.generatedPitch),
+          knowledgeBaseContext: compactKbContext(knowledgeBaseContext, customerText, 8000),
+          conversationHistory: serializeRecentHistory(response.conversationTurns, 6),
+          lastUserResponse: customerText,
+        });
 
         const turnOutput = await generateVoiceTurn(prompt);
 

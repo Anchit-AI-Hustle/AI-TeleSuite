@@ -232,7 +232,7 @@ export function CallScoringResultsTable({ results, progressById }: CallScoringRe
                         {result.details.fileName}
                       </TableCell>
                       <TableCell className="text-center">
-                        {scoreOutput && typeof overallScore === 'number' ? (
+                        {category === 'Error' ? 'Not scored' : scoreOutput && typeof overallScore === 'number' ? (
                           <>
                             <div className="flex items-center justify-center gap-1" title={`${overallScore.toFixed(1)}/5`}>
                               {renderStars(overallScore, true)}

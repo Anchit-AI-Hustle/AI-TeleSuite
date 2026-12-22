@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { readJsonObject } from '@/lib/api/request';
 import { getCrmDb } from '@/lib/crm/db';
 import { requireAuthSession } from '@/lib/auth/require-auth';
 import { inspectAudioDataUri, MAX_RECORDING_BYTES } from '@/lib/recording-data';
@@ -67,13 +68,16 @@ export async function POST(req: NextRequest) {
     return NextResponse.json({ ok: false, error: 'Recording upload exceeds the 18 MB audio limit.' }, { status: 413 });
   }
 
+  const parsed = await readJsonObject(req);
+  if (!parsed.ok) return parsed.response;
+  const body = parsed.data;
+
   try {
-    const body = await req.json();
-    const entries: ActivityLogEntry[] = Array.isArray(body?.entries)
-      ? body.entries
-      : body?.id && body?.module
+    const entries = (Array.isArray(body.entries)
+      ? body.entries.filter(Boolean)
+      : body.id && body.module
         ? [body]
-        : [];
+        : []) as ActivityLogEntry[];
 
     if (entries.length === 0) {
       return NextResponse.json({ ok: false, error: 'No activity entries provided' }, { status: 400 });
@@ -161,5 +165,32 @@ export async function POST(req: NextRequest) {
   } catch (err) {
     console.error('POST /api/activity-log failed:', err instanceof Error ? err.message : err);
     return NextResponse.json({ ok: false, error: 'Failed to save activity log or recording' }, { status: 500 });
+  }
+}
+
+export async function DELETE(req: NextRequest) {
+  const authResult = await requireAuthSession(req, 'agent');
+  if (!authResult.ok) return authResult.response;
+  if (req.headers.get('origin') !== req.nextUrl.origin) {
+    return NextResponse.json({ ok: false, error: 'Invalid origin' }, { status: 403 });
+  }
+  const parsed = await readJsonObject(req);
+  if (!parsed.ok) return parsed.response;
+  const ids = parsed.data.ids;
+  if (!Array.isArray(ids) || !ids.length || ids.length > 100 || !ids.every((id) => typeof id === 'string')) {
+    return NextResponse.json({ ok: false, error: 'Provide 1 to 100 activity ids.' }, { status: 400 });
+  }
+
+  try {
+    const q = await getCrmDb();
+    const owner = authResult.auth.userId;
+    await q`delete from ats_call_recordings where owner_id = ${owner}::uuid and activity_id = any(${ids}::text[])`;
+    const gone = await q`
+      delete from ats_activity_logs where owner_id = ${owner}::uuid and id = any(${ids}::text[]) returning id
+    `;
+    return NextResponse.json({ ok: true, count: gone.length });
+  } catch (err) {
+    console.error('DELETE /api/activity-log failed:', err instanceof Error ? err.message : err);
+    return NextResponse.json({ ok: false, error: 'Failed to delete activity' }, { status: 500 });
   }
 }

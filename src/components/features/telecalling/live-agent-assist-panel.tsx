@@ -53,6 +53,8 @@ interface SpeechRecognitionLike {
 }
 
 interface LiveAssistResponse {
+  /** 'rules' when the AI was unavailable and the suggestion came from verified offers and fixed rules. */
+  source?: 'rules';
   assist?: {
     detectedIntent: string;
     rebuttalOptions: string[];
@@ -122,6 +124,7 @@ export function LiveAgentAssistPanel({
 
   const [approvedOffers, setApprovedOffers] = useState<OfferScheme[]>([]);
   const [assistResult, setAssistResult] = useState<LiveAssistResponse['assist'] | null>(null);
+  const [rulesOnly, setRulesOnly] = useState(false);
   const [wrapUpResult, setWrapUpResult] = useState<LiveAssistResponse['wrapUp'] | null>(null);
   const [loadingRebuttal, setLoadingRebuttal] = useState(false);
   const [loadingWrapUp, setLoadingWrapUp] = useState(false);
@@ -200,6 +203,7 @@ export function LiveAgentAssistPanel({
       const data = (await res.json()) as LiveAssistResponse & { error?: string };
       if (!res.ok) throw new Error(data.error || 'Unable to fetch live rebuttal');
       if (data.assist) setAssistResult(data.assist);
+      setRulesOnly(data.source === 'rules');
       if (data.approvedOffers) setApprovedOffers(data.approvedOffers);
     } catch (err) {
       toast({
@@ -342,14 +346,17 @@ export function LiveAgentAssistPanel({
       if (!res.ok) throw new Error(data.error || 'Wrap-up generation failed');
       if (data.wrapUp) {
         setWrapUpResult(data.wrapUp);
+        const rules = data.source === 'rules';
         onApplyWrapUp?.({
           disposition: data.wrapUp.suggestedDisposition,
           notes: `${data.wrapUp.summary}\nNext Action: ${data.wrapUp.nextAction}`,
           followUpMessage: data.wrapUp.followUpMessage,
         });
         toast({
-          title: 'AI Wrap-Up Applied',
-          description: `Suggested disposition "${data.wrapUp.suggestedDisposition}" and notes populated.`,
+          title: rules ? 'Basic wrap-up applied (AI unavailable)' : 'AI Wrap-Up Applied',
+          description: rules
+            ? 'Filled from keywords only. Check the outcome and notes before saving.'
+            : `Suggested disposition "${data.wrapUp.suggestedDisposition}" and notes populated.`,
         });
       }
     } catch (err) {
@@ -580,6 +587,11 @@ export function LiveAgentAssistPanel({
               </Badge>
             )}
           </div>
+          {rulesOnly && (
+            <p role="status" className="text-xs text-muted-foreground">
+              AI is unavailable right now. These suggestions come from your verified offers and fixed rules.
+            </p>
+          )}
 
           {liveSignals.complianceAlerts.length > 0 && (
             <div className="rounded-md border border-destructive/40 bg-destructive/5 p-2.5 space-y-1">

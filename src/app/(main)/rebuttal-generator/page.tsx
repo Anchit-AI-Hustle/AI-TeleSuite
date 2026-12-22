@@ -1,5 +1,6 @@
 "use client";
 
+import { responseError } from '@/lib/api/client-error';
 import { useState } from 'react';
 import { RebuttalForm, RebuttalFormValues } from '@/components/features/rebuttal-generator/rebuttal-form';
 import { RebuttalDisplay } from '@/components/features/rebuttal-generator/rebuttal-display';
@@ -11,12 +12,6 @@ import { useActivityLogger } from '@/hooks/use-activity-logger';
 import { PageHeader } from '@/components/layout/page-header';
 import { useKnowledgeBase } from '@/hooks/use-knowledge-base';
 import type { KnowledgeFile, Product, ProductObject, GenerateRebuttalInput, GenerateRebuttalOutput } from '@/types';
-import {
-  Accordion,
-  AccordionContent,
-  AccordionItem,
-  AccordionTrigger,
-} from "@/components/ui/accordion";
 import { useProductContext } from '@/hooks/useProductContext';
 
 
@@ -116,7 +111,7 @@ export default function RebuttalGeneratorPage() {
        toast({
         variant: "default",
         title: "Knowledge Base Incomplete",
-        description: `No KB content found for ${productToUse}. The AI will use a high-quality fallback algorithm to generate the rebuttal.`,
+        description: `No content for ${productToUse} on this device. The rebuttal will use only what the server holds for it.`,
         duration: 7000
       });
     }
@@ -135,24 +130,14 @@ export default function RebuttalGeneratorPage() {
         body: JSON.stringify(fullInput),
       });
       if (!response.ok) {
-        throw new Error(`Rebuttal generator API failed: ${response.statusText}`);
+        throw await responseError(response, 'Rebuttal generation failed');
       }
       const result = await response.json();
       setRebuttal(result);
-       if (result.rebuttal.startsWith("Cannot generate rebuttal:") || result.rebuttal.startsWith("Error generating rebuttal:")) {
-         setError(result.rebuttal);
-         setRebuttal(null);
-         toast({
-            variant: "destructive",
-            title: "Rebuttal Generation Failed",
-            description: "The AI returned an error. See details below.", 
-          });
-      } else {
         toast({
             title: "Rebuttal Generated!",
             description: "Suggested rebuttal has been successfully created using Knowledge Base content.",
         });
-      }
       logActivity({
         module: "Rebuttal Generator",
         product: productToUse,
@@ -168,7 +153,7 @@ export default function RebuttalGeneratorPage() {
       toast({
         variant: "destructive",
         title: "Error Generating Rebuttal",
-        description: "An unexpected error occurred. See details below.",
+        description: errorMessage,
       });
        logActivity({
         module: "Rebuttal Generator",
@@ -198,14 +183,7 @@ export default function RebuttalGeneratorPage() {
           <Alert variant="destructive" className="mt-8 max-w-lg">
             <Terminal className="h-4 w-4" />
             <AlertTitle>Rebuttal Generation Error</AlertTitle>
-            <Accordion type="single" collapsible className="w-full">
-              <AccordionItem value="item-1" className="border-b-0">
-                  <AccordionTrigger className="p-0 hover:no-underline text-sm [&_svg]:ml-1">A generation error occurred. Click to view details.</AccordionTrigger>
-                  <AccordionContent className="pt-2">
-                      <pre className="text-xs whitespace-pre-wrap break-all bg-destructive/10 p-2 rounded-md font-mono">{error}</pre>
-                  </AccordionContent>
-              </AccordionItem>
-            </Accordion>
+            <AlertDescription className="whitespace-pre-wrap wrap-break-word">{error}</AlertDescription>
           </Alert>
         )}
         {rebuttal && !isLoading && (

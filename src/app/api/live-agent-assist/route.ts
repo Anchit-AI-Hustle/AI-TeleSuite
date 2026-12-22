@@ -183,6 +183,7 @@ Return JSON with:
       const hasDnc = signals.detectedObjections.some((o) => o.type === 'dnc');
       const hasPrice = signals.detectedObjections.some((o) => o.type === 'price');
       return reply({
+        source: 'rules',
         wrapUp: {
           summary: `Live ${d.callingMode} call for ${productDisplayName}. Detected topics: ${
             signals.detectedObjections.map((o) => o.label).join(', ') || 'General inquiry'
@@ -241,9 +242,12 @@ Return valid JSON with these fields:
       approvedOffers: verifiedOffers.approvedOffers,
       blockedOffers: verifiedOffers.blockedOffers,
     });
-  } catch {
+  } catch (error) {
+    // The agent is mid-call: verified offers and rules beat an error, but say which it is.
+    console.error('Live assist fell back to rules:', error instanceof Error ? error.message.slice(0, 300) : error);
     const topOffer = verifiedOffers.approvedOffers[0];
     return reply({
+      source: 'rules',
       assist: {
         detectedIntent: signals.detectedObjections[0]?.label || 'Live Call Guidance',
         rebuttalOptions: [

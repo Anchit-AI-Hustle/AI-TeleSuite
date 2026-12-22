@@ -4,6 +4,7 @@
  */
 
 import { ai } from '@/ai/genkit';
+import { formatTranscriptSegments } from '@/lib/transcript-utils';
 import { z } from 'zod';
 import type { ScoreCallInput, ScoreCallOutput, TranscriptionInput } from '@/types';
 import { ScoreCallInputSchema, ScoreCallOutputSchema } from '@/types';
@@ -306,6 +307,20 @@ const scoreCallFlow = ai.defineFlow(
   async (input: InternalScoreCallInput): Promise<ScoreCallOutput> => {
     console.log("Starting call scoring flow...");
 
+    // Resolve the audio once: transcription, scoring and every retry share it.
+    // A recording that cannot be read must fail with the reason when there is
+    // no transcript, not come back scored from nothing.
+    const audioSource = input.audioUrl || input.audioDataUri;
+    let audioMediaReference: { url: string; contentType?: string } | undefined;
+    if (audioSource) {
+      try {
+        audioMediaReference = await resolveGeminiAudioReference(audioSource, { displayName: 'call-scoring-audio' });
+      } catch (prepError) {
+        if (!input.transcriptOverride) throw prepError;
+        console.error('Audio could not be prepared; scoring from the transcript.', prepError);
+      }
+    }
+
     // Generate transcript if not provided
     if (!input.transcriptOverride) {
       console.log("No transcript override provided. Generating transcript from audio...");
@@ -314,17 +329,13 @@ const scoreCallFlow = ai.defineFlow(
         throw new Error("Either transcriptOverride or audio input must be provided for scoring.");
       }
       const transcriptionInput: TranscriptionInput = {
-        audioUrl: input.audioUrl,
-        audioDataUri: input.audioDataUri,
+        audioUrl: audioMediaReference?.url.startsWith('data:') ? undefined : input.audioUrl,
+        audioDataUri: audioMediaReference?.url.startsWith('data:') ? audioMediaReference.url : input.audioDataUri,
       };
       const transcriptionOutput = await transcribeAudio(transcriptionInput);
       console.log("Transcript generated successfully.");
       // Build the transcript string from segments
-      input.transcriptOverride = transcriptionOutput.segments.map(segment => {
-        const startTime = new Date(segment.startSeconds * 1000).toISOString().substr(11, 8); // HH:MM:SS
-        const endTime = new Date(segment.endSeconds * 1000).toISOString().substr(11, 8);
-        return `[${startTime} - ${endTime}]\n${segment.speakerProfile}: ${segment.text}`;
-      }).join('\n\n');
+      input.transcriptOverride = formatTranscriptSegments(transcriptionOutput);
     } else {
       console.log("Using provided transcript override.");
     }
@@ -335,29 +346,6 @@ const scoreCallFlow = ai.defineFlow(
       const primaryModel = AI_MODELS.MULTIMODAL_PRIMARY;
       const fallbackAudioModel = AI_MODELS.MULTIMODAL_SECONDARY;
       const textOnlyModel = AI_MODELS.TEXT_ONLY;
-      let audioMediaReference: { url: string; contentType?: string } | undefined = undefined;
-
-      if (input.audioUrl) {
-          console.log(`[Attempt ${attempt}] Using provided audio URL: ${input.audioUrl}`);
-          audioMediaReference = { url: input.audioUrl };
-      } else if (input.audioDataUri) {
-          console.log(`[Attempt ${attempt}] Processing audio data URI to get Gemini reference...`);
-          try {
-              // We resolve the data URI to a Gemini-compatible reference.
-              // Note: This path still has size limitations.
-              const geminiRef = await resolveGeminiAudioReference(input.audioDataUri, {
-                  displayName: 'call-scoring-audio',
-              });
-              audioMediaReference = { url: geminiRef.url, contentType: geminiRef.contentType };
-              console.log(`[Attempt ${attempt}] Successfully resolved audio data URI.`);
-          } catch (prepError) {
-              console.error(`[Attempt ${attempt}] Failed to prepare audio from data URI for Gemini analysis. Falling back to text-only scoring.`, prepError);
-              audioMediaReference = undefined;
-          }
-      } else {
-        console.log(`[Attempt ${attempt}] No audio URL or data URI provided.`);
-      }
-
       // Try deep analysis with audio first
       try {
           console.log(`[Attempt ${attempt}] Trying deep analysis with primary model: ${primaryModel}. Audio available: ${!!audioMediaReference}`);
@@ -397,7 +385,7 @@ const scoreCallFlow = ai.defineFlow(
           return {
             ...output,
             transcript: input.transcriptOverride!,
-            transcriptAccuracy: "N/A (pre-transcribed)", // Not assessed here
+            transcriptAccuracy: "Not measured", // Not assessed here
           };
 
       } catch (primaryError: unknown) {
@@ -438,7 +426,7 @@ const scoreCallFlow = ai.defineFlow(
               return {
                 ...output,
                 transcript: input.transcriptOverride!,
-                transcriptAccuracy: "N/A (pre-transcribed)",
+                transcriptAccuracy: "Not measured",
               };
 
           } catch (fallbackAudioError: unknown) {
@@ -476,7 +464,7 @@ const scoreCallFlow = ai.defineFlow(
                   improvementSituations: [],
                   summary: fallbackSummary,
                   transcript: input.transcriptOverride!,
-                  transcriptAccuracy: "N/A (pre-transcribed)",
+                  transcriptAccuracy: "Not measured",
                 };
               } catch (textOnlyError: unknown) {
                 console.error(`[Attempt ${attempt}] CRITICAL FAILURE: All models, including text-only fallback, have failed.`);

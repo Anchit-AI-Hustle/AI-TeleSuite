@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { GeneratePitchInputSchema, GeneratePitchOutputSchema } from '@/types';
 import type { GeneratePitchInput, GeneratePitchOutput } from '@/types';
+import { readJson } from '@/lib/api/request';
 import { requireAuthSession } from '@/lib/auth/require-auth';
 
 const DEFAULT_OLLAMA_ENDPOINT = process.env.OLLAMA_ENDPOINT || 'http://localhost:11434';
@@ -46,13 +47,16 @@ Required JSON schema:
   "keyBenefitsAndBundles": string,
   "discountOrDealExplanation": string,
   "objectionHandlingPreviews": string,
-  "finalCallToAction": string
+  "finalCallToAction": string,
+  "fullPitchScript": string,
+  "estimatedDuration": string
 }
 
 Guidelines:
 - Keep voice conversational, natural, and tailored to telesales calls.
 - Reference the customer cohort and any offer information when relevant.
-- If a value is unknown, improvise politely but DO NOT leave blanks or placeholders.
+- Never invent prices, offers or product facts. If a value is unknown, say what the agent should confirm.
+- fullPitchScript is the whole call as one script; estimatedDuration is its speaking time, e.g. "2 minutes".
 
 Context:
 - Product: ${input.product}
@@ -71,9 +75,10 @@ Respond ONLY with minified JSON object matching the schema.`;
 export async function POST(req: NextRequest) {
   const auth = await requireAuthSession(req, 'agent');
   if (!auth.ok) return auth.response;
+  const payload = await readJson(req);
+  if (!payload.ok) return payload.response;
   try {
-    const payload = await req.json();
-    const parsed = GeneratePitchInputSchema.safeParse(payload);
+    const parsed = GeneratePitchInputSchema.safeParse(payload.data);
     if (!parsed.success) {
       return NextResponse.json(
         { error: 'Invalid input', details: parsed.error.flatten() },
@@ -93,42 +98,21 @@ export async function POST(req: NextRequest) {
         : rawResponse;
       candidate = JSON.parse(jsonSlice);
     } catch (error) {
-      console.warn('Failed to parse Ollama JSON response, returning raw text', error);
+      console.warn('Failed to parse Ollama JSON response', error);
     }
 
-    if (!candidate) {
-      candidate = {
-        pitchTitle: 'Sales Pitch',
-        warmIntroduction: rawResponse,
-        personalizedHook: rawResponse,
-        productExplanation: rawResponse,
-        keyBenefitsAndBundles: rawResponse,
-        discountOrDealExplanation: rawResponse,
-        objectionHandlingPreviews: rawResponse,
-        finalCallToAction: rawResponse,
-        fullPitchScript: rawResponse,
-        estimatedDuration: '60 seconds',
-      };
-    }
-
+    // One reply pasted into every field is not a pitch, so a bad reply is an error.
     const validated = GeneratePitchOutputSchema.safeParse(candidate);
     if (!validated.success) {
-      return NextResponse.json(
-        {
-          error: 'Model response did not match schema',
-          details: validated.error.flatten(),
-          raw: rawResponse,
-        },
-        { status: 502 }
-      );
+      return NextResponse.json({ error: 'The model did not return a usable pitch. Please try again.' }, { status: 502 });
     }
 
     return NextResponse.json(validated.data);
   } catch (error) {
-    console.error('Open source pitch generation failed:', error);
+    console.error('oss/pitch-generator failed:', error instanceof Error ? error.message : error);
     return NextResponse.json(
-      { error: 'Open source pitch generation failed', message: (error as Error).message },
-      { status: 500 }
+      { error: 'The self-hosted model server could not be reached. Use the standard version, or start that server.' },
+      { status: 503 }
     );
   }
 }

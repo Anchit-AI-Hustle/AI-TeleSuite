@@ -1,5 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
+import { optionalTimestamp } from '@/lib/api/fields';
 import { getCrmDb } from '@/lib/crm/db';
 import { requireAuthSession } from '@/lib/auth/require-auth';
 
@@ -32,7 +33,7 @@ const createCampaignSchema = z.object({
   objective: z.string().trim().max(400).default(''),
   offerCode: z.string().trim().max(80).default(''),
   frequencyCap24h: z.number().int().min(1).max(10).default(2),
-  scheduledAt: z.string().optional().nullable(),
+  scheduledAt: optionalTimestamp,
 });
 
 export async function POST(req: NextRequest) {
@@ -55,7 +56,7 @@ export async function POST(req: NextRequest) {
         owner_id, name, product, cohort, channel, objective, offer_code, frequency_cap_24h, scheduled_at
       ) values (
         ${auth.auth.userId}::uuid, ${d.name}, ${d.product}, ${d.cohort}, ${d.channel},
-        ${d.objective}, ${d.offerCode}, ${d.frequencyCap24h}, ${d.scheduledAt || null}
+        ${d.objective}, ${d.offerCode}, ${d.frequencyCap24h}, ${d.scheduledAt}
       )
       returning *
     `;
@@ -81,11 +82,13 @@ export async function PATCH(req: NextRequest) {
 
   try {
     const q = await getCrmDb();
-    await q`
+    const rows = await q`
       update ats_campaigns
       set status = ${parsed.data.status}, updated_at = now()
       where owner_id = ${auth.auth.userId}::uuid and id = ${parsed.data.id}
+      returning id
     `;
+    if (!rows.length) return NextResponse.json({ ok: false, error: 'Campaign not found' }, { status: 404 });
     return NextResponse.json({ ok: true });
   } catch {
     return NextResponse.json({ ok: false, error: 'Failed to update campaign' }, { status: 503 });

@@ -4,9 +4,13 @@
 import type { ActivityLogEntry } from '@/types';
 import { guardedFetch } from '@/lib/client-rate-limit';
 import { useUserProfile } from './useUserProfile';
+import { isDemoVisitor, storageKeyFor } from '@/lib/demo';
+import { toast } from './use-toast';
 import { useCallback, useEffect, useRef, useState, createContext, useContext, ReactNode } from 'react';
 
 const ACTIVITY_LOG_KEY = 'aiTeleSuiteActivityLog';
+// The demo keeps its own copy of the log, filled with sample calls by demo-seed.js.
+const activityLogKey = () => storageKeyFor(ACTIVITY_LOG_KEY, document.cookie);
 export const MAX_ACTIVITIES_TO_STORE = 50;
 const MODULES_WITH_FULL_DETAILS = new Set([
     'AI Voice Sales Agent',
@@ -54,7 +58,6 @@ interface ActivityLogContextType {
   logBatchActivities: (activityPayloads: Omit<ActivityLogEntry, 'id' | 'timestamp' | 'agentName'>[]) => void;
   updateActivity: (activityId: string, updatedDetails: Partial<ActivityLogEntry['details']>) => Promise<boolean>;
   deleteActivities: (activityIds: string[]) => void;
-  clearAllActivities: () => void;
   setActivities: React.Dispatch<React.SetStateAction<ActivityLogEntry[]>>;
 }
 
@@ -71,7 +74,7 @@ export const ActivityLogProvider = ({ children }: { children: ReactNode }) => {
     // browser localStorage (which has small per-origin quotas).
     useEffect(() => {
       try {
-        const raw = window.localStorage.getItem(ACTIVITY_LOG_KEY);
+        const raw = window.localStorage.getItem(activityLogKey());
         if (raw) {
           const parsed: unknown = JSON.parse(raw);
           if (Array.isArray(parsed)) setActivities(parsed as ActivityLogEntry[]);
@@ -93,7 +96,7 @@ export const ActivityLogProvider = ({ children }: { children: ReactNode }) => {
         return { ...entry, details };
       });
       try {
-        window.localStorage.setItem(ACTIVITY_LOG_KEY, JSON.stringify(compact));
+        window.localStorage.setItem(activityLogKey(), JSON.stringify(compact));
       } catch (error) {
         console.warn('Activity log local cache is full; server records remain authoritative', error);
       }
@@ -213,13 +216,27 @@ export const ActivityLogProvider = ({ children }: { children: ReactNode }) => {
 
     const deleteActivities = useCallback((activityIds: string[]) => {
       setActivities(prev => (prev || []).filter(activity => !activityIds.includes(activity.id)));
+      if (isDemoVisitor()) return;
+      // Without this the server's copy brings them back on the next load.
+      void (async () => {
+        await Promise.allSettled(activityIds.map((id) => writes.current.get(id)));
+        for (let i = 0; i < activityIds.length; i += 100) {
+          const res = await fetch('/api/activity-log', {
+            method: 'DELETE',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ ids: activityIds.slice(i, i + 100) }),
+          });
+          if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        }
+      })().catch(() => toast({
+        variant: 'destructive',
+        title: 'Not deleted from your account',
+        description: 'The server could not be reached, so these will be back when you reload. Please try again.',
+      }));
     }, [setActivities]);
 
-    const clearAllActivities = useCallback(() => {
-      setActivities([]);
-    }, [setActivities]);
 
-    const value = { activities: activities || [], logActivity, logBatchActivities, updateActivity, deleteActivities, clearAllActivities, setActivities };
+    const value = { activities: activities || [], logActivity, logBatchActivities, updateActivity, deleteActivities, setActivities };
     
     return <ActivityLogContext.Provider value={value}>{children}</ActivityLogContext.Provider>;
 };

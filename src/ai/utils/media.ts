@@ -2,8 +2,13 @@
  * Utilities for preparing large audio/video-container files (including .mp4)
  * for Gemini multimodal prompts. Large inputs are uploaded via Gemini Files API.
  */
+import { fetchPublicUrl } from '../../lib/security/public-url.ts';
 
-const INLINE_MEDIA_SIZE_LIMIT_BYTES = 18 * 1024 * 1024; // 18MB keeps us below Gemini's inline 20MB cap.
+// Gemini caps the whole request at 20 MB and inline audio travels as base64,
+// which is a third larger than the file: 14 MB becomes about 18.7 MB.
+export const INLINE_MEDIA_SIZE_LIMIT_BYTES = 14 * 1024 * 1024;
+const REMOTE_MEDIA_SIZE_LIMIT_BYTES = 40 * 1024 * 1024;
+const REMOTE_MEDIA_TIMEOUT_MS = 60_000;
 const GEMINI_UPLOAD_ENDPOINT = "https://generativelanguage.googleapis.com/upload/v1beta/files";
 const GEMINI_FILES_BASE_URL = "https://generativelanguage.googleapis.com/v1beta";
 const GEMINI_FILE_STATUS_TIMEOUT_MS = 120_000;
@@ -159,32 +164,32 @@ export function parseDataUri(dataUri: string, displayName?: string): ParsedDataU
   return { mimeType, base64Data, sizeInBytes };
 }
 
+// Resumable upload as documented at
+// https://ai.google.dev/gemini-api/docs/files: "start" answers with the upload
+// address in x-goog-upload-url, then the bytes go up with "upload, finalize".
 async function uploadToGeminiFiles(
-  base64Data: string,
+  buffer: Buffer,
   mimeType: string,
   displayName?: string
 ): Promise<string> {
-  const apiKey = process.env.GOOGLE_API_KEY;
+  const apiKey = process.env.GOOGLE_API_KEY?.trim();
   if (!apiKey) {
     throw new Error("Cannot upload large audio: GOOGLE_API_KEY is not configured.");
   }
 
-  const buffer = Buffer.from(base64Data, "base64");
   const fileSize = buffer.byteLength;
 
-  const endpoint = `${GEMINI_UPLOAD_ENDPOINT}?uploadType=resumable&key=${encodeURIComponent(apiKey)}`;
-
-  const initHeaders: Record<string, string> = {
-    "Content-Type": mimeType,
-    "X-Goog-Upload-File-Name": displayName ?? `call-audio-${Date.now()}`,
-    "X-Goog-Upload-Protocol": "resumable",
-    "X-Goog-Upload-Command": "start",
-    "Content-Length": "0",
-  };
-
-  const initResponse = await fetch(endpoint, {
+  const initResponse = await fetch(GEMINI_UPLOAD_ENDPOINT, {
     method: "POST",
-    headers: initHeaders,
+    headers: {
+      "x-goog-api-key": apiKey,
+      "X-Goog-Upload-Protocol": "resumable",
+      "X-Goog-Upload-Command": "start",
+      "X-Goog-Upload-Header-Content-Length": String(fileSize),
+      "X-Goog-Upload-Header-Content-Type": mimeType,
+      "Content-Type": "application/json",
+    },
+    body: JSON.stringify({ file: { display_name: displayName ?? `call-audio-${Date.now()}` } }),
     cache: "no-store",
   });
 
@@ -193,21 +198,18 @@ async function uploadToGeminiFiles(
     throw new Error(`Gemini resumable upload initiation failed (${initResponse.status}): ${initResponseText}`);
   }
 
-  const uploadUrl = initResponse.headers.get("Location") || initResponse.headers.get("location");
+  const uploadUrl = initResponse.headers.get("x-goog-upload-url");
   if (!uploadUrl) {
     throw new Error("Gemini resumable upload initiation did not return an upload URL.");
   }
 
-  const uploadHeaders: Record<string, string> = {
-    "Content-Type": mimeType,
-    "Content-Range": `bytes 0-${fileSize - 1}/${fileSize}`,
-    "Content-Length": fileSize.toString(),
-  };
-
   const uploadResponse = await fetch(uploadUrl, {
-    method: "PUT",
-    headers: uploadHeaders,
-    body: buffer,
+    method: "POST",
+    headers: {
+      "X-Goog-Upload-Offset": "0",
+      "X-Goog-Upload-Command": "upload, finalize",
+    },
+    body: new Uint8Array(buffer),
     cache: "no-store",
   });
 
@@ -259,6 +261,67 @@ async function uploadToGeminiFiles(
   return fileUri;
 }
 
+/** Identify audio by its first bytes, for hosts that answer "application/octet-stream". */
+export function sniffAudioMimeType(bytes: Uint8Array): string | undefined {
+  const ascii = (start: number, end: number) => String.fromCharCode(...bytes.subarray(start, end));
+  if (ascii(0, 4) === 'RIFF' && ascii(8, 12) === 'WAVE') return 'audio/wav';
+  if (ascii(0, 3) === 'ID3') return 'audio/mpeg';
+  if (ascii(0, 4) === 'fLaC') return 'audio/flac';
+  if (ascii(0, 4) === 'OggS') return 'audio/ogg';
+  if (ascii(0, 5) === '#!AMR') return 'audio/amr';
+  if (ascii(4, 8) === 'ftyp') return ascii(8, 11) === 'M4A' ? 'audio/mp4' : 'video/mp4';
+  if (bytes[0] === 0x1a && bytes[1] === 0x45 && bytes[2] === 0xdf && bytes[3] === 0xa3) return 'audio/webm';
+  if (bytes[0] === 0xff && (bytes[1] & 0xf6) === 0xf0) return 'audio/aac';
+  if (bytes[0] === 0xff && (bytes[1] & 0xe0) === 0xe0) return 'audio/mpeg';
+  return undefined;
+}
+
+/**
+ * Fetch a recording ourselves. Gemini does not list audio among the types it
+ * fetches from external links, and it needs the real media type either way.
+ */
+async function downloadRecording(url: string): Promise<{ buffer: Buffer; mimeType: string }> {
+  const response = await fetchPublicUrl(url, {
+    cache: "no-store",
+    signal: AbortSignal.timeout(REMOTE_MEDIA_TIMEOUT_MS),
+  });
+  if (!response.ok) {
+    throw new Error(`The recording link could not be opened (HTTP ${response.status}).`);
+  }
+  const tooLarge = () =>
+    new Error(`The recording is larger than ${REMOTE_MEDIA_SIZE_LIMIT_BYTES / 1024 / 1024} MB.`);
+  if (Number(response.headers.get("content-length") || 0) > REMOTE_MEDIA_SIZE_LIMIT_BYTES) {
+    await response.body?.cancel();
+    throw tooLarge();
+  }
+
+  const chunks: Uint8Array[] = [];
+  let size = 0;
+  const reader = response.body?.getReader();
+  while (reader) {
+    const { done, value } = await reader.read();
+    if (done) break;
+    size += value.byteLength;
+    if (size > REMOTE_MEDIA_SIZE_LIMIT_BYTES) {
+      await reader.cancel();
+      throw tooLarge();
+    }
+    chunks.push(value);
+  }
+  const buffer = Buffer.concat(chunks);
+  if (!size) throw new Error("The recording link returned an empty file.");
+
+  const declared = normalizeAudioMimeType(
+    response.headers.get("content-type") || "",
+    new URL(url).pathname
+  );
+  const mimeType = SUPPORTED_MIME_SET.has(declared) ? declared : sniffAudioMimeType(buffer);
+  if (!mimeType) {
+    throw new Error("The recording link did not return an audio file. Check that it is a direct, public download link.");
+  }
+  return { buffer, mimeType };
+}
+
 export async function resolveGeminiAudioReference(
   audioUrlOrDataUri: string,
   options?: { inlineSizeLimitBytes?: number; displayName?: string }
@@ -267,15 +330,20 @@ export async function resolveGeminiAudioReference(
     throw new Error("Audio input is required for transcription or scoring.");
   }
 
-  if (audioUrlOrDataUri.startsWith("http://") || audioUrlOrDataUri.startsWith("https://")) {
-    return { url: audioUrlOrDataUri };
+  const targetLimit = options?.inlineSizeLimitBytes ?? INLINE_MEDIA_SIZE_LIMIT_BYTES;
+
+  if (/^https?:\/\//i.test(audioUrlOrDataUri)) {
+    const { buffer, mimeType } = await downloadRecording(audioUrlOrDataUri);
+    if (buffer.byteLength <= targetLimit) {
+      return { url: `data:${mimeType};base64,${buffer.toString("base64")}`, contentType: mimeType };
+    }
+    return { url: await uploadToGeminiFiles(buffer, mimeType, options?.displayName), contentType: mimeType };
   }
 
   if (!audioUrlOrDataUri.startsWith("data:")) {
     throw new Error("Unsupported audio input format. Provide a data URI or Gemini file URL.");
   }
 
-  const targetLimit = options?.inlineSizeLimitBytes ?? INLINE_MEDIA_SIZE_LIMIT_BYTES;
   const { base64Data, mimeType, sizeInBytes } = parseDataUri(audioUrlOrDataUri, options?.displayName);
 
   if (sizeInBytes <= targetLimit) {
@@ -285,7 +353,7 @@ export async function resolveGeminiAudioReference(
     };
   }
 
-  const fileUri = await uploadToGeminiFiles(base64Data, mimeType, options?.displayName);
+  const fileUri = await uploadToGeminiFiles(Buffer.from(base64Data, "base64"), mimeType, options?.displayName);
   return { url: fileUri, contentType: mimeType };
 }
 

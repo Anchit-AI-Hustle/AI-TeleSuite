@@ -1,4 +1,5 @@
 import { NextRequest, NextResponse } from 'next/server';
+import { readJsonObject } from '@/lib/api/request';
 import { requireAuthSession } from '@/lib/auth/require-auth';
 
 const DEFAULT_OLLAMA_ENDPOINT = process.env.OLLAMA_ENDPOINT || 'http://localhost:11434';
@@ -7,8 +8,10 @@ const DEFAULT_OLLAMA_MODEL = process.env.OLLAMA_MODEL || 'llama2';
 export async function POST(req: NextRequest) {
   const auth = await requireAuthSession(req, 'agent');
   if (!auth.ok) return auth.response;
+  const body = await readJsonObject(req);
+  if (!body.ok) return body.response;
   try {
-    const { prompt, temperature = 0.7 } = await req.json();
+    const { prompt, temperature = 0.7 } = body.data;
     if (!prompt || typeof prompt !== 'string') {
       return NextResponse.json({ error: 'Missing prompt string' }, { status: 400 });
     }
@@ -32,9 +35,10 @@ export async function POST(req: NextRequest) {
     const data = await response.json();
     return NextResponse.json({ text: data?.response ?? '' });
   } catch (error) {
+    console.error('oss/llm failed:', error instanceof Error ? error.message : error);
     return NextResponse.json(
-      { error: 'Open source LLM call failed', message: (error as Error).message },
-      { status: 500 }
+      { error: 'The self-hosted model server could not be reached. Use the standard version, or start that server.' },
+      { status: 503 }
     );
   }
 }

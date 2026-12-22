@@ -134,7 +134,8 @@ function getVariableValue(name, loadedVars) {
   return process.env[name] || loadedVars[name] || '';
 }
 
-// Main validation function
+// Main validation function. Reports variables by name only: build logs are
+// widely readable and most of these values are credentials.
 function validateEnvironment() {
   logSection('Environment Variable Validation');
 
@@ -165,7 +166,6 @@ function validateEnvironment() {
         const error = config.validate(value);
         if (error) {
           log(`⚠ ${config.name}: SET but ${error}`, 'yellow');
-          log(`  Current: ${value.substring(0, 20)}...`, 'yellow');
           warnings.push({
             variable: config.name,
             issue: error,
@@ -173,11 +173,9 @@ function validateEnvironment() {
           });
         } else {
           log(`✓ ${config.name}: OK`, 'green');
-          log(`  Value: ${value.substring(0, 20)}...`, 'cyan');
         }
       } else {
         log(`✓ ${config.name}: SET`, 'green');
-        log(`  Value: ${value.substring(0, 20)}...`, 'cyan');
       }
     }
   }
@@ -194,11 +192,6 @@ function validateEnvironment() {
       log(`  Description: ${config.description}`, 'yellow');
     } else {
       log(`✓ ${config.name}: SET`, 'green');
-      if (config.name.includes('KEY') || config.name.includes('TOKEN')) {
-        log(`  Value: ${value.substring(0, 15)}...`, 'cyan');
-      } else {
-        log(`  Value: ${value}`, 'cyan');
-      }
     }
   }
 

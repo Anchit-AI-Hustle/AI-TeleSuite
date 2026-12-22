@@ -1,38 +1,44 @@
 "use client";
 
-import { useLocalStorage } from './use-local-storage';
+import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import type { UserProfile } from '@/types';
-import { createContext, useCallback, useContext, ReactNode } from 'react';
-
-const USER_PROFILE_KEY = 'aiTeleSuiteActiveUserProfile';
+import { isDemoVisitor } from '@/lib/demo';
+import { claimStorage } from '@/lib/storage-owner';
 
 interface UserProfileContextType {
+  /** The signed-in person's name, used to label the work they do. */
   currentProfile: UserProfile;
-  setCurrentProfile: (profile: UserProfile) => void;
 }
 
 const UserProfileContext = createContext<UserProfileContextType | undefined>(undefined);
 
-
 export const UserProfileProvider = ({ children }: { children: ReactNode }) => {
-  const [currentProfile, setCurrentProfileInternal] = useLocalStorage<UserProfile>(
-    USER_PROFILE_KEY,
-    "Anchit" // Default value
-  );
+  const [currentProfile, setCurrentProfile] = useState<UserProfile>('You');
 
-  const setCurrentProfile = useCallback((profile: UserProfile) => {
-    setCurrentProfileInternal(profile);
-  }, [setCurrentProfileInternal]);
-  
-  const value = { currentProfile: currentProfile || "Anchit", setCurrentProfile };
+  useEffect(() => {
+    if (isDemoVisitor()) {
+      setCurrentProfile('Demo visitor');
+      return;
+    }
+    let active = true;
+    void fetch('/api/auth', { cache: 'no-store' })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((data: { user?: { id: string; name: string } | null } | null) => {
+        if (!active || !data?.user) return;
+        // This browser was holding someone else's data: start again on this
+        // person's own before anything is saved.
+        if (claimStorage(window.localStorage, data.user.id)) {
+          window.location.reload();
+          return;
+        }
+        setCurrentProfile(data.user.name);
+      })
+      .catch(() => undefined);
+    return () => { active = false; };
+  }, []);
 
-  return (
-    <UserProfileContext.Provider value={value}>
-        {children}
-    </UserProfileContext.Provider>
-  );
+  return <UserProfileContext.Provider value={{ currentProfile }}>{children}</UserProfileContext.Provider>;
 };
-
 
 export const useUserProfile = (): UserProfileContextType => {
   const context = useContext(UserProfileContext);

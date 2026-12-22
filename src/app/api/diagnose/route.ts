@@ -12,5 +12,5 @@ export async function GET(req: NextRequest) {
   if (token) {
     return NextResponse.json({ ok: true, message: 'Blob storage token is configured.' });
   }
-  return NextResponse.json({ ok: false, message: 'Blob storage token is missing.' }, { status: 500 });
+  return NextResponse.json({ ok: false, message: 'Blob storage token is missing.' });
 }

@@ -1,6 +1,7 @@
 
 "use client";
 
+import { responseError } from '@/lib/api/client-error';
 import { useEffect, useMemo, useState } from 'react';
 import type { 
     CombinedCallAnalysisInput, CombinedCallAnalysisReportOutput, IndividualCallScoreDataItem, 
@@ -208,15 +209,11 @@ export default function CombinedCallAnalysisPage() {
           body: JSON.stringify(combinedInput),
         });
         if (!response.ok) {
-          throw new Error(`Combined Call Analysis API failed: ${response.statusText}`);
+          throw await responseError(response, 'Combined analysis failed');
         }
         const finalReport = await response.json();
         setCombinedReport(finalReport);
-        if (finalReport.reportTitle.startsWith("Error:") || finalReport.reportTitle.startsWith("Critical Error:")) {
-          throw new Error(finalReport.batchExecutiveSummary || "The AI returned an error during combined analysis.");
-        } else {
-          toast({ title: "Combined Analysis Complete!", description: "Aggregated report is ready." });
-        }
+        toast({ title: "Combined Analysis Complete!", description: "Aggregated report is ready." });
 
         logActivity({
             module: "Combined Call Analysis",
@@ -262,17 +259,23 @@ export default function CombinedCallAnalysisPage() {
         body: JSON.stringify(pitchInput),
       });
       if (!response.ok) {
-        throw new Error(`Optimized Pitch Generation API failed: ${response.statusText}`);
+        throw await responseError(response, 'Pitch generation failed');
       }
       const result: OptimizedPitchGenerationOutput = await response.json();
 
-      if (!result.optimizedPitches || result.optimizedPitches.some((pitchItem) => pitchItem.pitch.pitchTitle.includes("Error"))) {
-        const errorPitch = result.optimizedPitches?.find((pitchItem) => pitchItem.pitch.pitchTitle.includes("Error"));
-        throw new Error(errorPitch?.pitch.warmIntroduction || "An unexpected error occurred during pitch generation.");
+      // Keep the pitches that worked and name the cohorts that did not.
+      const failed = result.optimizedPitches.filter(({ pitch }) => pitch.pitchTitle.startsWith('Error:'));
+      const ready = result.optimizedPitches.filter((item) => !failed.includes(item));
+      setOptimizedPitches({ optimizedPitches: ready });
+      toast({ title: 'Pitches Generated!', description: `Optimized pitches for ${ready.length} cohort(s) are ready.` });
+      if (failed.length) {
+        toast({
+          variant: 'destructive',
+          title: `${failed.length} pitch(es) failed`,
+          description: `${failed.map((item) => item.cohort).join(', ')}: ${failed[0].pitch.warmIntroduction}`,
+          duration: 8000,
+        });
       }
-
-      setOptimizedPitches(result);
-      toast({ title: 'Pitches Generated!', description: `Optimized pitches for ${selectedCohorts.length} cohort(s) are ready.` });
 
     } catch (error: unknown) {
       const errorMessage = error instanceof Error ? error.message : String(error);

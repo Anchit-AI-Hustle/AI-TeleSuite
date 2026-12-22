@@ -42,6 +42,7 @@ import { resolveCanonicalProductName } from '@/lib/products/catalog';
 import { buildTeamCoachingGuide } from '@/lib/crm/team-coaching';
 import { LiveAgentAssistPanel } from './live-agent-assist-panel';
 import { OffersSchemesManager } from './offers-schemes-manager';
+import { useUserProfile } from '@/hooks/useUserProfile';
 
 interface DialerConfig {
   id: string;
@@ -130,7 +131,9 @@ export function TelecallingWorkspace() {
   const [queue, setQueue] = useState<PrioritizedQueueItem[]>([]);
   const [leaderboard, setLeaderboard] = useState<AgentLeaderboardRow[]>([]);
 
-  const [activeAgent, setActiveAgent] = useState('Anchit');
+  const { currentProfile } = useUserProfile();
+  const [typedAgent, setActiveAgent] = useState<string | null>(null);
+  const activeAgent = typedAgent ?? currentProfile;
   const [selectedDialerId, setSelectedDialerId] = useState<string>('');
   const [dialingMode, setDialingMode] = useState<'manual' | 'preview' | 'progressive' | 'power' | 'predictive'>('preview');
   const [activeCallExternalId, setActiveCallExternalId] = useState('');

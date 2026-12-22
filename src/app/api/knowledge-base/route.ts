@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { getCrmDb } from '@/lib/crm/db';
 import { authorizedUserId } from '@/lib/auth/require-auth';
+import { readJsonObject } from '@/lib/api/request';
 import type { KnowledgeFile } from '@/types';
 
 async function requireUserId(req: NextRequest): Promise<string | null> {
@@ -47,15 +48,17 @@ export async function POST(req: NextRequest) {
     if (!userId) {
       return NextResponse.json({ error: 'Unauthorized' }, { status: 401 });
     }
-    const body = await req.json();
-    const entries: KnowledgeFile[] = Array.isArray(body?.entries)
-      ? body.entries
-      : body?.id
-        ? [body]
-        : [];
+    const parsed = await readJsonObject(req);
+    if (!parsed.ok) return parsed.response;
+    const body = parsed.data;
+    const entries = (Array.isArray(body.entries) ? body.entries : body.id ? [body] : []) as KnowledgeFile[];
 
     if (entries.length === 0) {
       return NextResponse.json({ error: 'No knowledge base entries provided' }, { status: 400 });
+    }
+
+    if (entries.some((entry) => !entry?.id || (entry.uploadDate && Number.isNaN(Date.parse(String(entry.uploadDate)))))) {
+      return NextResponse.json({ error: 'Every entry needs an id and a valid upload date.' }, { status: 400 });
     }
 
     const q = await getCrmDb();
@@ -76,7 +79,7 @@ export async function POST(req: NextRequest) {
           ${entry.textContent ?? null},
           ${Boolean(entry.isTextEntry)}
         )
-        on conflict (id) do update set
+        on conflict (owner_id, id) do update set
           name = excluded.name,
           type = excluded.type,
           size = excluded.size,

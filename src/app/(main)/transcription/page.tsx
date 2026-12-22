@@ -17,12 +17,6 @@ import { fileToDataUrl } from '@/lib/file-utils';
 import { formatTranscriptSegments } from '@/lib/transcript-utils';
 import { TranscriptionResultsTable } from '@/components/features/transcription/transcription-results-table';
 import type { ActivityLogEntry } from '@/types';
-import {
-  Accordion,
-  AccordionContent,
-  AccordionItem,
-  AccordionTrigger,
-} from "@/components/ui/accordion";
 import { BatchProgressList, BatchProgressItem } from '@/components/common/batch-progress-list';
 import { AUDIO_FILE_ACCEPT, MAX_AUDIO_FILE_SIZE_BYTES, MAX_AUDIO_FILE_SIZE_MB } from '@/config/media';
 import { isSupportedAudioFile } from '@/ai/utils/media';
@@ -33,7 +27,6 @@ interface TranscriptionResultItem {
   id: string;
   fileName: string;
   diarizedTranscript: string;
-  accuracyAssessment: string;
   audioDataUri?: string;
   error?: string;
 }
@@ -160,19 +153,14 @@ export default function TranscriptionPage() {
 
         // Use standard formatting utility for consistency
         const diarizedTranscript = formatTranscriptSegments(transcriptionOutput);
-        const accuracyAssessment = "Completed";
 
-        let resultItemError: string | undefined = undefined;
-        if (diarizedTranscript.trim() === "" || (diarizedTranscript.startsWith("[") && diarizedTranscript.toLowerCase().includes("error"))) {
-            resultItemError = diarizedTranscript || `Transcription failed for ${audioFile.name}.`;
-        }
+        const resultItemError = diarizedTranscript.trim() ? undefined : `No speech was found in ${audioFile.name}.`;
 
         const resultItem: TranscriptionResultItem = {
           id: `${uniqueId}-${audioFile.name}-${i}`,
           fileName: audioFile.name,
           audioDataUri: audioDataUri,
           diarizedTranscript,
-          accuracyAssessment,
           error: resultItemError,
         };
         
@@ -180,9 +168,9 @@ export default function TranscriptionPage() {
         setResults([...newResults]); // Update UI incrementally
         updateProgress(audioFile.name, {
           step: 'Completed',
-          status: 'success',
+          status: resultItemError ? 'failed' : 'success',
           progress: 100,
-          message: resultItemError ? 'Transcription failed' : `Transcribed successfully - ${accuracyAssessment}`,
+          message: resultItemError ? resultItemError : 'Transcribed successfully',
         });
 
         logActivity({
@@ -202,7 +190,6 @@ export default function TranscriptionPage() {
           fileName: audioFile.name,
           audioDataUri: audioDataUri,
           diarizedTranscript: `[Critical Error processing file: ${errorMessage}]`,
-          accuracyAssessment: "Error",
           error: errorMessage,
         };
         newResults.push(errorItem);
@@ -277,14 +264,7 @@ export default function TranscriptionPage() {
                 <Terminal className="h-4 w-4" />
                 <AlertTitle>Error</AlertTitle>
                 <AlertDescription>
-                  <Accordion type="single" collapsible>
-                    <AccordionItem value="item-1" className="border-b-0">
-                      <AccordionTrigger className="p-0 hover:no-underline text-sm">A file validation error occurred. Click to view details.</AccordionTrigger>
-                      <AccordionContent className="pt-2 text-xs">
-                        <pre className="whitespace-pre-wrap break-all bg-destructive/10 p-2 rounded-md font-mono">{error}</pre>
-                      </AccordionContent>
-                    </AccordionItem>
-                  </Accordion>
+                  <AlertDescription className="whitespace-pre-wrap wrap-break-word">{error}</AlertDescription>
                 </AlertDescription>
               </Alert>
             )}

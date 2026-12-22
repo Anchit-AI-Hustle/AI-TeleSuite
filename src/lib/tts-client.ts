@@ -2,6 +2,8 @@
 
 
 
+import { localSpeechUrl } from './local-speech.ts';
+
 /**
  * TTS Client - Server-side synthesis via /api/tts
  * All TTS requests go through our API route with Service Account auth.
@@ -41,8 +43,10 @@ export async function synthesizeSpeechOnClient(request: SynthesisRequest): Promi
 
     if (isMaya2) {
       const [, language = 'hi', voice = 'Ahana'] = (request.voice || '').split(':');
+      const local = localSpeechUrl();
       try {
-        response = await fetch('http://127.0.0.1:8000/v1/audio/speech', {
+        if (!local) throw new Error('no local speech model');
+        response = await fetch(`${local}/v1/audio/speech`, {
           method: 'POST',
           signal: controller.signal,
           headers: { 'Content-Type': 'application/json' },

@@ -1,6 +1,8 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { scoreCall } from '@/ai/flows/call-scoring';
 import { ScoreCallInputSchema, ScoreCallOutput } from '@/types';
+import { aiErrorResponse } from '@/lib/api/ai-error';
+import { readJson } from '@/lib/api/request';
 import { rateLimiter, RATE_LIMITS } from '@/lib/rate-limiter';
 import { AI_MODELS } from '@/ai/config/models';
 import { requireAuthSession } from '@/lib/auth/require-auth';
@@ -11,10 +13,10 @@ export const maxDuration = 180;
 export async function POST(request: NextRequest) {
   const auth = await requireAuthSession(request,'agent');
   if (!auth.ok) return auth.response;
+  const rawBody = await readJson(request);
+  if (!rawBody.ok) return rawBody.response;
   try {
-    // Accept request and process call scoring first
-    const rawBody = await request.json();
-    const parsed = ScoreCallInputSchema.safeParse(rawBody);
+    const parsed = ScoreCallInputSchema.safeParse(rawBody.data);
 
     if (!parsed.success) {
       console.error('Call scoring input validation failed:', parsed.error.flatten());
@@ -78,31 +80,15 @@ export async function POST(request: NextRequest) {
 
     return NextResponse.json(result);
   } catch (error) {
-    const err = error as Error;
-    console.error('Call Scoring API error:', {
-      message: err.message,
-      stack: err.stack,
-      name: err.name,
-    });
-
-    return NextResponse.json(
-      {
-        error: 'Call scoring failed',
-        details:
-          process.env.NODE_ENV === 'development'
-            ? { message: err.message, stack: err.stack, name: err.name }
-            : 'Internal server error',
-      },
-      { status: 500 }
-    );
+    return aiErrorResponse(error, 'Call scoring');
   }
 }
 
 export async function GET(request: NextRequest) {
   const auth = await requireAuthSession(request, 'agent');
   if (!auth.ok) return auth.response;
-  const stats = await rateLimiter.getDistributedStats('call-scoring:' + auth.auth.userId, RATE_LIMITS.EXPENSIVE.windowMs);
-  const remaining = Math.max(0, RATE_LIMITS.EXPENSIVE.maxRequests - stats.count);
+  const stats = await rateLimiter.getDistributedStats('call-scoring-hourly:' + auth.auth.userId, RATE_LIMITS.CALL_SCORING.windowMs);
+  const remaining = Math.max(0, RATE_LIMITS.CALL_SCORING.maxRequests - stats.count);
   
   return NextResponse.json({
     message: 'Call scoring API is running',
@@ -111,7 +97,7 @@ export async function GET(request: NextRequest) {
     fallbackModel: AI_MODELS.MULTIMODAL_SECONDARY,
     maxDurationSeconds: maxDuration,
     rateLimit: {
-      maxPerHour: RATE_LIMITS.EXPENSIVE.maxRequests,
+      maxPerHour: RATE_LIMITS.CALL_SCORING.maxRequests,
       callsThisHour: stats.count,
       remaining: remaining,
     },

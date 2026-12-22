@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { authorizedUserId } from '@/lib/auth/require-auth';
+import { optionalDate } from '@/lib/api/fields';
 import { getCrmDb } from '@/lib/crm/db';
 import {
   DEFAULT_OFFER_SCHEMES,
@@ -96,8 +97,8 @@ const upsertOfferSchema = z.object({
   cohortEligibility: z.array(z.string().trim().max(100)).max(25).default([]),
   b2bMinSeats: z.number().int().min(1).max(100000).optional().nullable(),
   b2bMaxSeats: z.number().int().min(1).max(100000).optional().nullable(),
-  validFrom: z.string().trim().max(20).optional().nullable(),
-  validTo: z.string().trim().max(20).optional().nullable(),
+  validFrom: optionalDate,
+  validTo: optionalDate,
   checkoutUrl: z.string().trim().max(2048).default(''),
   scriptTalkingPoint: z.string().trim().max(600).default(''),
   terms: z.string().trim().max(500).default(''),
@@ -120,6 +121,9 @@ export async function POST(req: NextRequest) {
   }
 
   const d = parsed.data;
+  if (d.validFrom && d.validTo && d.validTo < d.validFrom) {
+    return reply({ error: 'validTo must be on or after validFrom.' }, 400);
+  }
   const canonicalProduct = resolveCanonicalProductName(d.product);
   const normalizedCode = d.code.toUpperCase().replace(/\s+/g, '-');
 
@@ -143,7 +147,7 @@ export async function POST(req: NextRequest) {
         ${owner}, ${canonicalProduct}, ${normalizedCode}, ${d.title}, ${d.segment},
         ${d.planTier}, ${d.discountSummary}, ${JSON.stringify(d.cohortEligibility)}::jsonb,
         ${d.b2bMinSeats ?? null}, ${d.b2bMaxSeats ?? null},
-        ${d.validFrom || null}, ${d.validTo || null},
+        ${d.validFrom}, ${d.validTo},
         ${d.checkoutUrl}, ${d.scriptTalkingPoint}, ${d.terms}, ${d.active}
       )
       on conflict (owner_id, product, code) do update set

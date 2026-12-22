@@ -93,7 +93,7 @@ export async function POST(req: NextRequest) {
 
   const quota = await rateLimiter.checkDistributed({
     identifier: 'tts:' + owner,
-    ...RATE_LIMITS.MODERATE,
+    ...RATE_LIMITS.SPEECH,
   });
   if (!quota.allowed) return fail('Speech generation rate limit reached', 429);
 

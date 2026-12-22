@@ -31,7 +31,6 @@ function getAudioExtension(dataUri?: string): string {
 
 export interface PostCallArtifacts {
     transcript: string;
-    transcriptAccuracy?: string;
     audioUri?: string;
     recordingScope?: 'full' | 'customer_mic_only';
     score?: ScoreCallOutput;
@@ -94,9 +93,6 @@ export function PostCallReview({ artifacts, agentName, userName, product, onRetr
                     <ScrollArea className="h-40 mt-1 border rounded-md p-3">
                        <TranscriptViewer transcript={transcriptDoc} showTimestamps={true} agentPosition="left" />
                     </ScrollArea>
-                    {artifacts.transcriptAccuracy && (
-                      <p className="text-xs text-muted-foreground mt-2">Transcript accuracy estimate: {artifacts.transcriptAccuracy}</p>
-                    )}
                      <div className="mt-2 flex gap-2">
                          <Button variant="outline" size="xs" onClick={() => exportPlainTextFile(`SalesCall_${userName || 'User'}_transcript.txt`, artifacts.transcript)}><Download className="mr-1 h-3"/>Download .txt</Button>
                      </div>

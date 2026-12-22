@@ -1,6 +1,8 @@
 
 "use client";
 
+import { responseError } from '@/lib/api/client-error';
+import { useHydrated } from '@/hooks/use-hydrated';
 import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import dynamic from 'next/dynamic';
 import { PageHeader } from '@/components/layout/page-header';
@@ -125,7 +127,7 @@ export default function VoiceSalesAgentPage() {
   const [currentRecordingDataUri, setCurrentRecordingDataUri] = useState<string | null>(null);
   const [isRecordingBuffering, setIsRecordingBuffering] = useState(false);
   const recordingAudioRef = useRef<HTMLAudioElement | null>(null);
-  const supportsMediaRecorder = typeof window !== 'undefined' && typeof MediaRecorder !== 'undefined';
+  const supportsMediaRecorder = useHydrated() && typeof MediaRecorder !== 'undefined';
 
   const audioPlayerRef = useRef<HTMLAudioElement | null>(null);
   const audioQueueRef = useRef<string[]>([]);
@@ -629,7 +631,7 @@ export default function VoiceSalesAgentPage() {
         signal: AbortSignal.any([signal, AbortSignal.timeout(20000)]),
       });
       if (!response.ok) {
-        throw new Error(`Voice sales agent API failed: ${response.statusText}`);
+        throw await responseError(response, 'Sales agent failed');
       }
       const flowResult = await response.json() as VoiceSalesAgentFlowOutput;
       if (signal.aborted) return;
@@ -724,7 +726,7 @@ export default function VoiceSalesAgentPage() {
     updateActivity(activityId, { status: 'Processing Audio' });
     const finalConversation = conversationRef.current.filter(turn => !turn.isLive);
     let audioDataUri: string | undefined;
-    let transcriptAccuracy: string | undefined;
+
 
     try {
       const recordingBlob = await stopRecordingGraph();
@@ -766,7 +768,6 @@ export default function VoiceSalesAgentPage() {
           if (diarizedTranscript && prepareVoiceCallReview(diarizedTranscript).review.status === 'pending') {
             transcriptText = diarizedTranscript;
           }
-          transcriptAccuracy = "Completed";
         }
       } catch (err) {
         console.warn('VoiceAgent: transcription failed, using fallback transcript', err);
@@ -775,7 +776,7 @@ export default function VoiceSalesAgentPage() {
 
     const { assessment, review } = prepareVoiceCallReview(transcriptText, finalConversation);
     setFinalCallArtifacts({
-      transcript: transcriptText, transcriptAccuracy, audioUri: audioDataUri,
+      transcript: transcriptText, audioUri: audioDataUri,
       recordingScope: recordingScopeRef.current, review,
     });
     const recordingSaved = await updateActivity(activityId, {

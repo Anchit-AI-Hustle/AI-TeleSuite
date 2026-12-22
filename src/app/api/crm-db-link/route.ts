@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { neon } from '@neondatabase/serverless';
 import { z } from 'zod';
+import { fetchPublicUrl } from '@/lib/security/public-url';
 import { requireAuthSession } from '@/lib/auth/require-auth';
 import { getCrmDb } from '@/lib/crm/db';
 import {
@@ -122,9 +123,11 @@ async function fetchRowsFromExternalDb(params: {
       throw new Error('Supabase API Key / Service or Anon key is required.');
     }
     const base = params.connectionUrl.trim().replace(/\/+$/, '');
-    const endpoint = `${base}/rest/v1/${encodeURIComponent(table)}?select=*&limit=${params.limit}`;
-    const schemaHeader = params.dbSchema?.trim() || 'public';
-    const res = await fetch(endpoint, {
+    // Supabase takes the schema in a header, not in the path.
+    const [tableName, tableSchema] = table.split('.').reverse();
+    const endpoint = `${base}/rest/v1/${encodeURIComponent(tableName)}?select=*&limit=${params.limit}`;
+    const schemaHeader = tableSchema || params.dbSchema?.trim() || 'public';
+    const res = await fetchPublicUrl(endpoint, {
       method: 'GET',
       headers: {
         apikey: params.apiKey.trim(),
@@ -158,7 +161,7 @@ async function fetchRowsFromExternalDb(params: {
       headers[hdrName] = params.apiKey.trim();
     }
   }
-  const res = await fetch(targetUrl, {
+  const res = await fetchPublicUrl(targetUrl, {
     method: 'GET',
     headers,
     signal: AbortSignal.timeout(15000),
@@ -248,8 +251,8 @@ export async function POST(req: NextRequest) {
         tableOrEndpoint: String(s.table_or_endpoint ?? ''),
         customQuery: String(s.custom_query ?? ''),
         dataPath: String(s.data_path ?? ''),
-        dbSchema: v.dbSchema,
-        apiKeyHeader: v.apiKeyHeader,
+        dbSchema: String(s.db_schema || v.dbSchema),
+        apiKeyHeader: String(s.api_key_header || v.apiKeyHeader),
         columnMapping: (s.column_mapping ?? {}) as ColumnMapping,
         product: String(s.default_product || v.product),
         defaultSource: String(s.default_source || v.defaultSource),
@@ -264,12 +267,13 @@ export async function POST(req: NextRequest) {
       const saved = await q`
         insert into ats_crm_db_links (
           owner_id, name, db_type, connection_url, api_key, table_or_endpoint,
-          custom_query, data_path, column_mapping, default_product, default_source
+          custom_query, data_path, column_mapping, default_product, default_source,
+          db_schema, api_key_header
         ) values (
           ${auth.auth.userId}, ${effective.name}, ${effective.dbType}, ${effective.connectionUrl},
           ${effective.apiKey}, ${effective.tableOrEndpoint}, ${effective.customQuery},
           ${effective.dataPath}, ${JSON.stringify(effective.columnMapping)}::jsonb,
-          ${effective.product}, ${effective.defaultSource}
+          ${effective.product}, ${effective.defaultSource}, ${effective.dbSchema}, ${effective.apiKeyHeader}
         )
         returning id, name, db_type, table_or_endpoint, default_product, default_source, created_at
       `;
@@ -282,8 +286,7 @@ export async function POST(req: NextRequest) {
     const mappedPreview: Array<Record<string, unknown>> = [];
     const invalidRows: Array<{ row: number; reason: string }> = [];
 
-    let inserted = 0;
-    let duplicates = 0;
+    const leads: Array<Record<string, unknown>> = [];
 
     for (let i = 0; i < rawRows.length; i++) {
       const mapped = mapExternalRecordToLead(
@@ -301,32 +304,23 @@ export async function POST(req: NextRequest) {
       }
 
       if (v.action === 'import_now' || v.action === 'sync_saved') {
-        const l = mapped.lead;
-        const details = {
-          email: l.email,
-          city: l.city,
-          language: l.language,
-          cohort: l.cohort,
-          plan: l.plan,
-          company: l.company,
-          profession: l.profession,
-        };
-        const res = await q`
-          insert into ats_crm_leads (owner_id, name, phone, product, source, consent, stage, details)
-          values (
-            ${auth.auth.userId}, ${l.name}, ${l.phone}, ${effective.product},
-            ${l.source}, ${l.consent}, 'new', ${JSON.stringify(details)}::jsonb
-          )
-          on conflict (owner_id, phone, product) do nothing
-          returning id
-        `;
-        if (res.length) {
-          inserted++;
-        } else {
-          duplicates++;
-        }
+        const { name, phone, source, consent, ...details } = mapped.lead;
+        leads.push({ name, phone, source, consent, details });
       }
     }
+
+    // One statement, not one per row: hosts cap the calls a request may make.
+    const insertedRows = leads.length
+      ? await q`
+          insert into ats_crm_leads (owner_id, name, phone, product, source, consent, stage, details)
+          select ${auth.auth.userId}::uuid, r.name, r.phone, ${effective.product}, r.source, r.consent, 'new', r.details
+          from jsonb_to_recordset(${JSON.stringify(leads)}::jsonb) as r(name text, phone text, source text, consent boolean, details jsonb)
+          on conflict (owner_id, phone, product) do nothing
+          returning id
+        `
+      : [];
+    const inserted = insertedRows.length;
+    const duplicates = leads.length - inserted;
 
     if (v.action === 'sync_saved' && v.linkId) {
       await q`

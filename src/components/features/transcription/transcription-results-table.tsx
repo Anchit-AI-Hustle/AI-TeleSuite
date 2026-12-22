@@ -55,7 +55,6 @@ export interface TranscriptionResultItem {
   id: string;
   fileName: string;
   diarizedTranscript: string;
-  accuracyAssessment: string;
   audioDataUri?: string; 
   error?: string; 
   scoreOutput?: ScoreCallOutput;
@@ -222,14 +221,6 @@ export function TranscriptionResultsTable({ results }: TranscriptionResultsTable
     }
   };
 
-  const getAccuracyIcon = (assessment?: string) => {
-    if (!assessment) return <ShieldAlert className="h-3.5 w-3.5 text-muted-foreground inline-block align-middle" />;
-    const lowerAssessment = assessment.toLowerCase();
-    if (lowerAssessment.includes("high")) return <ShieldCheck className="h-3.5 w-3.5 text-green-500 inline-block align-middle" />;
-    if (lowerAssessment.includes("medium")) return <ShieldCheck className="h-3.5 w-3.5 text-yellow-500 inline-block align-middle" />;
-    if (lowerAssessment.includes("low") || lowerAssessment.includes("error")) return <ShieldAlert className="h-3.5 w-3.5 text-red-500 inline-block align-middle" />;
-    return <ShieldAlert className="h-3.5 w-3.5 text-muted-foreground inline-block align-middle" />;
-  };
 
 
   return (
@@ -246,7 +237,6 @@ export function TranscriptionResultsTable({ results }: TranscriptionResultsTable
                 <TableHead className="w-[50px]">SNo.</TableHead>
                 <TableHead>File Name</TableHead>
                 <TableHead>Transcript Preview</TableHead>
-                <TableHead className="text-center w-[200px]">Accuracy Assessment</TableHead>
                 <TableHead className="text-center w-[100px]">Status</TableHead>
                 <TableHead className="text-right w-[150px]">Actions</TableHead>
               </TableRow>
@@ -254,7 +244,7 @@ export function TranscriptionResultsTable({ results }: TranscriptionResultsTable
             <TableBody>
               {results.length === 0 ? (
                 <TableRow>
-                  <TableCell colSpan={6} className="h-24 text-center text-muted-foreground">
+                  <TableCell colSpan={5} className="h-24 text-center text-muted-foreground">
                     No transcription results to display.
                   </TableCell>
                 </TableRow>
@@ -267,7 +257,7 @@ export function TranscriptionResultsTable({ results }: TranscriptionResultsTable
                     </TableCell>
                     <TableCell className="max-w-sm">
                       {result.error ? (
-                          <span className="text-destructive italic text-xs">{result.diarizedTranscript}</span>
+                          <span className="text-destructive italic text-xs">{result.diarizedTranscript || result.error}</span>
                       ) : (
                           <ScrollArea className="h-16 max-w-full">
                                <p className="text-xs text-muted-foreground whitespace-pre-wrap wrap-break-word">
@@ -275,8 +265,6 @@ export function TranscriptionResultsTable({ results }: TranscriptionResultsTable
                           </ScrollArea>
                       )}
                     </TableCell>
-                    <TableCell className="text-center text-xs" title={result.accuracyAssessment}>
-                       {getAccuracyIcon(result.accuracyAssessment)} {result.accuracyAssessment || 'N/A'}</TableCell>
                     <TableCell className="text-center">
                       {result.error ? (
                           <Badge variant="destructive" className="cursor-default text-xs" title={result.error}>
@@ -382,11 +370,7 @@ export function TranscriptionResultsTable({ results }: TranscriptionResultsTable
                   )}
                 </TabsContent>
                 <TabsContent value="transcript" className="mt-4">
-                   <div className="flex justify-between items-center flex-wrap gap-2 mb-3">
-                        <div className="flex items-center gap-2 text-sm text-muted-foreground" title={`Accuracy: ${selectedResult.accuracyAssessment}`}>
-                            {getAccuracyIcon(selectedResult.accuracyAssessment)}
-                            Accuracy Assessment: <strong>{selectedResult.accuracyAssessment}</strong>
-                        </div>
+                   <div className="flex justify-end items-center flex-wrap gap-2 mb-3">
                         <div className="flex gap-2">
                               <Button variant="outline" size="xs" onClick={() => handleCopyToClipboard(selectedResult.diarizedTranscript || selectedResult.error || "")} disabled={!selectedResult.diarizedTranscript && !selectedResult.error}><Copy className="mr-1 h-3"/>Copy Txt</Button>
                               <Button variant="outline" size="xs" onClick={() => handleDownloadTxt(selectedResult.diarizedTranscript, selectedResult.fileName)} disabled={!!selectedResult.error}><Download className="mr-1 h-3"/>TXT</Button>

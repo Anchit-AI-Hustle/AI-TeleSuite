@@ -96,7 +96,8 @@ Guiding Principles:
 
 If the user's prompt is insufficient to perform a section of the analysis meaningfully, state that clearly (e.g., "Time-series trend analysis cannot be performed as date information or relevant metrics were not described in the prompt."). Do NOT ask follow-up questions. Generate the best possible report based on the information given.
 `,
-  model: AI_MODELS.MULTIMODAL_PRIMARY, // Using a powerful model for this complex task
+  model: AI_MODELS.MULTIMODAL_PRIMARY,
+  fallbackModel: AI_MODELS.MULTIMODAL_SECONDARY,
   config: {
     temperature: 0.3, // Lower temperature for more factual and consistent analysis
   }
@@ -110,77 +111,15 @@ const dataAnalysisReportFlow = ai.defineFlow(
   },
   async (input: DataAnalysisInput): Promise<DataAnalysisReportOutput> => {
     const defaultDisclaimer = "This AI-generated analysis is based on the user's description of their data and any provided text samples. The AI has NOT directly processed or validated the content of complex binary files (Excel, DOCX, PDF, ZIP). The user is responsible for verifying all findings against their actual full datasets and business context. The accuracy and depth of this analysis are directly proportional to the detail provided in the user's input prompt.";
-    try {
-      if (!input.userAnalysisPrompt || input.userAnalysisPrompt.length < 50) {
-        return {
-            reportTitle: "Data Analysis Not Performed",
-            executiveSummary: "The user's analysis prompt was too short or missing. Please provide a detailed description of your data and analysis goals (min 50 characters).",
-            keyMetrics: [],
-            detailedAnalysis: {
-                dataReconstructionAndNormalizationSummary: "Input prompt insufficient. Describe your data's structure, sheets, columns, and any known issues.",
-                smartTableRecognitionSummary: "Input prompt insufficient. Describe the purpose of your files/sheets."
-            },
-            recommendations: [{ area: "Input", recommendation: "Provide a more detailed analysis prompt.", justification: "Prompt was insufficient." }],
-            limitationsAndDisclaimer: `Analysis not performed due to insufficient input. ${defaultDisclaimer}`,
-        };
-      }
-
       const {output} = await dataAnalysisReportPrompt(input);
-      if (!output) {
-        throw new Error("AI failed to generate data analysis report.");
-      }
       // Ensure the disclaimer is always present and emphasizes prompt quality.
       if (!output.limitationsAndDisclaimer || !output.limitationsAndDisclaimer.includes("proportional to the detail")) {
           output.limitationsAndDisclaimer = defaultDisclaimer;
       }
       return output;
-    } catch (err) {
-      const error = err as Error;
-      console.error("Error in dataAnalysisReportFlow:", error);
-      // Fallback structure for errors, ensuring all required fields of DataAnalysisReportSchema are present
-      return {
-        reportTitle: "Data Analysis Failed",
-        executiveSummary: `Error: ${error.message}. Ensure Google API Key is valid. The AI could not process your request.`,
-        keyMetrics: [{metricName: "Error", value:"N/A", insight: "Analysis failed."}],
-        detailedAnalysis: {
-            dataReconstructionAndNormalizationSummary: "Analysis unavailable due to error.",
-            smartTableRecognitionSummary: "Analysis unavailable due to error.",
-            timeSeriesTrends: "Analysis unavailable due to error.",
-            comparativePerformance: "Analysis unavailable due to error.",
-            useCaseSpecificInsights: "Analysis unavailable due to error."
-        },
-        chartsOrTablesSuggestions: [],
-        recommendations: [{ area: "System Error", recommendation: `Analysis failed: ${error.message}`, justification: "AI service error." }],
-        directInsightsFromSampleText: input.sampledFileContent ? "Sample not processed due to error." : undefined,
-        limitationsAndDisclaimer: `Error occurred during analysis. ${defaultDisclaimer}`,
-      };
-    }
   }
 );
 
 export async function analyzeData(input: DataAnalysisInput): Promise<DataAnalysisReportOutput> {
-  const defaultDisclaimer = "This AI-generated analysis is based on the user's description of their data and any provided text samples. The AI has NOT directly processed or validated the content of complex binary files (Excel, DOCX, PDF, ZIP). The user is responsible for verifying all findings against their actual full datasets and business context. The accuracy and depth of this analysis are directly proportional to the detail provided in the user's input prompt.";
-  try {
-    return await dataAnalysisReportFlow(input);
-  } catch (e) {
-    const error = e as Error;
-    console.error("Catastrophic error calling dataAnalysisReportFlow:", error);
-    // Fallback structure for catastrophic errors
-    return {
-        reportTitle: "Critical System Error in Data Analysis",
-        executiveSummary: `A server-side error occurred: ${error.message}. Please check server logs.`,
-        keyMetrics: [{metricName: "System Error", value:"N/A", insight: "Critical failure."}],
-        detailedAnalysis: {
-            dataReconstructionAndNormalizationSummary: "Analysis unavailable due to critical system error.",
-            smartTableRecognitionSummary: "Analysis unavailable due to critical system error.",
-            timeSeriesTrends: "Analysis unavailable due to critical system error.",
-            comparativePerformance: "Analysis unavailable due to critical system error.",
-            useCaseSpecificInsights: "Analysis unavailable due to critical system error."
-        },
-        chartsOrTablesSuggestions: [],
-        recommendations: [{ area: "System Error", recommendation: `Critical failure: ${error.message}`, justification: "System error." }],
-        directInsightsFromSampleText: input.sampledFileContent ? "Sample not processed due to critical error." : undefined,
-        limitationsAndDisclaimer: `Critical error occurred. ${defaultDisclaimer}`,
-    };
-  }
+  return dataAnalysisReportFlow(input);
 }

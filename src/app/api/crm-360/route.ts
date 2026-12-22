@@ -1,6 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
 import { z } from 'zod';
 import { authorizedUserId } from '@/lib/auth/require-auth';
+import { optionalDate, optionalTimestamp } from '@/lib/api/fields';
 import { getCrmDb } from '@/lib/crm/db';
 import { normalizeCrmPhone } from '@/lib/crm-phone';
 import { computeClosedLoopMetrics, type CrmLeadRecord, type ClosedLoopEventRecord, type ClosedLoopJobRecord } from '@/lib/crm/intelligence';
@@ -32,7 +33,7 @@ export async function GET(req: NextRequest) {
       const [contact] = await q`select id from ats_crm_leads where owner_id=${owner} and id=${leadId} and archived_at is null`;
       if (!contact) return reply({ error: 'Contact not found' }, 404);
     }
-    const [accounts, opportunities, subscriptions, tasks, events, cases, leads, jobs] = await Promise.all([
+    const [accounts, opportunities, subscriptions, tasks, events, cases, leads, jobs, revenueEvents] = await Promise.all([
       leadId ? Promise.resolve([]) : q`select * from ats_crm_accounts where owner_id=${owner} order by updated_at desc limit 200`,
       leadId
         ? q`select * from ats_crm_opportunities where owner_id=${owner} and lead_id=${leadId} order by updated_at desc limit 100`
@@ -49,13 +50,15 @@ export async function GET(req: NextRequest) {
       leadId
         ? q`select * from ats_crm_cases where owner_id=${owner} and lead_id=${leadId} order by created_at desc limit 100`
         : q`select * from ats_crm_cases where owner_id=${owner} order by created_at desc limit 200`,
-      includeMetrics ? q`select id, name, phone, product, source, consent, stage, notes, archived_at, details from ats_crm_leads where owner_id=${owner} limit 500` : Promise.resolve([]),
-      includeMetrics ? q`select overall_score, analysis_json from ats_automation_jobs where owner_id=${owner} order by created_at desc limit 200` : Promise.resolve([]),
+      includeMetrics ? q`select id, name, phone, product, source, consent, stage, notes, archived_at, details from ats_crm_leads where owner_id=${owner}` : Promise.resolve([]),
+      includeMetrics ? q`select overall_score, jsonb_build_object('needsQaReview', analysis_json->'needsQaReview') as analysis_json from ats_automation_jobs where owner_id=${owner} and overall_score is not null` : Promise.resolve([]),
+      // Money totals read every order, not the 200 latest timeline events.
+      includeMetrics ? q`select lead_id, kind, detail from ats_crm_events where owner_id=${owner} and kind in ('order','renewal','refund')` : Promise.resolve([]),
     ]);
 
     const closedLoopMetrics = includeMetrics ? computeClosedLoopMetrics({
       leads: leads as CrmLeadRecord[],
-      events: events as ClosedLoopEventRecord[],
+      events: revenueEvents as ClosedLoopEventRecord[],
       jobs: jobs as ClosedLoopJobRecord[],
     }) : undefined;
 
@@ -88,7 +91,7 @@ const opportunityInput = z.object({
     .enum(['discovery', 'proposal', 'negotiation', 'closed-won', 'closed-lost'])
     .default('discovery'),
   isCrossSell: z.boolean().default(false),
-  expectedCloseDate: z.string().optional().nullable(),
+  expectedCloseDate: optionalDate,
 });
 
 const subscriptionInput = z.object({
@@ -99,8 +102,8 @@ const subscriptionInput = z.object({
   status: z.enum(['active', 'expiring', 'expired', 'cancelled']).default('active'),
   amount: z.number().min(0).max(100000000).default(0),
   currency: z.string().trim().max(10).default('INR'),
-  startedAt: z.string().optional().nullable(),
-  renewalDate: z.string().optional().nullable(),
+  startedAt: optionalDate,
+  renewalDate: optionalDate,
   externalSubscriptionId: z.string().trim().max(120).default(''),
 });
 
@@ -112,7 +115,7 @@ const taskInput = z.object({
   description: z.string().trim().max(1000).default(''),
   priority: z.enum(['high', 'medium', 'low']).default('medium'),
   assignedAgent: z.string().trim().max(120).default(''),
-  dueAt: z.string().optional().nullable(),
+  dueAt: optionalTimestamp,
 });
 
 const bulkLeadsInput = z.object({
@@ -162,7 +165,7 @@ const supportCaseInput = z.object({
   description: z.string().trim().max(2000).default(''),
   severity: z.enum(['low', 'medium', 'high', 'critical']).default('medium'),
   assignedAgent: z.string().trim().max(120).default(''),
-  slaDueAt: z.string().optional().nullable(),
+  slaDueAt: optionalTimestamp,
 });
 
 const postSchema = z.discriminatedUnion('kind', [
@@ -198,7 +201,7 @@ export async function POST(req: NextRequest) {
     if (d.kind === 'case') {
       const rows = await q`
         insert into ats_crm_cases (owner_id, lead_id, product, subject, description, severity, status, assigned_agent, sla_due_at)
-        select ${owner}, lead.id, lead.product, ${d.subject}, ${d.description}, ${d.severity}, 'open', ${d.assignedAgent}, ${d.slaDueAt || null}
+        select ${owner}, lead.id, lead.product, ${d.subject}, ${d.description}, ${d.severity}, 'open', ${d.assignedAgent}, ${d.slaDueAt}::timestamptz
         from ats_crm_leads lead
         where lead.owner_id=${owner} and lead.id=${d.leadId} and lead.archived_at is null and lead.product=${d.product}
         returning *
@@ -224,7 +227,7 @@ export async function POST(req: NextRequest) {
       const rows = await q`
         with new_opportunity as (
           insert into ats_crm_opportunities (owner_id, lead_id, account_id, product, title, deal_value, currency, probability, stage, is_cross_sell, expected_close_date)
-          select ${owner}, lead.id, ${d.accountId ?? null}, lead.product, ${d.title}, ${d.dealValue}, ${d.currency}, ${d.probability}, ${d.stage}, ${d.isCrossSell}, ${d.expectedCloseDate || null}
+          select ${owner}, lead.id, ${d.accountId ?? null}, lead.product, ${d.title}, ${d.dealValue}, ${d.currency}, ${d.probability}, ${d.stage}, ${d.isCrossSell}, ${d.expectedCloseDate}::date
           from ats_crm_leads lead
           where lead.owner_id=${owner} and lead.id=${d.leadId} and lead.product=${d.product} and lead.archived_at is null
             and (${d.accountId ?? null}::uuid is null or exists (
@@ -246,9 +249,11 @@ export async function POST(req: NextRequest) {
     if (d.kind === 'subscription') {
       const rows = await q`
         insert into ats_crm_subscriptions (owner_id, lead_id, product, plan_name, status, amount, currency, started_at, renewal_date, external_subscription_id)
-        values (${owner}, ${d.leadId}, ${d.product}, ${d.planName}, ${d.status}, ${d.amount}, ${d.currency}, ${d.startedAt || null}, ${d.renewalDate || null}, ${d.externalSubscriptionId})
+        select ${owner}, lead.id, ${d.product}, ${d.planName}, ${d.status}, ${d.amount}, ${d.currency}, ${d.startedAt}::date, ${d.renewalDate}::date, ${d.externalSubscriptionId}
+        from ats_crm_leads lead where lead.owner_id=${owner} and lead.id=${d.leadId} and lead.archived_at is null
         returning *
       `;
+      if (!rows.length) return reply({ error: 'Active contact not found' }, 404);
       await q`
         insert into ats_crm_events (owner_id, lead_id, kind, detail)
         values (${owner}, ${d.leadId}, 'subscription_recorded', ${JSON.stringify({ product: d.product, planName: d.planName, status: d.status })}::jsonb)
@@ -257,9 +262,13 @@ export async function POST(req: NextRequest) {
     }
 
     if (d.kind === 'task') {
+      if (d.leadId) {
+        const owned = await q`select id from ats_crm_leads where owner_id=${owner} and id=${d.leadId} and archived_at is null`;
+        if (!owned.length) return reply({ error: 'Active contact not found' }, 404);
+      }
       const rows = await q`
         insert into ats_crm_tasks (owner_id, lead_id, product, title, description, priority, assigned_agent, due_at, source)
-        values (${owner}, ${d.leadId ?? null}, ${d.product}, ${d.title}, ${d.description}, ${d.priority}, ${d.assignedAgent}, ${d.dueAt || null}, 'manual')
+        values (${owner}, ${d.leadId ?? null}, ${d.product}, ${d.title}, ${d.description}, ${d.priority}, ${d.assignedAgent}, ${d.dueAt}, 'manual')
         returning *
       `;
       if (d.leadId) {
@@ -341,42 +350,33 @@ export async function POST(req: NextRequest) {
     }
 
     // Bulk lead import with strict phone validation & deduplication
-    let inserted = 0;
-    let duplicates = 0;
     const errors: Array<{ row: number; name: string; phone: string; reason: string }> = [];
+    const valid: Array<Record<string, unknown>> = [];
 
-    for (let i = 0; i < d.rows.length; i++) {
-      const row = d.rows[i];
+    d.rows.forEach((row, i) => {
       const canonical = normalizeCrmPhone(row.phone);
-      if (!row.name || row.name.length < 2) {
+      if (row.name.length < 2) {
         errors.push({ row: i + 1, name: row.name, phone: row.phone, reason: 'Missing or invalid name' });
-        continue;
-      }
-      if (!canonical) {
+      } else if (!canonical) {
         errors.push({ row: i + 1, name: row.name, phone: row.phone, reason: 'Invalid phone number' });
-        continue;
-      }
-      const details = {
-        email: row.email,
-        city: row.city,
-        language: row.language,
-        cohort: row.cohort,
-        plan: row.plan,
-        company: row.company,
-        profession: row.profession,
-      };
-      const res = await q`
-        insert into ats_crm_leads (owner_id, name, phone, product, source, consent, stage, details)
-        values (${owner}, ${row.name}, ${canonical}, ${d.product}, ${row.source || 'CSV Import'}, ${row.consent}, 'new', ${JSON.stringify(details)}::jsonb)
-        on conflict (owner_id, phone, product) do nothing
-        returning id
-      `;
-      if (res.length) {
-        inserted++;
       } else {
-        duplicates++;
+        const { name, phone: _phone, source, consent, ...details } = row;
+        valid.push({ name, phone: canonical, source: source || 'CSV Import', consent, details });
       }
-    }
+    });
+
+    // One statement for the whole file: a query per row is 500 round trips.
+    const insertedRows = valid.length
+      ? await q`
+          insert into ats_crm_leads (owner_id, name, phone, product, source, consent, stage, details)
+          select ${owner}::uuid, r.name, r.phone, ${d.product}, r.source, r.consent, 'new', r.details
+          from jsonb_to_recordset(${JSON.stringify(valid)}::jsonb) as r(name text, phone text, source text, consent boolean, details jsonb)
+          on conflict (owner_id, phone, product) do nothing
+          returning id
+        `
+      : [];
+    const inserted = insertedRows.length;
+    const duplicates = valid.length - inserted;
 
     return reply({ inserted, duplicates, errors }, 201);
   } catch {
@@ -443,31 +443,37 @@ export async function PATCH(req: NextRequest) {
       return reply({ ok: true });
     }
     if (d.kind === 'task') {
-      await q`update ats_crm_tasks set status=${d.status}, updated_at=now() where owner_id=${owner} and id=${d.id}`;
+      const rows = await q`update ats_crm_tasks set status=${d.status}, updated_at=now() where owner_id=${owner} and id=${d.id} returning id`;
+      if (!rows.length) return reply({ error: 'Task not found' }, 404);
       return reply({ ok: true });
     }
     if (d.kind === 'opportunity') {
-      await q`
+      const rows = await q`
         update ats_crm_opportunities
         set stage=${d.stage}, probability=coalesce(${d.probability ?? null}, probability), updated_at=now()
         where owner_id=${owner} and id=${d.id}
+        returning id
       `;
+      if (!rows.length) return reply({ error: 'Opportunity not found' }, 404);
       return reply({ ok: true });
     }
     if (d.kind === 'assign_leads') {
-      for (const leadId of d.leadIds) {
-        await q`
+      // One statement: the event and the count cover only contacts that were changed.
+      const rows = await q`
+        with assigned as (
           update ats_crm_leads
-          set details = jsonb_set(coalesce(details, '{}'::jsonb), '{assignedAgent}', ${JSON.stringify(d.assignedAgent)}::jsonb, true),
+          set details = jsonb_set(coalesce(details, '{}'::jsonb), '{assignedAgent}', to_jsonb(${d.assignedAgent}::text), true),
               updated_at = now()
-          where owner_id=${owner} and id=${leadId}
-        `;
-        await q`
-          insert into ats_crm_events (owner_id, lead_id, kind, detail)
-          values (${owner}, ${leadId}, 'lead_reassigned', ${JSON.stringify({ assignedAgent: d.assignedAgent })}::jsonb)
-        `;
-      }
-      return reply({ ok: true, count: d.leadIds.length });
+          where owner_id=${owner}
+            and id in (select value::uuid from jsonb_array_elements_text(${JSON.stringify(d.leadIds)}::jsonb))
+          returning id
+        )
+        insert into ats_crm_events (owner_id, lead_id, kind, detail)
+        select ${owner}::uuid, id, 'lead_reassigned', jsonb_build_object('assignedAgent', ${d.assignedAgent}::text) from assigned
+        returning lead_id
+      `;
+      if (!rows.length) return reply({ error: 'None of these contacts were found' }, 404);
+      return reply({ ok: true, count: rows.length });
     }
     if (d.kind === 'update_lead_stage') {
       const rows = await q`
@@ -485,11 +491,13 @@ export async function PATCH(req: NextRequest) {
       `;
       return reply({ ok: true });
     }
-    await q`
+    const rows = await q`
       update ats_crm_leads
       set archived_at=${d.archived ? new Date().toISOString() : null}, updated_at=now()
       where owner_id=${owner} and id=${d.id}
+      returning id
     `;
+    if (!rows.length) return reply({ error: 'Contact not found' }, 404);
     return reply({ ok: true });
   } catch {
     return reply({ error: 'Update failed' }, 503);

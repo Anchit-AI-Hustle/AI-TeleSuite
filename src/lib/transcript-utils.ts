@@ -6,7 +6,7 @@ import type { TranscriptionOutput } from '@/types';
 
 /**
  * Converts TranscriptionOutput segments to formatted diarized transcript string
- * Format: [timestamp range]\nSpeakerProfile: text
+ * Format: [timestamp range]\nRole (name): text, which is what the transcript view and call scoring read.
  */
 export function formatTranscriptSegments(output: TranscriptionOutput): string {
   if (!output?.segments || output.segments.length === 0) {
@@ -21,11 +21,25 @@ export function formatTranscriptSegments(output: TranscriptionOutput): string {
       const timeRange = `[${startTime} - ${endTime}]`;
 
       // Format speaker line with profile
-      const speakerLine = `${segment.speakerProfile}: ${segment.text}`;
+      const speakerLine = `${speakerLabel(segment)}: ${segment.text}`;
 
       return `${timeRange}\n${speakerLine}`;
     })
     .join('\n\n');
+}
+
+const ROLE_LABEL = { AGENT: 'Agent', USER: 'User', SYSTEM: 'System' } as const;
+
+/** The role always comes first: `speakerProfile` is free text and may be only a name. */
+function speakerLabel(segment: TranscriptionOutput['segments'][number]): string {
+  const name = (segment.speakerProfile || '')
+    .replace(/^(agent|user|customer|system)\b/i, '')
+    .replace(/[()\n]+/g, ' ')
+    .replace(/^[\s:-]+/, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const role = ROLE_LABEL[segment.speaker];
+  return name ? `${role} (${name})` : role;
 }
 
 /**
@@ -59,7 +73,7 @@ export function extractPlainText(output: TranscriptionOutput, includeSpeakers = 
   return output.segments
     .map((segment) => {
       if (includeSpeakers) {
-        return `${segment.speakerProfile}: ${segment.text}`;
+        return `${speakerLabel(segment)}: ${segment.text}`;
       }
       return segment.text;
     })

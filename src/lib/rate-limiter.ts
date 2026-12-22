@@ -272,6 +272,12 @@ export const RATE_LIMITS = {
     maxRequests: parseInt(process.env.MAX_MODERATE_CALLS_PER_HOUR || '20', 10),
     windowMs: 60 * 60 * 1000,
   },
+  // One per spoken reply: matches the 120 turns an hour the voice agents allow,
+  // or a call would go silent partway through.
+  SPEECH: {
+    maxRequests: Math.max(parseInt(process.env.MAX_MODERATE_CALLS_PER_HOUR || '20', 10), 120),
+    windowMs: 60 * 60 * 1000,
+  },
   LIGHT: {
     maxRequests: parseInt(process.env.MAX_LIGHT_CALLS_PER_HOUR || '100', 10),
     windowMs: 60 * 60 * 1000,

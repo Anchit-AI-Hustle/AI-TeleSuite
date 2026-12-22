@@ -1,6 +1,8 @@
 
 "use client";
 
+import { responseError } from '@/lib/api/client-error';
+import { useHydrated } from '@/hooks/use-hydrated';
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { PageHeader } from '@/components/layout/page-header';
 import { Button } from '@/components/ui/button';
@@ -121,7 +123,7 @@ export default function VoiceSupportAgentPage() {
   const [currentRecordingDataUri, setCurrentRecordingDataUri] = useState<string | null>(null);
   const [isRecordingBuffering, setIsRecordingBuffering] = useState(false);
   const recordingAudioRef = useRef<HTMLAudioElement | null>(null);
-  const supportsMediaRecorder = typeof window !== 'undefined' && typeof MediaRecorder !== 'undefined';
+  const supportsMediaRecorder = useHydrated() && typeof MediaRecorder !== 'undefined';
 
   const audioPlayerRef = useRef<HTMLAudioElement | null>(null);
   const [audioPlayerVersion, setAudioPlayerVersion] = useState(0);
@@ -497,7 +499,7 @@ export default function VoiceSupportAgentPage() {
         body: JSON.stringify(flowInput),
       });
       if (!response.ok) {
-        throw new Error(`API request failed: ${response.statusText}`);
+        throw await responseError(response, 'Support agent failed');
       }
       const result = await response.json() as import('@/types').VoiceSupportAgentFlowOutput;
       if (!isCurrentCall()) return;
