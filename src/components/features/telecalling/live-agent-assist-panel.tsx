@@ -598,12 +598,12 @@ export function LiveAgentAssistPanel({
               Fetching product-grounded {callingMode} rebuttal…
             </div>
           ) : assistResult ? (
-            <div className="space-y-2">
+            <div className="space-y-3">
               {assistResult.rebuttalOptions.map((opt, idx) => (
-                <div key={idx} className="rounded-md border bg-muted/20 p-2.5 space-y-1.5">
+                <div key={idx} className="rounded-lg border bg-card p-3.5 space-y-2 shadow-sm">
                   <div className="flex items-center justify-between">
                     <span className="text-[10px] font-semibold uppercase text-primary">
-                      Speak Option {idx + 1}
+                      {idx === 0 ? "Recommended response" : "Alternative response"}
                     </span>
                     <Button
                       type="button"
@@ -618,12 +618,12 @@ export function LiveAgentAssistPanel({
                       <Copy className="h-3 w-3 mr-1" /> Copy
                     </Button>
                   </div>
-                  <p className="text-xs leading-relaxed">{opt}</p>
+                  <p className="text-sm leading-6 text-foreground">{opt}</p>
                 </div>
               ))}
-              <div className="rounded-md border border-primary/30 bg-primary/5 p-2.5">
-                <p className="text-[10px] font-semibold uppercase text-primary">Next Best Question</p>
-                <p className="text-xs mt-0.5">{assistResult.nextBestQuestion}</p>
+              <div className="rounded-lg border border-primary/30 bg-primary/5 p-3.5 space-y-1">
+                <p className="text-xs font-semibold uppercase tracking-wide text-primary">Suggested next question</p>
+                <p className="text-sm leading-6 text-foreground">{assistResult.nextBestQuestion}</p>
               </div>
             </div>
           ) : (

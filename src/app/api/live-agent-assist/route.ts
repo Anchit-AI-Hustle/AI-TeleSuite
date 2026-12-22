@@ -166,11 +166,11 @@ Live Call Transcript:
 ${d.transcript || d.latestCustomerUtterance || 'Short call with no transcript captured.'}
 
 Return JSON with:
-- summary: crisp 2-4 sentence CRM note capturing customer need, objections, and agreed outcome.
-- suggestedDisposition: choose the single best match from ['Sale Completed','Interested','Callback Requested','Follow-up Required','Wants More Information','Price Too High','Already Subscribed','Not Interested','Busy','No Answer','DNC - Do Not Call'].
-- extractedObjections: list of customer objections raised (empty if none).
-- nextAction: exact concrete next step for the agent.
-- followUpMessage: short, polite, consented WhatsApp/Email recap in ${d.language} using only verified benefits/links.`,
+- summary: a factual, concise 2-4 sentence CRM note: customer goal, material questions/objections, what the agent actually explained, and the outcome. Never invent agreement, purchase intent or a commitment.
+- suggestedDisposition: choose the single best match from ['Sale Completed','Interested','Callback Requested','Follow-up Required','Wants More Information','Price Too High','Already Subscribed','Not Interested','Busy','No Answer','DNC - Do Not Call']. Select DNC only when the customer explicitly requests no further contact.
+- extractedObjections: distinct objections actually expressed by the customer; empty when none were expressed.
+- nextAction: one specific, owner-actionable next step consistent with what the customer agreed to. For DNC, suppress future outreach immediately.
+- followUpMessage: a polished, concise, respectful WhatsApp/Email recap in ${d.language}. Send only when the customer has consented to that channel. Use only verified benefits, current approved offers and official links; never imply a purchase or appointment that was not agreed.`,
         output: { format: 'json', schema: wrapUpOutputSchema },
       });
       const wrapUp = wrapUpOutputSchema.parse(result.output);
@@ -226,12 +226,12 @@ ${d.transcript || '(Call just started)'}
 Latest Customer Statement / Objection:
 "${d.latestCustomerUtterance || 'Customer is listening; suggest strong value continuation.'}"
 
-Return JSON with:
-- detectedIntent: short label of what the customer just expressed (e.g. "Price Objection", "B2B Bulk Inquiry", "Wants WhatsApp Info").
-- rebuttalOptions: 2 concise, empathetic, natural human-sounding responses (each under 45 words) the agent can speak RIGHT NOW. Grounded strictly in verified product facts & eligible ${d.callingMode} offers above.
-- nextBestQuestion: 1 short open-ended question to keep the conversation moving forward.
-- recommendedOfferCode: exact code of the best matching offer from the Verified Active Offers list above, or "" if none applies.
-- complianceNotes: any immediate guardrail reminders (e.g. DNC, no guaranteed returns, verify live price slab).`,
+Return valid JSON with these fields:
+- detectedIntent: a precise, customer-friendly label for the latest customer intent or objection.
+- rebuttalOptions: exactly 2 distinct, ready-to-say responses, each under 45 words. Option 1 should directly answer the customer's latest statement. Option 2 should offer a genuinely different helpful angle or next step. Each response must acknowledge the customer's point before responding, sound like a polished and empathetic human professional, use natural ${d.language} suitable for a live phone conversation, and be easy to say in one breath. Avoid robotic openings, filler, pressure, exaggerated claims, repeated wording, jargon and unsupported promises. Use Romanized Hindi/Hinglish when requested. Ground every product, benefit, price and offer statement strictly in verified product facts and eligible ${d.callingMode} offers above. If evidence is missing, say so plainly rather than improvising.
+- nextBestQuestion: one concise, open-ended question that logically follows the response and advances discovery without pressuring the customer. Do not ask for information already provided in the transcript.
+- recommendedOfferCode: exact code of the single best matching eligible offer from the Verified Active Offers list above, or an empty string when no offer clearly fits. Never recommend a blocked, expired, ineligible or unverified offer.
+- complianceNotes: only immediate, actionable guardrails. Include DNC/consent requirements when applicable; do not add generic boilerplate.`,
       output: { format: 'json', schema: rebuttalOutputSchema },
     });
     const assist = rebuttalOutputSchema.parse(result.output);
