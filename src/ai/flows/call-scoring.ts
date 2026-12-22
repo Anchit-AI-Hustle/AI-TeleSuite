@@ -4,6 +4,7 @@
  */
 
 import { ai } from '@/ai/genkit';
+import { withComputedScore } from '@/lib/call-score';
 import { formatTranscriptSegments } from '@/lib/transcript-utils';
 import { z } from 'zod';
 import type { ScoreCallInput, ScoreCallOutput, TranscriptionInput } from '@/types';
@@ -29,6 +30,7 @@ const ImprovementSituationSchema = z.object({
 const DeepAnalysisOutputSchema = ScoreCallOutputSchema.omit({
   transcript: true,
   transcriptAccuracy: true,
+  timestamp: true,
 }).extend({
   improvementSituations: z.array(ImprovementSituationSchema).optional().describe("An array of specific situations where the agent could have responded better."),
 });
@@ -38,6 +40,7 @@ type DeepAnalysisOutput = z.infer<typeof DeepAnalysisOutputSchema>;
 const TextOnlyFallbackOutputSchema = ScoreCallOutputSchema.omit({
   transcript: true,
   transcriptAccuracy: true,
+  timestamp: true,
   improvementSituations: true,
 });
 type TextOnlyFallbackOutput = z.infer<typeof TextOnlyFallbackOutputSchema>;
@@ -383,7 +386,7 @@ const scoreCallFlow = ai.defineFlow(
           // Success with deep analysis - ensure transcript is passed through.
           console.log(`[Attempt ${attempt}] Successfully generated deep analysis.`);
           return {
-            ...output,
+            ...withComputedScore(output),
             transcript: input.transcriptOverride!,
             transcriptAccuracy: "Not measured", // Not assessed here
           };
@@ -424,7 +427,7 @@ const scoreCallFlow = ai.defineFlow(
 
               console.log(`[Attempt ${attempt}] Successfully generated deep analysis with fallback audio model.`);
               return {
-                ...output,
+                ...withComputedScore(output),
                 transcript: input.transcriptOverride!,
                 transcriptAccuracy: "Not measured",
               };
@@ -460,7 +463,7 @@ const scoreCallFlow = ai.defineFlow(
                 console.log(`[Attempt ${attempt}] Successfully generated analysis with text-only fallback.`);
                 // Ensure transcript is passed through on fallback as well.
                 return {
-                  ...fallbackOutput,
+                  ...withComputedScore(fallbackOutput),
                   improvementSituations: [],
                   summary: fallbackSummary,
                   transcript: input.transcriptOverride!,

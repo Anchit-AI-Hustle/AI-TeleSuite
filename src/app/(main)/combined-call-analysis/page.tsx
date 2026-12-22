@@ -149,7 +149,7 @@ export default function CombinedCallAnalysisPage() {
 
       const normalizedScoreOutput: ScoreCallOutput = {
         ...rawScoreOutput,
-        timestamp: rawScoreOutput.timestamp ?? activity.timestamp,
+        timestamp: activity.timestamp, // not the model's: it does not know the date
       };
 
       const stagedItem: StagedItem = {
