@@ -5,13 +5,17 @@ import type { ActivityLogEntry } from '@/types';
 import { guardedFetch } from '@/lib/client-rate-limit';
 import { useUserProfile } from './useUserProfile';
 import { isDemoVisitor, storageKeyFor } from '@/lib/demo';
+import { reloadIfNotOurs } from '@/lib/storage-owner';
+import { mergeServerRecords } from '@/lib/server-merge';
 import { toast } from './use-toast';
-import { useCallback, useEffect, useRef, useState, createContext, useContext, ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, createContext, useContext, ReactNode } from 'react';
 
 const ACTIVITY_LOG_KEY = 'aiTeleSuiteActivityLog';
 // The demo keeps its own copy of the log, filled with sample calls by demo-seed.js.
 const activityLogKey = () => storageKeyFor(ACTIVITY_LOG_KEY, document.cookie);
 export const MAX_ACTIVITIES_TO_STORE = 50;
+const SERVER_LIST_LIMIT = 100; // what GET /api/activity-log returns at most
+const SERVER_BATCH_LIMIT = 50; // what POST accepts at once
 const MODULES_WITH_FULL_DETAILS = new Set([
     'AI Voice Sales Agent',
     'Browser Voice Agent',
@@ -52,6 +56,12 @@ const stripLargePayloads = (details: ActivityLogEntry['details']): ActivityLogEn
 const sanitizeDetailsForModule = (module: string, details: ActivityLogEntry['details']) =>
     MODULES_WITH_FULL_DETAILS.has(module) ? details : stripLargePayloads(details);
 
+const NOT_SAVED = {
+  variant: 'destructive' as const,
+  title: 'Not saved to your account',
+  description: 'The server could not be reached. This is still in this browser, but other devices will not show it.',
+};
+
 interface ActivityLogContextType {
   activities: ActivityLogEntry[];
   logActivity: (activityPayload: Omit<ActivityLogEntry, 'id' | 'timestamp' | 'agentName'>) => string;
@@ -87,7 +97,7 @@ export const ActivityLogProvider = ({ children }: { children: ReactNode }) => {
     }, []);
 
     useEffect(() => {
-      if (!localStorageHydrated) return;
+      if (!localStorageHydrated || reloadIfNotOurs()) return;
       const compact = activities.map((entry) => {
         if (typeof entry.details !== 'object' || entry.details === null) return entry;
         const details = { ...(entry.details as Record<string, unknown>) };
@@ -102,10 +112,15 @@ export const ActivityLogProvider = ({ children }: { children: ReactNode }) => {
       }
     }, [activities, localStorageHydrated]);
     const writes = useRef(new Map<string,Promise<void>>());
+    const markSynced = useCallback((ids: string[]) => {
+      const saved = new Set(ids);
+      setActivities((prev) => prev.map((a) => (saved.has(a.id) && !a.synced ? { ...a, synced: true } : a)));
+    }, []);
     const recordingFingerprints = useRef(new Map<string,string>());
     const persist = useCallback((entry:ActivityLogEntry) => {
       const previous=writes.current.get(entry.id)||Promise.resolve();
       const next=previous.catch(()=>{}).then(async()=>{
+        if (reloadIfNotOurs()) return;
         const details: Record<string, unknown> = entry.details && typeof entry.details === 'object'
           ? { ...(entry.details as Record<string, unknown>) }
           : {};
@@ -122,25 +137,26 @@ export const ActivityLogProvider = ({ children }: { children: ReactNode }) => {
         const response=await fetch('/api/activity-log',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({entries:[payloadEntry]})});
         if(!response.ok)throw Error('Activity persistence failed (HTTP '+response.status+')');
         if (uploadAudio) recordingFingerprints.current.set(entry.id, fingerprint);
+        markSynced([entry.id]);
       });
       writes.current.set(entry.id,next);
-      void next.catch(()=>{window.dispatchEvent(new CustomEvent('ats-activity-save-error',{detail:{id:entry.id}}));}).finally(()=>{if(writes.current.get(entry.id)===next)writes.current.delete(entry.id)});
+      void next.catch(()=>{if(!isDemoVisitor())toast(NOT_SAVED);}).finally(()=>{if(writes.current.get(entry.id)===next)writes.current.delete(entry.id)});
       return next;
-    },[]);
+    },[markSynced]);
 
     // Hydrate enterprise audit trail after the compact local cache has loaded.
     useEffect(() => {
         if (!localStorageHydrated) return;
         let active = true;
+        const known = new Set(activitiesRef.current.filter((a) => a.synced).map((a) => a.id));
         guardedFetch('/api/activity-log', { cache: 'no-store' })
             .then(async (res) => (res.ok ? (res.json() as Promise<{ activities?: ActivityLogEntry[] }>) : null))
             .then((data) => {
-                if (!active || !data?.activities || data.activities.length === 0) return;
+                if (!active || !data?.activities) return;
+                const listed = data.activities;
+                const oldest = listed.length < SERVER_LIST_LIMIT ? '' : listed[listed.length - 1].timestamp;
                 setActivities((prev) => {
-                    const map = new Map<string, ActivityLogEntry>();
-                    for (const item of prev || []) map.set(item.id, item);
-                    for (const item of data.activities!) map.set(item.id, item);
-                    return Array.from(map.values())
+                    return mergeServerRecords(prev, listed, known, (item) => item.timestamp > oldest)
                         .sort((a, b) => new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime())
                         .slice(0, MAX_ACTIVITIES_TO_STORE);
                 });
@@ -174,12 +190,9 @@ export const ActivityLogProvider = ({ children }: { children: ReactNode }) => {
             return;
         }
         const newActivities: ActivityLogEntry[] = activityPayloads.map(payload => {
-            const detailFileName = typeof payload.details === 'object' && payload.details !== null && 'fileName' in payload.details && typeof (payload.details as { fileName?: unknown }).fileName === 'string'
-                ? (payload.details as { fileName: string }).fileName
-                : undefined;
             return {
                 ...payload,
-                id: Date.now().toString() + Math.random().toString(36).substring(2,9) + (detailFileName || payload.module),
+                id: Date.now().toString() + Math.random().toString(36).substring(2,9),
                 timestamp: new Date().toISOString(),
                 agentName: currentProfile,
                 details: sanitizeDetailsForModule(payload.module, payload.details),
@@ -188,15 +201,29 @@ export const ActivityLogProvider = ({ children }: { children: ReactNode }) => {
 
         setActivities(prevActivities => {
             const currentItems = prevActivities || [];
-            const updatedActivities = [...newActivities.reverse(), ...currentItems];
+            const updatedActivities = [...[...newActivities].reverse(), ...currentItems];
             return updatedActivities.slice(0, MAX_ACTIVITIES_TO_STORE);
         });
-        void fetch('/api/activity-log', {
-            method: 'POST',
-            headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ entries: newActivities }),
-        }).catch(() => undefined);
-    }, [setActivities, currentProfile]);
+        if (isDemoVisitor()) return;
+        for (let i = 0; i < newActivities.length; i += SERVER_BATCH_LIMIT) {
+            const entries = newActivities.slice(i, i + SERVER_BATCH_LIMIT);
+            const write = (async () => {
+                if (reloadIfNotOurs()) return;
+                const res = await fetch('/api/activity-log', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ entries }),
+                });
+                if (!res.ok) throw new Error(`HTTP ${res.status}`);
+                markSynced(entries.map((e) => e.id));
+            })();
+            // Tracked, so that deleting or updating one of these waits for it.
+            for (const e of entries) writes.current.set(e.id, write);
+            write.catch(() => toast(NOT_SAVED)).finally(() => {
+                for (const e of entries) if (writes.current.get(e.id) === write) writes.current.delete(e.id);
+            });
+        }
+    }, [setActivities, currentProfile, markSynced]);
     
     const updateActivity = useCallback(async (activityId: string, updatedDetails: Partial<ActivityLogEntry['details']>): Promise<boolean> => {
         const original=(activitiesRef.current||[]).find(a=>a.id===activityId);
@@ -216,7 +243,7 @@ export const ActivityLogProvider = ({ children }: { children: ReactNode }) => {
 
     const deleteActivities = useCallback((activityIds: string[]) => {
       setActivities(prev => (prev || []).filter(activity => !activityIds.includes(activity.id)));
-      if (isDemoVisitor()) return;
+      if (isDemoVisitor() || reloadIfNotOurs()) return;
       // Without this the server's copy brings them back on the next load.
       void (async () => {
         await Promise.allSettled(activityIds.map((id) => writes.current.get(id)));
@@ -236,7 +263,11 @@ export const ActivityLogProvider = ({ children }: { children: ReactNode }) => {
     }, [setActivities]);
 
 
-    const value = { activities: activities || [], logActivity, logBatchActivities, updateActivity, deleteActivities, setActivities };
+    // Older versions saved a second copy of every scored call as a voice call,
+    // so averages counted it twice. The scoring report itself is the record.
+    const visible = useMemo(() => activities.filter((a) =>
+      !(a.details as { backfilledFromActivityId?: string } | null | undefined)?.backfilledFromActivityId), [activities]);
+    const value = { activities: visible, logActivity, logBatchActivities, updateActivity, deleteActivities, setActivities };
     
     return <ActivityLogContext.Provider value={value}>{children}</ActivityLogContext.Provider>;
 };

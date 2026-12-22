@@ -3,7 +3,7 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
 import type { UserProfile } from '@/types';
 import { isDemoVisitor } from '@/lib/demo';
-import { claimStorage } from '@/lib/storage-owner';
+import { claimStorage, reloadIfNotOurs } from '@/lib/storage-owner';
 
 interface UserProfileContextType {
   /** The signed-in person's name, used to label the work they do. */
@@ -14,6 +14,13 @@ const UserProfileContext = createContext<UserProfileContextType | undefined>(und
 
 export const UserProfileProvider = ({ children }: { children: ReactNode }) => {
   const [currentProfile, setCurrentProfile] = useState<UserProfile>('You');
+
+  // Another tab signed a different person in: stop showing this one's data.
+  useEffect(() => {
+    const onStorage = () => { reloadIfNotOurs(); };
+    window.addEventListener('storage', onStorage);
+    return () => window.removeEventListener('storage', onStorage);
+  }, []);
 
   useEffect(() => {
     if (isDemoVisitor()) {

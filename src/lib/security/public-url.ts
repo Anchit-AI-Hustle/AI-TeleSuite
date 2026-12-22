@@ -5,6 +5,8 @@
  * address must be refused before the request is made, and again for every
  * redirect: a public URL may answer with a redirect to a private one.
  */
+import { UserFacingError } from '../api/ai-error.ts';
+
 const MAX_REDIRECTS = 5;
 
 /** URL.hostname keeps the brackets on IPv6 literals, so "[::1]" never equals "::1". */
@@ -56,7 +58,7 @@ export async function fetchPublicUrl(
   let headers = init.headers;
   for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
     if (!isSafePublicHttpsUrl(current)) {
-      throw new Error('The address must be a public https:// link.');
+      throw new UserFacingError('The address must be a public https:// link.');
     }
     const response = await fetchImpl(current, { ...init, headers, redirect: 'manual' });
     if (![301, 302, 303, 307, 308].includes(response.status)) return response;
@@ -67,5 +69,5 @@ export async function fetchPublicUrl(
     if (next.origin !== new URL(current).origin) headers = undefined;
     current = next.toString();
   }
-  throw new Error('The address redirected too many times.');
+  throw new UserFacingError('The address redirected too many times.');
 }

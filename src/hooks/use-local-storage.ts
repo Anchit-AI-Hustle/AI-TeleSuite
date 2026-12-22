@@ -2,6 +2,7 @@
 
 import { useState, useEffect, useCallback, type Dispatch, type SetStateAction, useRef } from 'react';
 import { storageKeyFor } from '@/lib/demo';
+import { reloadIfNotOurs } from '../lib/storage-owner.ts';
 
 type SetValue<T> = Dispatch<SetStateAction<T>>;
 
@@ -80,6 +81,7 @@ export function useLocalStorage<T>(logicalKey: string, initialValueProp: T | (()
             window.location.reload();
             return;
         }
+        if (typeof window !== 'undefined' && reloadIfNotOurs()) return;
         try {
             const current = latestValue.current;
             const valueToStore = value instanceof Function ? value(current) : value;

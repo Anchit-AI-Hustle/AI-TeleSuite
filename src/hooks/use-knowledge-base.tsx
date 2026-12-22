@@ -3,9 +3,11 @@
 import type { KnowledgeFile, CustomerCohort } from '@/types';
 import { guardedFetch } from '@/lib/client-rate-limit';
 import { useLocalStorage } from './use-local-storage';
-import { useCallback, useEffect, useMemo, useState, createContext, useContext, ReactNode } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, createContext, useContext, ReactNode } from 'react';
 import { isDemoVisitor } from '@/lib/demo';
 import { responseError } from '@/lib/api/client-error';
+import { reloadIfNotOurs } from '@/lib/storage-owner';
+import { mergeServerRecords } from '@/lib/server-merge';
 import { toast } from './use-toast';
 import { LIVE_KB_PREFIX } from '@/lib/product-sources';
 import { fileToDataUrl } from '@/lib/file-utils';
@@ -18,14 +20,14 @@ const isBuiltIn = (id: string) => BUILT_IN_IDS.has(id) || id.startsWith(LIVE_KB_
 
 // The server's copy is what comes back on the next load, so a change that did
 // not reach it has to be said out loud.
-function syncToServer(method: 'POST' | 'DELETE', body: unknown) {
-  if (isDemoVisitor()) return;
+function syncToServer(method: 'POST' | 'DELETE', body: unknown, onSaved?: () => void) {
+  if (isDemoVisitor() || reloadIfNotOurs()) return;
   void fetch('/api/knowledge-base', {
     method,
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(body),
   })
-    .then(async (res) => { if (!res.ok) throw await responseError(res, 'The server refused it'); })
+    .then(async (res) => { if (!res.ok) throw await responseError(res, 'The server refused it'); onSaved?.(); })
     .catch((err) => toast({
       variant: 'destructive',
       title: method === 'POST' ? 'Not saved to your account' : 'Not deleted from your account',
@@ -89,15 +91,25 @@ export const KnowledgeBaseProvider = ({ children }: { children: ReactNode }) => 
   const [isKbLoaded, setIsKbLoaded] = useState(false);
   const [liveFiles, setLiveFiles] = useState<KnowledgeFile[]>([]);
 
+  const markSynced = useCallback((ids: string[]) => {
+    const saved = new Set(ids);
+    setFiles((prev) => (prev || []).map((f) => (saved.has(f.id) ? { ...f, synced: true } : f)));
+  }, [setFiles]);
+  const filesRef = useRef(files);
+  filesRef.current = files;
+
   // Hydrate from Postgres /api/knowledge-base when authenticated and merge all default product KBs
   useEffect(() => {
     let active = true;
+    const known = new Set((filesRef.current || []).filter((f) => f.synced).map((f) => f.id));
     guardedFetch('/api/knowledge-base', { cache: 'no-store' })
       .then(async (res) => (res.ok ? (res.json() as Promise<{ files?: KnowledgeFile[] }>) : null))
       .then((data) => {
         if (!active) return;
         const dbFiles = data?.files || [];
-        setFiles((prev) => mergeWithDefaultKnowledgeBase([...(prev || []), ...dbFiles]));
+        setFiles((prev) => mergeWithDefaultKnowledgeBase(
+          data?.files ? mergeServerRecords(prev || [], dbFiles, known) : prev
+        ));
 
         // Ensure missing default product KBs/training materials are persisted to Postgres
         const existingIds = new Set(dbFiles.map((f) => f.id));
@@ -197,11 +209,11 @@ export const KnowledgeBaseProvider = ({ children }: { children: ReactNode }) => 
           (a, b) => new Date(b.uploadDate).getTime() - new Date(a.uploadDate).getTime()
         );
       });
-      syncToServer('POST', { entries: [{ ...newEntry, dataUri: undefined }] });
+      syncToServer('POST', { entries: [{ ...newEntry, dataUri: undefined }] }, () => markSynced([newEntry.id]));
 
       return newEntry;
     },
-    [setFiles]
+    [setFiles, markSynced]
   );
 
   const addFilesBatch = useCallback(
@@ -239,11 +251,11 @@ export const KnowledgeBaseProvider = ({ children }: { children: ReactNode }) => 
           (a, b) => new Date(b.uploadDate).getTime() - new Date(a.uploadDate).getTime()
         );
       });
-      syncToServer('POST', { entries: newEntriesForStorage });
+      syncToServer('POST', { entries: newEntriesForStorage }, () => markSynced(newEntriesForStorage.map((e) => e.id)));
 
       return newEntriesWithDataUri;
     },
-    [setFiles]
+    [setFiles, markSynced]
   );
 
   const deleteFile = useCallback(

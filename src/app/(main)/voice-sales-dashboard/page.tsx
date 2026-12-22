@@ -71,7 +71,7 @@ const prepareKnowledgeBaseContext = (
 };
 
 export default function VoiceSalesDashboardPage() {
-  const { activities, updateActivity, logBatchActivities } = useActivityLogger();
+  const { activities, updateActivity } = useActivityLogger();
   const { files: knowledgeBaseFiles } = useKnowledgeBase();
   const [isClient, setIsClient] = useState(false);
   const { toast } = useToast();
@@ -202,40 +202,6 @@ export default function VoiceSalesDashboardPage() {
     };
   }, []);
 
-  useEffect(() => {
-    if (!activities || activities.length === 0) return;
-
-    const existingBackfills = new Set(
-      activities
-        .filter(
-          (activity) =>
-            (activity.module === VOICE_SALES_MODULE || activity.module === 'Browser Voice Agent') &&
-            activity.details &&
-            typeof activity.details === 'object' &&
-            (activity.details as VoiceSalesAgentActivityDetails).backfilledFromActivityId
-        )
-        .map((activity) => (activity.details as VoiceSalesAgentActivityDetails).backfilledFromActivityId!)
-        .filter(Boolean)
-    );
-
-    const payloads = activities
-      .filter((activity) => activity.module === CALL_SCORING_MODULE && !existingBackfills.has(activity.id))
-      .map((activity): Omit<ActivityLogEntry, 'id' | 'timestamp' | 'agentName'> | null => {
-        const converted = convertCallScoringToVoiceActivity(activity);
-        if (!converted) return null;
-        return {
-          module: VOICE_SALES_MODULE,
-          product: converted.product,
-          details: converted.details,
-        };
-      })
-      .filter((item): item is Omit<ActivityLogEntry, 'id' | 'timestamp' | 'agentName'> => Boolean(item));
-
-    if (payloads.length > 0) {
-      logBatchActivities(payloads);
-    }
-  }, [activities, convertCallScoringToVoiceActivity, logBatchActivities]);
-
   const salesCallHistory: HistoricalSalesCallItem[] = useMemo(() => {
     if (!isClient) return [];
 
@@ -244,15 +210,8 @@ export default function VoiceSalesDashboardPage() {
       .map(convertVoiceActivity)
       .filter((item): item is HistoricalSalesCallItem => Boolean(item));
 
-    const alreadyBackfilledIds = new Set(
-      voiceAgentEntries
-        .map((item) => item.details.backfilledFromActivityId)
-        .filter((id): id is string => Boolean(id))
-    );
-
     const callScoringBackfill = (activities || [])
       .filter(activity => activity.module === CALL_SCORING_MODULE)
-      .filter(activity => !alreadyBackfilledIds.has(activity.id))
       .map(convertCallScoringToVoiceActivity)
       .filter((item): item is HistoricalSalesCallItem => Boolean(item));
 

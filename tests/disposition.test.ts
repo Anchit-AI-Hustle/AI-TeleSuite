@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { isDoNotCall, resolveCallStatus, resolveDisposition } from '../src/lib/compliance/disposition.ts';
 
 test('every spelling of do-not-call suppresses, and lookalikes do not', () => {
-  for (const d of ['DNC', 'DNC - Do Not Call', 'do_not_call', 'Do-Not-Contact', 'customer asked: do not call']) assert.ok(isDoNotCall(d), d);
+  for (const d of ['DNC', 'DNC - Do Not Call', 'do_not_call', 'DNC_REQUESTED', 'dnc_list', 'DNCL', 'Do-Not-Contact', 'customer asked: do not call']) assert.ok(isDoNotCall(d), d);
   for (const d of ['Interested', 'Callback Requested', 'Do call again', '']) assert.ok(!isDoNotCall(d), d);
 });
 
