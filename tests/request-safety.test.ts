@@ -14,9 +14,10 @@ test('private, loopback and credentialed addresses are refused in every spelling
     'https://0x7f.1/a', 'https://[::1]/a', 'https://[::ffff:127.0.0.1]/a', 'https://[fd00::1]/a',
     'https://[fe80::1]/a', 'https://10.1.2.3/a', 'https://172.20.0.1/a', 'https://192.168.1.1/a',
     'https://169.254.169.254/latest/meta-data', 'https://100.64.0.1/a', 'https://db.internal/a',
+    'https://192.0.0.192/a', 'https://198.18.0.1/a', 'https://[2002:7f00:1::]/a', 'https://[2001:0:7f00:1::]/a',
     'https://localhost./a', 'https://intranet/a', 'https://user:pw@example.com/a', 'nonsense', '',
   ]) assert.equal(isSafePublicHttpsUrl(url), false, url);
-  for (const url of ['https://example.com/a.mp3', 'https://8.8.8.8/a', 'https://[2606:4700::1111]/a', 'https://172.15.0.1/a'])
+  for (const url of ['https://example.com/a.mp3', 'https://8.8.8.8/a', 'https://[2606:4700::1111]/a', 'https://[2001:4860:4860::8888]/a', 'https://172.15.0.1/a'])
     assert.equal(isSafePublicHttpsUrl(url), true, url);
 });
 
