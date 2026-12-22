@@ -2,6 +2,7 @@
  * Utilities for preparing large audio/video-container files (including .mp4)
  * for Gemini multimodal prompts. Large inputs are uploaded via Gemini Files API.
  */
+import { UserFacingError } from '../../lib/api/ai-error.ts';
 import { fetchPublicUrl } from '../../lib/security/public-url.ts';
 
 // Gemini caps the whole request at 20 MB and inline audio travels as base64,
@@ -286,10 +287,10 @@ async function downloadRecording(url: string): Promise<{ buffer: Buffer; mimeTyp
     signal: AbortSignal.timeout(REMOTE_MEDIA_TIMEOUT_MS),
   });
   if (!response.ok) {
-    throw new Error(`The recording link could not be opened (HTTP ${response.status}).`);
+    throw new UserFacingError(`The recording link could not be opened (HTTP ${response.status}).`);
   }
   const tooLarge = () =>
-    new Error(`The recording is larger than ${REMOTE_MEDIA_SIZE_LIMIT_BYTES / 1024 / 1024} MB.`);
+    new UserFacingError(`The recording is larger than ${REMOTE_MEDIA_SIZE_LIMIT_BYTES / 1024 / 1024} MB.`);
   if (Number(response.headers.get("content-length") || 0) > REMOTE_MEDIA_SIZE_LIMIT_BYTES) {
     await response.body?.cancel();
     throw tooLarge();
@@ -309,7 +310,7 @@ async function downloadRecording(url: string): Promise<{ buffer: Buffer; mimeTyp
     chunks.push(value);
   }
   const buffer = Buffer.concat(chunks);
-  if (!size) throw new Error("The recording link returned an empty file.");
+  if (!size) throw new UserFacingError("The recording link returned an empty file.");
 
   const declared = normalizeAudioMimeType(
     response.headers.get("content-type") || "",
@@ -317,7 +318,7 @@ async function downloadRecording(url: string): Promise<{ buffer: Buffer; mimeTyp
   );
   const mimeType = SUPPORTED_MIME_SET.has(declared) ? declared : sniffAudioMimeType(buffer);
   if (!mimeType) {
-    throw new Error("The recording link did not return an audio file. Check that it is a direct, public download link.");
+    throw new UserFacingError("The recording link did not return an audio file. Check that it is a direct, public download link.");
   }
   return { buffer, mimeType };
 }

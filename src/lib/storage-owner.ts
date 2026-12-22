@@ -8,6 +8,33 @@ import { DEMO_PREFIX } from './demo.ts';
 const OWNER_KEY = 'aiTeleSuiteStorageOwner';
 const ACCOUNT_PREFIX = 'account:';
 
+// The account this page was loaded for. Another tab can sign someone else in
+// while this one still holds the first person's data in memory.
+let pageOwner: string | null = null;
+
+export function startPage(store: Pick<Storage, 'getItem'>): void {
+  pageOwner = store.getItem(OWNER_KEY);
+}
+
+if (typeof window !== 'undefined') {
+  try { startPage(window.localStorage); } catch { /* storage blocked: nothing is cached either */ }
+}
+
+export function pageStillOwns(store: Pick<Storage, 'getItem'>): boolean {
+  return store.getItem(OWNER_KEY) === pageOwner;
+}
+
+/** True, and the page reloads, when what it holds in memory is no longer the signed-in person's. */
+export function reloadIfNotOurs(): boolean {
+  try {
+    if (pageStillOwns(window.localStorage)) return false;
+  } catch {
+    return false;
+  }
+  window.location.reload();
+  return true;
+}
+
 type Store = Pick<Storage, 'length' | 'key' | 'getItem' | 'setItem' | 'removeItem'>;
 
 /**
@@ -33,5 +60,6 @@ export function claimStorage(store: Store, userId: string): boolean {
     for (const key of keys) if (key.startsWith(mine)) move(key, key.slice(mine.length));
   }
   store.setItem(OWNER_KEY, userId);
+  if (!owner) pageOwner = userId;
   return Boolean(owner);
 }

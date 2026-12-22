@@ -16,6 +16,8 @@ import type { Json } from '@/types/common';
 
 export interface KnowledgeFile {
   id: string;
+  /** Saved to the account, so its absence there later means it was deleted. */
+  synced?: boolean;
   name: string;
   type: string;
   size: number;
@@ -96,6 +98,8 @@ export type ETPlanConfiguration = (typeof ET_PLAN_CONFIGURATIONS)[number];
 
 export interface ActivityLogEntry {
   id: string;
+  /** Saved to the account, so its absence there later means it was deleted. */
+  synced?: boolean;
   timestamp: string;
   module: string;
   product?: string;

@@ -9,9 +9,6 @@ window.__ATS_DEMO_ACTIVITIES__ = function () { return [{"id": "demo-01", "timest
     var PREFIX = 'demo:', KEY = PREFIX + 'aiTeleSuiteActivityLog';
     var demo = /(?:^|;\s*)ats_demo=1(?:;|$)/.test(document.cookie);
     if (demo) {
-      if (!localStorage.getItem(KEY) || localStorage.getItem(KEY) === '[]') {
-        localStorage.setItem(KEY, JSON.stringify(window.__ATS_DEMO_ACTIVITIES__()));
-      }
       document.documentElement.setAttribute('data-demo', '1');
       /* The server refuses every API call from the demo. Answer here instead of asking it. */
       var realFetch = window.fetch;
@@ -23,6 +20,9 @@ window.__ATS_DEMO_ACTIVITIES__ = function () { return [{"id": "demo-01", "timest
           error: 'This is the public demo with sample data. Sign up free to run this on your own calls.' }),
           { status: 403, headers: { 'Content-Type': 'application/json' } }));
       };
+      if (!localStorage.getItem(KEY) || localStorage.getItem(KEY) === '[]') {
+        localStorage.setItem(KEY, JSON.stringify(window.__ATS_DEMO_ACTIVITIES__()));
+      }
     } else {
       var gone = [];
       for (var i = 0; i < localStorage.length; i++) { var k = localStorage.key(i); if (k && k.indexOf(PREFIX) === 0) gone.push(k); }

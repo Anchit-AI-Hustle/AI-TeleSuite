@@ -1,6 +1,6 @@
 /** Agents, dialers and the AI all spell this differently; every spelling must suppress the contact. */
 export function isDoNotCall(disposition: string): boolean {
-  return /\bdnc\b|do[\s_-]*not[\s_-]*(?:call|contact)/i.test(disposition);
+  return /dnc|do[\s_-]*not[\s_-]*(?:call|contact)/i.test(disposition);
 }
 
 const FOLLOW_UP = new Set(['callback requested', 'follow-up required', 'interested']);
