@@ -1,25 +1,19 @@
 import { neon } from '@neondatabase/serverless';
 import { databaseUrl } from '@/lib/auth/users';
+import { ensureSchemaOnce } from '@/lib/db/schema-once';
 
 export type NeonQueryFn = ReturnType<typeof neon<false, false>>;
 
-let initialized: {url: string; promise: Promise<NeonQueryFn>} | undefined;
-
-export function getCrmDb(): Promise<NeonQueryFn> {
+/** The CRM database, with its tables in place. */
+export async function getCrmDb(): Promise<NeonQueryFn> {
   const url = databaseUrl();
-  if (!url) return Promise.reject(new Error("Database unavailable"));
-  if (initialized?.url === url) return initialized.promise;
-  const promise = initializeCrmDb(url).catch(error => {
-    if (initialized?.promise === promise) initialized = undefined;
-    throw error;
-  });
-  initialized = {url, promise};
-  return promise;
+  if (!url) throw new Error("Database unavailable");
+  const q = neon(url);
+  await ensureSchemaOnce(q, url, 'crm', crmSchema);
+  return q;
 }
 
-async function initializeCrmDb(url: string): Promise<NeonQueryFn> {
-  const q = neon(url);
-  await q.transaction([
+const crmSchema = (q: NeonQueryFn) => [
 
     q`create table if not exists ats_crm_leads (
     id uuid primary key default gen_random_uuid(),
@@ -100,6 +94,40 @@ async function initializeCrmDb(url: string): Promise<NeonQueryFn> {
     source text not null default 'manual',
     created_at timestamptz not null default now(),
     updated_at timestamptz not null default now()
+  )`,
+
+    q`create table if not exists ats_products (
+    id uuid primary key default gen_random_uuid(),
+    owner_id uuid not null,
+    name text not null,
+    data jsonb not null,
+    created_at timestamptz not null default now(),
+    updated_at timestamptz not null default now(),
+    unique(owner_id, name)
+  )`,
+
+    q`create table if not exists ats_dialer_calls (
+    owner_id uuid not null,
+    external_id text not null,
+    agent_id text not null,
+    agent_name text not null,
+    product text not null,
+    phone text not null,
+    direction text not null,
+    status text not null,
+    started_at timestamptz not null,
+    duration integer not null,
+    disposition text not null,
+    updated_at timestamptz not null default now(),
+    primary key(owner_id, external_id)
+  )`,
+
+    q`create table if not exists ats_public_product_knowledge (
+    product text not null,
+    source_url text not null,
+    content text not null,
+    fetched_at timestamptz not null default now(),
+    primary key(product, source_url)
   )`,
 
     q`create table if not exists ats_crm_events (
@@ -510,6 +538,4 @@ async function initializeCrmDb(url: string): Promise<NeonQueryFn> {
     q`create index if not exists ats_engagement_drafts_owner_created_idx on ats_engagement_drafts(owner_id, created_at desc)`,
     q`create index if not exists ats_crm_cases_owner_lead_idx on ats_crm_cases(owner_id, lead_id, status)`,
     q`create index if not exists ats_product_offers_owner_product_active_idx on ats_product_offers(owner_id, product, active)`,
-  ]);
-  return q;
-}
+];
