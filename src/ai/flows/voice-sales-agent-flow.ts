@@ -3,6 +3,7 @@
 import { SchemaType, type ResponseSchema } from '@google/generative-ai';
 import { ai } from '@/ai/genkit';
 import { AI_MODELS } from '@/ai/config/models';
+import { withBackup } from '@/ai/utils/hedge';
 import { renderTemplate } from '@/ai/utils/template';
 import { romanizeToEnglishScript } from '@/lib/romanize';
 import { selectRagContextFromString } from '@/lib/knowledge-base/rag';
@@ -40,15 +41,16 @@ const UnifiedVoiceTurnSchema = z.preprocess(
   })
 );
 
-const modelResponseSchema: ResponseSchema = {
+/** English is already in Latin script, so writing the reply a second time only adds waiting. */
+const turnResponseSchema = (romanized: boolean): ResponseSchema => ({
   type: SchemaType.OBJECT,
   properties: {
     action: { type: SchemaType.STRING, format: 'enum', enum: [...turnActions] },
     spokenResponse: { type: SchemaType.STRING },
-    romanizedResponse: { type: SchemaType.STRING },
+    ...(romanized ? { romanizedResponse: { type: SchemaType.STRING } } : {}),
   },
-  required: ['action', 'spokenResponse', 'romanizedResponse'],
-};
+  required: ['action', 'spokenResponse', ...(romanized ? ['romanizedResponse'] : [])],
+});
 
 const UNIFIED_TURN_PROMPT = `You are "{{agentName}}", a live AI voice sales agent for "{{brandName}}" ({{productDisplayName}}) on a phone call with "{{userName}}" (cohort: {{customerCohort}}).
 
@@ -57,7 +59,7 @@ Selected plan: {{salesPlan}}
 Selected configuration: {{specialPlan}}
 Agent-provided offer context (use only if verified in the knowledge base): {{offer}}
 
-Return a JSON object with exactly the keys "action", "spokenResponse", and "romanizedResponse". Classify the customer's latest input AND write the immediate next reply in ONE step.
+Return one JSON object. Classify the customer's latest input AND write the immediate next reply in ONE step.
 
 Action guide:
 - ANSWER_SUPPORT_QUESTION: login, OTP, error, password, help, bug, technical issue.
@@ -67,12 +69,15 @@ Action guide:
 - CLOSING_STATEMENT: clearly ending the call ("not interested", "goodbye", "have to go", "stop calling").
 - ACKNOWLEDGE_AND_WAIT: very short/unclear filler where a brief friendly check-in fits best.
 
-Rules for spokenResponse and romanizedResponse:
+Rules for the reply:
 - Strictly grounded in the Knowledge Base Context below; never invent unverified facts or prices. State when the information needed to answer is unavailable.
 - Under 55 words, natural conversational phone speech, no markdown, bullets, or stage directions.
+- Write prices and other numbers as digits (for example ₹1,299), never as words, and copy them exactly from the Knowledge Base.
 - End with a short question or clear next step (unless CLOSING_STATEMENT).
 - "spokenResponse": Write in {{language}}'s natural native script so text-to-speech pronounces it accurately (for English, write normal English; for Hindi, write Devanagari; for Tamil, write Tamil script, etc.).
+{{#if romanized}}
 - "romanizedResponse": Write the exact same reply strictly in English Roman script (Latin alphabet A-Z only, e.g., Hinglish / Romanized Hindi / Romanized Tamil) so it is easy to read in the transcript. Never use Devanagari or other non-Latin characters in romanizedResponse.
+{{/if}}
 
 Pitch Outline:
 {{{pitchSummary}}}
@@ -87,11 +92,11 @@ Recent Conversation:
 
 Customer just said: "{{{lastUserResponse}}}"
 
-Return a single JSON object with EXACTLY these 3 keys:
+Return a single JSON object with exactly these keys:
 {
   "action": "CONTINUE_PITCH | ANSWER_SALES_QUESTION | HANDLE_SALES_OBJECTION | ANSWER_SUPPORT_QUESTION | CLOSING_STATEMENT | ACKNOWLEDGE_AND_WAIT",
-  "spokenResponse": "Natural spoken reply in {{language}} native script (under 55 words)",
-  "romanizedResponse": "Same reply written strictly in English Roman script (A-Z)"
+  "spokenResponse": "Natural spoken reply in {{language}} native script (under 55 words)"{{#if romanized}},
+  "romanizedResponse": "Same reply written strictly in English Roman script (A-Z)"{{/if}}
 }`;
 
 const compactKbContext = (kb: string, query: string, maxChars: number): string => {
@@ -123,14 +128,17 @@ const summarizePitch = (pitch?: GeneratePitchOutput | null): string => {
     .join('\n');
 };
 
-async function generateVoiceTurn(prompt: string): Promise<z.infer<typeof UnifiedVoiceTurnSchema>> {
-  for (const model of new Set([AI_MODELS.COST_EFFICIENT, AI_MODELS.BASIC_TEXT])) {
+/** A normal reply takes one to three seconds; past this a second model is asked as well. */
+const BACKUP_AFTER_MS = 4000;
+
+async function generateVoiceTurn(prompt: string, romanized: boolean): Promise<z.infer<typeof UnifiedVoiceTurnSchema>> {
+  const ask = async (model: string) => {
     try {
       const { output } = await ai.generate({
         model,
         prompt,
-        output: { schema: UnifiedVoiceTurnSchema, format: 'json', responseSchema: modelResponseSchema },
-        config: { temperature: 0.25, timeoutMs: 12000 },
+        output: { schema: UnifiedVoiceTurnSchema, format: 'json', responseSchema: turnResponseSchema(romanized) },
+        config: { temperature: 0.25, timeoutMs: 12000, thinking: 'minimal' },
       });
       return output;
     } catch (error) {
@@ -140,9 +148,10 @@ async function generateVoiceTurn(prompt: string): Promise<z.infer<typeof Unified
         status: typeof status === 'number' ? status : undefined,
         errorType: error instanceof Error ? error.name : 'UnknownError',
       });
+      throw error;
     }
-  }
-  throw new Error('Voice sales models did not return a usable response');
+  };
+  return withBackup(() => ask(AI_MODELS.COST_EFFICIENT), () => ask(AI_MODELS.BASIC_TEXT), BACKUP_AFTER_MS);
 }
 
 const runVoiceSalesAgentTurnFlow = ai.defineFlow(
@@ -193,6 +202,7 @@ const runVoiceSalesAgentTurnFlow = ai.defineFlow(
         }
 
         const customerText = currentUserInputText.trim();
+        const romanized = langCode !== 'en';
         const prompt = renderTemplate(UNIFIED_TURN_PROMPT, {
           agentName: flowInput.agentName || 'Alex',
           brandName: flowInput.brandName || flowInput.productDisplayName,
@@ -200,6 +210,7 @@ const runVoiceSalesAgentTurnFlow = ai.defineFlow(
           userName: flowInput.userName || 'Customer',
           customerCohort: flowInput.customerCohort,
           language: languageName,
+          romanized,
           salesPlan: flowInput.salesPlan || 'Unspecified',
           specialPlan: flowInput.specialPlanConfigurations || 'None selected',
           offer: flowInput.offer || 'None supplied',
@@ -209,7 +220,7 @@ const runVoiceSalesAgentTurnFlow = ai.defineFlow(
           lastUserResponse: customerText,
         });
 
-        const turnOutput = await generateVoiceTurn(prompt);
+        const turnOutput = await generateVoiceTurn(prompt, romanized);
 
         response.currentAiSpokenText = turnOutput.spokenResponse.trim();
         response.currentAiResponseText = romanizeToEnglishScript(turnOutput.romanizedResponse.trim());

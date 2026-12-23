@@ -1,9 +1,15 @@
-import { GoogleGenerativeAI, type GenerativeModel, type Part, type ResponseSchema } from '@google/generative-ai';
+import { GoogleGenerativeAI, type GenerationConfig, type GenerativeModel, type Part, type ResponseSchema } from '@google/generative-ai';
 import type { ZodType, ZodTypeDef } from 'zod';
 import { schemaInstruction } from './utils/schema-prompt.ts';
 import { renderTemplate, type TemplateContext } from './utils/template.ts';
 
 type PromptPart = { text: string } | { media: { url: string; contentType?: string } };
+
+/**
+ * How much the model reasons before it answers. Left out, Gemini 3.6 Flash uses
+ * "medium", which adds many seconds to work that does not need it.
+ */
+type ThinkingLevel = 'minimal' | 'low' | 'medium' | 'high';
 
 type GenerateOptions<TOutput = unknown> = {
   model: string;
@@ -18,6 +24,7 @@ type GenerateOptions<TOutput = unknown> = {
   config?: {
     temperature?: number;
     timeoutMs?: number;
+    thinking?: ThinkingLevel;
   };
 };
 
@@ -34,7 +41,7 @@ type PromptConfig<I extends TemplateContext, O = unknown> = {
   prompt: string | PromptPart[] | (( _input: I) => string | PromptPart[]);
   model: string;
   fallbackModel?: string;
-  config?: { temperature?: number };
+  config?: { temperature?: number; thinking?: ThinkingLevel };
 };
 
 const GOOGLE_API_VERSION = process.env.GOOGLE_AI_API_VERSION || 'v1beta';
@@ -203,14 +210,25 @@ class GoogleAIClient {
       },
     ];
 
-    const response = await model.generateContent({
-      contents,
-      generationConfig: {
+    const thinking = options.config?.thinking;
+    const ask = (withThinking: boolean) => {
+      const generationConfig: GenerationConfig & { thinkingConfig?: { thinkingLevel: ThinkingLevel } } = {
         temperature: options.config?.temperature ?? 0.4,
         responseMimeType: wantsJson ? 'application/json' : undefined,
         responseSchema: options.output?.responseSchema,
-      },
-    }, options.config?.timeoutMs ? { timeout: options.config.timeoutMs } : undefined);
+        ...(thinking && withThinking ? { thinkingConfig: { thinkingLevel: thinking } } : {}),
+      };
+      return model.generateContent(
+        { contents, generationConfig },
+        options.config?.timeoutMs ? { timeout: options.config.timeoutMs } : undefined
+      );
+    };
+    // Not every model accepts every level, and the models can be changed by
+    // environment variable. One that refuses the level is asked without it.
+    const response = await ask(true).catch((error: unknown) => {
+      if (thinking && /thinking/i.test(error instanceof Error ? error.message : '')) return ask(false);
+      throw error;
+    });
 
     const text = response.response.text() ?? '';
     let parsed: unknown = text;

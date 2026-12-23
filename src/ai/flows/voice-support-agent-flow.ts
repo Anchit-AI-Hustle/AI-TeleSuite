@@ -7,6 +7,7 @@
 
 import { ai } from '@/ai/genkit';
 import { AI_MODELS } from '@/ai/config/models';
+import { withBackup } from '@/ai/utils/hedge';
 import { renderTemplate } from '@/ai/utils/template';
 import { romanizeToEnglishScript } from '@/lib/romanize';
 import { selectRagContextFromString } from '@/lib/knowledge-base/rag';
@@ -103,9 +104,8 @@ const runVoiceSupportAgentQueryFlow = ai.defineFlow(
           ? flowInput.conversationHistory.slice(-8)
           : [];
         const compactKb = selectRagContextFromString(flowInput.knowledgeBaseContext, flowInput.userQuery, 10000);
-        return ai.generate({
-          model: AI_MODELS.COST_EFFICIENT,
-          fallbackModel: AI_MODELS.BASIC_TEXT,
+        const ask = (model: string) => ai.generate({
+          model,
           prompt: renderTemplate(generateSupportResponsePromptText, {
             product: flowInput.product,
             agentName: flowInput.agentName || 'AI Support Agent',
@@ -116,8 +116,10 @@ const runVoiceSupportAgentQueryFlow = ai.defineFlow(
             replyLanguage: languageName,
           }),
           output: { schema: SupportReplySchema, format: 'json' },
-          config: { temperature: 0.25 },
+          config: { temperature: 0.25, timeoutMs: 12000, thinking: 'minimal' },
         });
+        // A normal reply takes one to three seconds; past four a second model is asked as well.
+        return withBackup(() => ask(AI_MODELS.COST_EFFICIENT), () => ask(AI_MODELS.BASIC_TEXT), 4000);
       })();
 
       if (!promptResponse || (!promptResponse.aiResponseText && !promptResponse.aiSpokenText)) {

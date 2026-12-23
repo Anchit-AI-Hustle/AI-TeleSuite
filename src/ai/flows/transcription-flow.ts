@@ -614,7 +614,7 @@ const transcriptionFlow = ai.defineFlow(
             { text: TRANSCRIPTION_PROMPT },
           ],
           output: { schema: TranscriptionOutputSchema, format: 'json' },
-          config: { temperature: 0.1 },
+          config: { temperature: 0.1, thinking: 'low' },
         });
 
         console.log(`[Attempt ${attempt}] Primary model (${primaryModel}) succeeded.`);
@@ -647,7 +647,7 @@ const transcriptionFlow = ai.defineFlow(
               { text: TRANSCRIPTION_PROMPT },
             ],
             output: { schema: TranscriptionOutputSchema, format: 'json' },
-            config: { temperature: 0.1 },
+            config: { temperature: 0.1, thinking: 'low' },
           });
 
           console.log(`[Attempt ${attempt}] Fallback model (${fallbackModel}) succeeded.`);

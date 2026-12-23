@@ -72,6 +72,7 @@ Ensure your output strictly adheres to the 'GenerateTrainingDeckOutputSchema'.
 `,
   model: AI_MODELS.COST_EFFICIENT,
   fallbackModel: AI_MODELS.BASIC_TEXT,
+  config: { thinking: 'low' },
 });
 
 const generateTrainingDeckFlow = ai.defineFlow<GenerateTrainingDeckInput, GenerateTrainingDeckOutput>(
