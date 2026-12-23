@@ -115,17 +115,19 @@ export function upstashStore(url: string, token: string, fetchImpl: FetchLike = 
 type Query = (_s: TemplateStringsArray, ..._v: unknown[]) => Promise<Record<string, unknown>[]>;
 
 export function postgresStore(q: Query): LockoutStore {
-  let ready: Promise<unknown> | null = null;
-  const table = () => {
-    ready ??= q`
+  // Only the finished state is kept: a Worker may not wait on another request's query.
+  let ready = false;
+  const table = async () => {
+    if (ready) return;
+    await q`
       create table if not exists auth_lockouts (
         id text primary key,
         tries integer not null default 0,
         locked_until timestamptz not null default 'epoch',
         updated_at timestamptz not null default now()
       )
-    `.catch((e) => { ready = null; throw e; });
-    return ready;
+    `;
+    ready = true;
   };
   return {
     async claim(id) {

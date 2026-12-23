@@ -4,6 +4,9 @@
   "main": "worker.js",
   "compatibility_date": "2026-11-04",
   "compatibility_flags": ["nodejs_compat"],
+  "build": {
+    "command": "node scripts/fill-page-cache.mjs"
+  },
   "assets": {
     "directory": ".open-next/assets",
     "binding": "ASSETS"

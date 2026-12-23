@@ -7,6 +7,7 @@
 //   lockout in lockout.ts caps how fast guesses can be made at all.
 import { neon } from '@neondatabase/serverless';
 import { hashPin, verifyPin, type PinHash } from './pin.ts';
+import { ensureSchemaOnce } from '../db/schema-once.ts';
 
 export type AuthRole = 'admin' | 'manager' | 'agent' | 'qa' | 'readonly';
 
@@ -32,37 +33,26 @@ function sql() {
 }
 
 // Created on demand rather than by a migration step, because this app deploys
-// straight from a push with no migrate stage to hang one on. It is cheap and
-// idempotent; Postgres does nothing when the table is already there.
-let schemaReady: Promise<void> | null = null;
-export function ensureSchema(): Promise<void> {
-  if (!schemaReady) {
-    schemaReady = (async () => {
-      const q = sql();
-      await q`
-        create table if not exists auth_users (
-          id          uuid primary key default gen_random_uuid(),
-          phone       text not null,
-          name        text,
-          pin_salt    text not null,
-          pin_hash    text not null,
-          created_at  timestamptz not null default now(),
-          updated_at  timestamptz not null default now()
-        )
-      `;
-      // One account per number, and the uniqueness is the database's job, not
-      // the route handler's: two sign-ups racing on the same number must not
-      // both succeed.
-      await q`alter table auth_users add column if not exists role text not null default 'agent'`;
-      await q`create unique index if not exists auth_users_phone_key on auth_users (phone)`;
-    })().catch((e) => {
-      // Do not cache a failure, or one cold start with the database asleep
-      // breaks sign-in until the instance is recycled.
-      schemaReady = null;
-      throw e;
-    });
-  }
-  return schemaReady;
+// straight from a push with no migrate stage to hang one on.
+export async function ensureSchema(): Promise<void> {
+  const url = databaseUrl();
+  if (!url) throw new Error('DATABASE_URL is not set');
+  await ensureSchemaOnce(sql(), url, 'auth', (q) => [
+    q`create table if not exists auth_users (
+      id          uuid primary key default gen_random_uuid(),
+      phone       text not null,
+      name        text,
+      pin_salt    text not null,
+      pin_hash    text not null,
+      created_at  timestamptz not null default now(),
+      updated_at  timestamptz not null default now()
+    )`,
+    q`alter table auth_users add column if not exists role text not null default 'agent'`,
+    // One account per number, and the uniqueness is the database's job, not
+    // the route handler's: two sign-ups racing on the same number must not
+    // both succeed.
+    q`create unique index if not exists auth_users_phone_key on auth_users (phone)`,
+  ]);
 }
 
 /** A text column is a string or null. Anything else is a row we do not trust. */

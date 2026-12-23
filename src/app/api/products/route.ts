@@ -1,8 +1,7 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { neon } from '@neondatabase/serverless';
 import { z } from 'zod';
 import { authorizedUserId } from '@/lib/auth/require-auth';
-import { databaseUrl } from '@/lib/auth/users';
+import { getCrmDb } from '@/lib/crm/db';
 import { DEFAULT_PRODUCT_NAMES, DEFAULT_PRODUCTS, mergeWithDefaultProducts, productIdentityKey } from '@/lib/products/catalog';
 import type { ProductObject } from '@/types';
 
@@ -53,21 +52,7 @@ async function access(req: NextRequest) {
   return authorizedUserId(req, 'agent');
 }
 
-async function db() {
-  const url = databaseUrl();
-  if (!url) throw new Error('Database unavailable');
-  const q = neon(url);
-  await q`create table if not exists ats_products (
-    id uuid primary key default gen_random_uuid(),
-    owner_id uuid not null,
-    name text not null,
-    data jsonb not null,
-    created_at timestamptz not null default now(),
-    updated_at timestamptz not null default now(),
-    unique(owner_id, name)
-  )`;
-  return q;
-}
+const db = getCrmDb;
 
 function reply(data: unknown, status = 200) {
   return NextResponse.json(data, { status, headers: { 'Cache-Control': 'no-store' } });

@@ -31,28 +31,20 @@ if ttl < 0 then
 end
 return {current, ttl}`;
 
-let pgTableReady: { url: string; promise: Promise<void> } | null = null;
+// Only the finished state is kept: a Worker may not wait on another request's query.
+let pgTableReadyFor: string | null = null;
 let cleanupCounter = 0;
 
 async function ensurePgRateLimitTable(url: string): Promise<void> {
-  if (pgTableReady?.url === url) {
-    return pgTableReady.promise;
-  }
-  const q = neon(url);
-  const promise = (async () => {
-    await q`
-      create table if not exists ats_rate_limits (
-        bucket_key text primary key,
-        count integer not null default 0,
-        expires_at timestamptz not null
-      )
-    `;
-  })().catch((err) => {
-    if (pgTableReady?.promise === promise) pgTableReady = null;
-    throw err;
-  });
-  pgTableReady = { url, promise };
-  return promise;
+  if (pgTableReadyFor === url) return;
+  await neon(url)`
+    create table if not exists ats_rate_limits (
+      bucket_key text primary key,
+      count integer not null default 0,
+      expires_at timestamptz not null
+    )
+  `;
+  pgTableReadyFor = url;
 }
 
 class RateLimiter {

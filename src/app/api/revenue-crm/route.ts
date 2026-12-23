@@ -1,7 +1,6 @@
 import { NextRequest, NextResponse } from 'next/server';
-import { neon } from '@neondatabase/serverless';
 import { authorizedUserId } from '@/lib/auth/require-auth';
-import { databaseUrl } from '@/lib/auth/users';
+import { getCrmDb } from '@/lib/crm/db';
 import { z } from 'zod';
 import { normalizeCrmPhone } from '@/lib/crm-phone';
 
@@ -75,15 +74,7 @@ async function access(req: NextRequest) {
   return authorizedUserId(req, 'agent');
 }
 
-async function db() {
-  const url = databaseUrl();
-  if (!url) throw Error('Database unavailable');
-  const q = neon(url);
-  await q`create table if not exists ats_crm_leads (id uuid primary key default gen_random_uuid(), owner_id uuid not null, name text not null, phone text not null, product text not null, source text not null, consent boolean not null default false, stage text not null default 'new', notes text not null default '', created_at timestamptz not null default now(), updated_at timestamptz not null default now(), unique(owner_id,phone,product))`;
-  await q`alter table ats_crm_leads add column if not exists details jsonb not null default '{}'::jsonb`;
-  await q`alter table ats_crm_leads add column if not exists archived_at timestamptz`;
-  return q;
-}
+const db = getCrmDb;
 
 function reply(data: unknown, status = 200) {
   return NextResponse.json(data, { status, headers: { 'Cache-Control': 'no-store' } });
@@ -167,7 +158,6 @@ export async function PUT(req: NextRequest) {
 
   try {
     const q = await db();
-    await q`create table if not exists ats_crm_events(id uuid primary key default gen_random_uuid(),owner_id uuid not null,lead_id uuid not null,kind text not null,detail jsonb not null default '{}'::jsonb,created_at timestamptz not null default now())`;
 
     const existingRows = await q`select id, consent, stage from ats_crm_leads where owner_id=${owner} and id=${d.id} limit 1`;
     if (!existingRows.length) {

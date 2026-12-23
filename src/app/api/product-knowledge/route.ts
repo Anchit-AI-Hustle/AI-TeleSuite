@@ -1,6 +1,5 @@
 import {NextRequest,NextResponse} from 'next/server';
-import {neon} from '@neondatabase/serverless';
-import {databaseUrl} from '@/lib/auth/users';
+import { getCrmDb } from '@/lib/crm/db';
 import { authorizedUserId } from '@/lib/auth/require-auth';
 import {PRODUCT_SOURCES,LIVE_KB_PREFIX,LIVE_KB_TTL} from '@/lib/product-sources';
 export const runtime='nodejs';
@@ -20,11 +19,10 @@ async function retrieve(url:string){
 export async function GET(req:NextRequest){
 
  const owner=await authorizedUserId(req, 'agent');if(!owner)return reply({error:'Sign in required'},401);
- const url=databaseUrl();if(!url)return reply({error:'Database unavailable'},503);
  const requested=req.nextUrl.searchParams.get('product');
  const products=requested?Object.keys(PRODUCT_SOURCES).filter(p=>p===requested):Object.keys(PRODUCT_SOURCES);
  try{
- const q=neon(url);await q`create table if not exists ats_public_product_knowledge(product text not null,source_url text not null,content text not null,fetched_at timestamptz not null default now(),primary key(product,source_url))`;
+ const q=await getCrmDb();
  const records=await q`select product,source_url,content,fetched_at from ats_public_product_knowledge`;
  const cache=new Map(records.map(r=>[r.product+'|'+r.source_url,r]));const files=[];const issues: Array<{ product: string; source: string; error: string }> = [];
  // Bound concurrency and only refresh a source after its cache expires.
