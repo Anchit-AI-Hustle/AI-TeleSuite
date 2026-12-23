@@ -91,7 +91,7 @@ Be analytical, insightful, and ensure your output is structured JSON conforming 
         fallbackModel: AI_MODELS.MULTIMODAL_SECONDARY,
         prompt: promptText,
         output: { schema: CombinedCallAnalysisReportSchema, format: "json" },
-        config: { temperature: 0.3 },
+        config: { temperature: 0.3, thinking: 'low' },
       });
 
       return applyBatchFacts(output, input);

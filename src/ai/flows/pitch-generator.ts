@@ -9,6 +9,7 @@ import {ai} from '@/ai/genkit';
 import { AI_MODELS } from '@/ai/config/models';
 import { GeneratePitchInputSchema, GeneratePitchOutputSchema } from '@/types';
 import { UserFacingError } from '@/lib/api/ai-error';
+import { z } from 'zod';
 import type { GeneratePitchInput, GeneratePitchOutput } from '@/types';
 
 const PITCH_PROMPT_TEMPLATE = `You are a world-class sales agent. Your goal is to be empathetic, persuasive, and clear, using the provided KB to drive conversion. Your responses must be of the absolute highest quality.
@@ -57,13 +58,18 @@ You MUST use these insights to refine the pitch. Lean into the strengths and add
 
 **Output Generation Rules & Pitch Structure (Strictly follow this):**
 
-You MUST populate EVERY field in the 'GeneratePitchOutputSchema' based *only* on the context above, using the designated sections for their intended purpose.
+{{#if scriptOnly}}
+Return ONLY 'fullPitchScript' and 'estimatedDuration'. The other fields below describe what the script has to cover, in this order; they are being written separately, so do not return them.
+{{else}}
+Return every field below except 'fullPitchScript' and 'estimatedDuration', which are being written separately.
+{{/if}}
+Base everything *only* on the context above, using the designated sections for their intended purpose.
 
 - **pitchTitle**: A compelling title for the pitch.
 - **warmIntroduction**: A brief, friendly opening. Introduce the agent (using "{{#if agentName}}{{agentName}}{{else}}[Agent Name]{{/if}}") and the brand ("{{#if brandName}}{{brandName}}{{else}}{{product}}{{/if}}"). This section **MUST** include a clear **statement of purpose for the call**, derived from a **'Pitch'** category document in the Knowledge Base.
 - **personalizedHook**: A hook tailored to the customer cohort, expanding on the reason for the call. This is the most critical part for personalization. Analyze the cohort name (e.g., 'Payment Dropoff', 'Expired Users', 'New Prospect Outreach') and craft an opening that shows you understand their specific situation.
     *   For 'Payment Dropoff' or 'Plan Page Dropoff', reference their recent interest and make it easy to complete the process.
-    *   For 'Expired Users', welcome them back and briefly mention what's new or improved, using the KB.
+    *   For 'Expired Users', acknowledge that their subscription has ended and briefly mention what's new or improved, using the KB. Never claim recent activity (such as visiting or exploring the product) that the context above does not state.
     *   For 'New Prospect Outreach', the hook should be engaging and clearly state the value proposition for a first-time listener.
 - **productExplanation**: Explain the product's core value proposition. **Source this information *only* from a 'Product Description' document in the Knowledge Base.** Do not repeat information from the introduction or hook.
 - **keyBenefitsAndBundles**: Highlight 2-4 key benefits and any bundles. **Source this information *only* from a 'Product Description' document in the Knowledge Base.**
@@ -78,14 +84,30 @@ You MUST populate EVERY field in the 'GeneratePitchOutputSchema' based *only* on
 Generate the pitch.
 `;
 
-const generatePitchPrompt = ai.definePrompt<GeneratePitchInput, GeneratePitchOutput>({
-  name: 'generatePitchPrompt',
-  input: {schema: GeneratePitchInputSchema},
-  output: {schema: GeneratePitchOutputSchema},
+const SCRIPT_FIELDS = { fullPitchScript: true, estimatedDuration: true } as const;
+
+// The script repeats what the sections say, at full length. Written one after the
+// other they double the wait, so they are written at the same time.
+const shared = {
   prompt: PITCH_PROMPT_TEMPLATE,
   model: AI_MODELS.COST_EFFICIENT,
   fallbackModel: AI_MODELS.MULTIMODAL_SECONDARY,
-  config: { temperature: 0.4 },
+  config: { temperature: 0.4, thinking: 'low' as const },
+};
+type PitchPromptInput = GeneratePitchInput & { scriptOnly: boolean };
+const PitchPromptInputSchema = GeneratePitchInputSchema.extend({ scriptOnly: z.boolean() });
+
+const sectionsPrompt = ai.definePrompt<PitchPromptInput, Omit<GeneratePitchOutput, keyof typeof SCRIPT_FIELDS>>({
+  ...shared,
+  name: 'pitchSectionsPrompt',
+  input: { schema: PitchPromptInputSchema },
+  output: { schema: GeneratePitchOutputSchema.omit(SCRIPT_FIELDS) },
+});
+const scriptPrompt = ai.definePrompt<PitchPromptInput, Pick<GeneratePitchOutput, keyof typeof SCRIPT_FIELDS>>({
+  ...shared,
+  name: 'pitchScriptPrompt',
+  input: { schema: PitchPromptInputSchema },
+  output: { schema: GeneratePitchOutputSchema.pick(SCRIPT_FIELDS) },
 });
 
 const generatePitchFlow = ai.defineFlow(
@@ -99,7 +121,11 @@ const generatePitchFlow = ai.defineFlow(
     if (!input.knowledgeBaseContext || input.knowledgeBaseContext.trim().length < 50 || input.knowledgeBaseContext.includes("No specific knowledge base content found")) {
         throw new UserFacingError(`The Knowledge Base for '${input.product}' has too little content to write an accurate pitch. Add product documents and try again.`);
     }
-    const { output } = await generatePitchPrompt(input);
+    const [sections, script] = await Promise.all([
+      sectionsPrompt({ ...input, scriptOnly: false }),
+      scriptPrompt({ ...input, scriptOnly: true }),
+    ]);
+    const output = { ...sections.output, ...script.output };
     if (output.fullPitchScript.trim().length < 50) {
         throw new Error("AI returned no pitch script, or one too short to use.");
     }

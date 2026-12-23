@@ -39,7 +39,7 @@ const generateDescriptionPrompt = ai.definePrompt<GenerateProductDescriptionInpu
     `,
     model: AI_MODELS.COST_EFFICIENT,
     fallbackModel: AI_MODELS.BASIC_TEXT,
-    config: { temperature: 0.7 },
+    config: { temperature: 0.7, thinking: 'low' },
 });
 
 

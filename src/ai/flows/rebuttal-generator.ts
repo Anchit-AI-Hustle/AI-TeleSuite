@@ -56,7 +56,7 @@ Generate the final 'rebuttal' field based on your analysis and this strict rubri
 `,
     model: AI_MODELS.COST_EFFICIENT,
     fallbackModel: AI_MODELS.MULTIMODAL_SECONDARY,
-    config: { temperature: 0.3 },
+    config: { temperature: 0.3, thinking: 'low' },
 });
 
 
