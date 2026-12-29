@@ -83,7 +83,7 @@
     "concurrently": "^9.2.1",
     "eslint": "9.38.0",
     "eslint-config-next": "^16.4.2",
-    "globals": "^16.5.0",
+    "globals": "^17.15.1",
     "husky": "^9.1.7",
     "postcss": "^8",
     "raw-loader": "^4.0.2",
