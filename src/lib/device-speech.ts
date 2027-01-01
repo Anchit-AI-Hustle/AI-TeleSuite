@@ -15,6 +15,8 @@ let speechGeneration = 0;
 // network roundtrip on every voice turn.
 type TtsAvailability = {
   googleCloud: boolean;
+  gnaniTimbre: boolean;
+  gnaniVoiceClone: boolean;
   maya2Native: boolean;
   maya2NativeLocal: boolean;
   checkedAt: number;
@@ -26,11 +28,13 @@ export function resetCloudTtsCache(): void {
   ttsAvailability = null;
 }
 
-export async function getTtsAvailability(): Promise<{ googleCloud: boolean; maya2Native: boolean; maya2NativeLocal: boolean }> {
+export async function getTtsAvailability(): Promise<{ googleCloud: boolean; gnaniTimbre: boolean; gnaniVoiceClone: boolean; maya2Native: boolean; maya2NativeLocal: boolean }> {
   const now = Date.now();
   if (ttsAvailability && now - ttsAvailability.checkedAt < CLOUD_TTS_CACHE_TTL_MS) {
     return {
       googleCloud: ttsAvailability.googleCloud,
+      gnaniTimbre: ttsAvailability.gnaniTimbre,
+      gnaniVoiceClone: ttsAvailability.gnaniVoiceClone,
       maya2Native: ttsAvailability.maya2Native,
       maya2NativeLocal: ttsAvailability.maya2NativeLocal,
     };
@@ -43,15 +47,21 @@ export async function getTtsAvailability(): Promise<{ googleCloud: boolean; maya
   ]);
 
   let googleCloud = false;
+  let gnaniTimbre = false;
+  let gnaniVoiceClone = false;
   let maya2NativeRemote = false;
   let maya2NativeLocal = false;
 
   if (serverResult.status === 'fulfilled' && serverResult.value.ok) {
     const data = (await serverResult.value.json().catch(() => null)) as {
       configured?: boolean;
+      gnaniTimbreConfigured?: boolean;
+      gnaniVoiceCloneConfigured?: boolean;
       maya2NativeConfigured?: boolean;
     } | null;
     googleCloud = Boolean(data?.configured);
+    gnaniTimbre = Boolean(data?.gnaniTimbreConfigured);
+    gnaniVoiceClone = Boolean(data?.gnaniVoiceCloneConfigured);
     maya2NativeRemote = Boolean(data?.maya2NativeConfigured);
   }
 
@@ -66,12 +76,16 @@ export async function getTtsAvailability(): Promise<{ googleCloud: boolean; maya
 
   ttsAvailability = {
     googleCloud,
+    gnaniTimbre,
+    gnaniVoiceClone,
     maya2Native: maya2NativeLocal || maya2NativeRemote,
     maya2NativeLocal,
     checkedAt: now,
   };
   return {
     googleCloud: ttsAvailability.googleCloud,
+    gnaniTimbre: ttsAvailability.gnaniTimbre,
+    gnaniVoiceClone: ttsAvailability.gnaniVoiceClone,
     maya2Native: ttsAvailability.maya2Native,
     maya2NativeLocal: ttsAvailability.maya2NativeLocal,
   };

@@ -35,6 +35,12 @@ const MALE_VOICE_HINTS = /\b(male|man|rishi|prabhat|ravi|hemant|madhur|arjun|kab
 
 export function inferVoiceGender(nameOrId: string): VoiceGender | undefined {
   const lower = nameOrId.toLowerCase();
+  if (lower.startsWith('gnani:v3:')) {
+    const speaker = lower.slice('gnani:v3:'.length);
+    if (['sohini', 'priyasharm', 'sunaina', 'shivani', 'anitasingh', 'chetana', 'kalpana', 'lakshmi', 'lakshmidevi', 'neelam', 'rajni', 'rekha', 'riyaa', 'shruthi', 'sneha', 'swathi', 'tarika', 'vasudha'].includes(speaker)) return 'female';
+    if (['arko', 'prakash', 'mahendra', 'vikramdasu', 'avinash', 'devansh', 'harshad', 'manjunath', 'nitin', 'rahulmehta', 'rajeev', 'rakesh', 'santosh', 'shubham', 'vinod', 'yashraj'].includes(speaker)) return 'male';
+  }
+  if (lower.startsWith('gnani:')) return 'male';
   if (lower.startsWith('maya2:')) {
     const voice = lower.split(':')[2] || '';
     if (['ahana', 'vaidehi', 'malini', 'charvi', 'jahnavi', 'nivedita', 'ishwari', 'vrinda', 'kayal', 'tanushree'].includes(voice)) return 'female';
@@ -94,6 +100,7 @@ const PREVIEW_TEXTS: Record<string, string> = {
 };
 
 export function getVoiceLocale(profile: string): string {
+  if (profile.startsWith('gnani:')) return 'en-IN';
   if (profile.startsWith('maya2:')) {
     const language = profile.split(':')[1] || 'hi';
     return language.toLowerCase().replace(/_/g, '-');

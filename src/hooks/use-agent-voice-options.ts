@@ -3,15 +3,20 @@
 import { useCallback, useEffect, useState } from 'react';
 import { GOOGLE_PRESET_VOICES } from './use-voice-samples';
 import { ensureVoicesLoaded, getTtsAvailability } from '@/lib/device-speech';
+import { GNANI_CLONE_VOICE_ID, GNANI_TIMBRE_V3_VOICES } from '@/lib/gnani-voice';
 import {
   browserVoiceId,
   getVoiceLocale,
   inferVoiceGender,
   PORTABLE_DEVICE_PROFILES,
   resolveBrowserVoice,
+  type VoiceGender,
 } from '@/lib/voice-profile';
 
 const VOICE_STORAGE_KEY = 'ai-telesuite:agent-voice-id';
+const VOICE_GENDER_STORAGE_KEY = 'ai-telesuite:agent-voice-gender';
+const DEFAULT_AGENT_GENDER: VoiceGender = 'female';
+
 const MAYA2_LANGUAGES: Array<[string, string]> = [
   ['hi', 'Hindi'], ['en', 'Indian English'], ['bn', 'Bengali'], ['ta', 'Tamil'],
   ['te', 'Telugu'], ['kn', 'Kannada'], ['ml', 'Malayalam'], ['mr', 'Marathi'],
@@ -46,6 +51,8 @@ function voiceSortRank(lang: string): number {
 export function useAgentVoiceOptions() {
   const [voices, setVoices] = useState<SpeechSynthesisVoice[]>([]);
   const [cloud, setCloud] = useState<boolean | null>(null);
+  const [gnaniTimbre, setGnaniTimbre] = useState<boolean | null>(null);
+  const [gnaniVoiceClone, setGnaniVoiceClone] = useState<boolean | null>(null);
   const [maya2Native, setMaya2Native] = useState<boolean | null>(null);
   const [browserReady, setBrowserReady] = useState(false);
   const [deviceSpeechSupported, setDeviceSpeechSupported] = useState(false);
@@ -57,12 +64,26 @@ export function useAgentVoiceOptions() {
       return '';
     }
   });
+  const [lockedGender, setLockedGender] = useState<VoiceGender>(() => {
+    if (typeof window === 'undefined') return DEFAULT_AGENT_GENDER;
+    try {
+      const stored = window.localStorage.getItem(VOICE_GENDER_STORAGE_KEY);
+      if (stored === 'male' || stored === 'female') return stored;
+      const savedVoice = window.localStorage.getItem(VOICE_STORAGE_KEY) || '';
+      return inferVoiceGender(savedVoice) || DEFAULT_AGENT_GENDER;
+    } catch {
+      return DEFAULT_AGENT_GENDER;
+    }
+  });
 
   const setVoice = useCallback((nextId: string) => {
     setChoice(nextId);
+    const nextGender = inferVoiceGender(nextId);
+    if (nextGender) setLockedGender(nextGender);
     if (typeof window !== 'undefined') {
       try {
         if (nextId) window.localStorage.setItem(VOICE_STORAGE_KEY, nextId);
+        if (nextGender) window.localStorage.setItem(VOICE_GENDER_STORAGE_KEY, nextGender);
       } catch {
         // Ignore storage errors
       }
@@ -76,6 +97,8 @@ export function useAgentVoiceOptions() {
     void getTtsAvailability().then((availability) => {
       if (active) {
         setCloud(availability.googleCloud);
+        setGnaniTimbre(availability.gnaniTimbre);
+        setGnaniVoiceClone(availability.gnaniVoiceClone);
         setMaya2Native(availability.maya2Native);
       }
     });
@@ -147,7 +170,19 @@ export function useAgentVoiceOptions() {
       })))
     : [];
 
+  // Natural human-sounding Gnani Timbre v3.0 voices (matching locked gender first) + Anchit Voice Clone option.
+  const gnaniTimbreOptions = gnaniTimbre
+    ? [...GNANI_TIMBRE_V3_VOICES]
+        .sort((a, b) => (a.gender === lockedGender ? -1 : 1) - (b.gender === lockedGender ? -1 : 1))
+        .map(v => ({ id: v.id, name: v.label }))
+    : [];
+  const gnaniCloneOptions = gnaniVoiceClone
+    ? [{ id: GNANI_CLONE_VOICE_ID, name: 'Anchit Voice Clone · Gnani Native (Vachana VC v1)' }]
+    : [];
+
   const options = [
+    ...gnaniTimbreOptions,
+    ...gnaniCloneOptions,
     ...(cloud ? GOOGLE_PRESET_VOICES.map(voice => ({ ...voice, name: `${voice.name} · Google Cloud` })) : []),
     ...maya2Options,
     ...(deviceSpeechSupported ? indianEnglishPortable : []),
@@ -155,26 +190,29 @@ export function useAgentVoiceOptions() {
     ...(deviceSpeechSupported ? otherPortable : []),
   ];
 
-  const loading = cloud === null || maya2Native === null || !browserReady;
+  const loading = cloud === null || gnaniTimbre === null || gnaniVoiceClone === null || maya2Native === null || !browserReady;
 
-  // Cross-device resolution: if a saved voice ID came from another device, map it to
-  // the matching downloaded/browser voice on this device or its portable locale profile.
+  // Strict gender-consistent resolution: keep the exact voice and locked gender
+  // across turns/devices until the user explicitly changes voice profile or gender.
   const resolvedChoice = (() => {
     if (!choice) return '';
     if (options.some(option => option.id === choice)) return choice;
+    const desiredGender = inferVoiceGender(choice) || lockedGender;
+    const sameGenderOption = options.find(option => inferVoiceGender(option.id) === desiredGender);
+    if (sameGenderOption) return sameGenderOption.id;
     const matchedDeviceVoice = resolveBrowserVoice(sortedVoices, choice);
     if (matchedDeviceVoice && options.some(o => o.id === browserVoiceId(matchedDeviceVoice))) {
       return browserVoiceId(matchedDeviceVoice);
     }
     const locale = getVoiceLocale(choice);
-    const gender = inferVoiceGender(choice);
-    const genderedLocaleId = gender ? `locale:${locale}:${gender}` : '';
-    if (genderedLocaleId && options.some(option => option.id === genderedLocaleId)) return genderedLocaleId;
+    const genderedLocaleId = `locale:${locale}:${desiredGender}`;
+    if (options.some(option => option.id === genderedLocaleId)) return genderedLocaleId;
     const fallbackLocaleId = `locale:${locale}`;
     if (options.some(option => option.id === fallbackLocaleId)) return fallbackLocaleId;
     return '';
   })();
 
-  const selectedVoiceId = resolvedChoice || (loading ? '' : options[0]?.id || '');
-  return { options, selectedVoiceId, setVoice, loading, canUseVoice: options.some(voice => voice.id === selectedVoiceId) };
+  const defaultForGender = options.find(option => inferVoiceGender(option.id) === lockedGender)?.id || options[0]?.id || '';
+  const selectedVoiceId = resolvedChoice || (loading ? '' : defaultForGender);
+  return { options, selectedVoiceId, lockedGender, setVoice, loading, canUseVoice: options.some(voice => voice.id === selectedVoiceId) };
 }

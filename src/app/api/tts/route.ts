@@ -1,6 +1,13 @@
 import { NextRequest } from 'next/server';
 import { authorizedUserId } from '@/lib/auth/require-auth';
 import { rateLimiter, RATE_LIMITS } from '@/lib/rate-limiter';
+import {
+  isGnaniTimbreConfigured,
+  isGnaniVoiceCloneConfigured,
+  parseGnaniTimbreVoice,
+  synthesizeGnaniTimbre,
+  synthesizeGnaniVoiceClone,
+} from '@/lib/gnani-voice';
 
 export const runtime = 'nodejs';
 export const dynamic = 'force-dynamic';
@@ -78,10 +85,14 @@ export async function POST(req: NextRequest) {
   }
 
   const voice = typeof body?.voiceName === 'string' ? body.voiceName : 'en-IN-Wavenet-A';
+  const gnaniTimbreVoice = parseGnaniTimbreVoice(voice);
+  const isGnaniCloneVoice = voice === 'gnani:anchit-clone' || (!gnaniTimbreVoice && voice.startsWith('gnani:'));
   const isMaya2Voice = voice.startsWith('maya2:');
-  const languageCode = isMaya2Voice
-    ? (voice.split(':')[1] || '').toLowerCase()
-    : resolveLocaleFromVoice(voice, body?.languageCode);
+  const languageCode = (gnaniTimbreVoice || isGnaniCloneVoice)
+    ? (typeof body?.languageCode === 'string' && BCP47_RE.test(body.languageCode.trim()) ? body.languageCode.trim() : 'en-IN')
+    : isMaya2Voice
+      ? (voice.split(':')[1] || '').toLowerCase()
+      : resolveLocaleFromVoice(voice, body?.languageCode);
   if (!languageCode || (isMaya2Voice && !MAYA2_LANGUAGES.has(languageCode))) return fail('Unsupported voice profile', 400);
 
   const speakingRate = Number(body?.speakingRate ?? 1);
@@ -96,6 +107,52 @@ export async function POST(req: NextRequest) {
     ...RATE_LIMITS.SPEECH,
   });
   if (!quota.allowed) return fail('Speech generation rate limit reached', 429);
+
+  if (gnaniTimbreVoice) {
+    if (!isGnaniTimbreConfigured()) {
+      return fail('Gnani Timbre v3.0 is not configured. Set ANCHIT_VOICE_CLONE or GNANI_API_KEY.', 503);
+    }
+    try {
+      const result = await synthesizeGnaniTimbre(text, gnaniTimbreVoice, languageCode);
+      if (!result) {
+        return fail('Gnani Timbre v3.0 could not synthesize audio for this request.', 502);
+      }
+      return new Response(Buffer.from(result.audioBytes), {
+        headers: {
+          'Content-Type': result.contentType,
+          'Cache-Control': 'no-store',
+          'X-TTS-Provider': 'gnani-timbre-v3.0',
+          'X-Voice-Speaker': result.voice,
+          'X-Voice-Clone': 'false',
+        },
+      });
+    } catch {
+      return fail('Gnani Timbre v3.0 request timed out or is unreachable.', 503);
+    }
+  }
+
+  if (isGnaniCloneVoice) {
+    if (!isGnaniVoiceCloneConfigured()) {
+      return fail('Gnani voice clone is not configured. Set the ANCHIT_VOICE_CLONE secret (and GNANI_API_KEY if separate).', 503);
+    }
+    try {
+      const result = await synthesizeGnaniVoiceClone(text);
+      if (!result) {
+        return fail('Gnani Vachana VC v1 could not synthesize audio for this request.', 502);
+      }
+      return new Response(Buffer.from(result.audioBytes), {
+        headers: {
+          'Content-Type': result.contentType,
+          'Cache-Control': 'no-store',
+          'X-TTS-Provider': 'gnani-vachana-vc-v1',
+          'X-Voice-Speaker': 'anchit-clone',
+          'X-Voice-Clone': 'true',
+        },
+      });
+    } catch {
+      return fail('Gnani voice clone request timed out or is unreachable.', 503);
+    }
+  }
 
   if (isMaya2Voice) {
     const endpoint = getMaya2Endpoint();
@@ -191,17 +248,23 @@ export async function GET(req: NextRequest) {
   const configured =
     process.env.TTS_GOOGLE_ENABLED === 'true' &&
     !!process.env.GOOGLE_TTS_API_KEY;
+  const gnaniTimbreConfigured = isGnaniTimbreConfigured();
+  const gnaniVoiceCloneConfigured = isGnaniVoiceCloneConfigured();
   const maya2NativeConfigured = await checkMaya2Health();
 
   return Response.json({
     configured,
+    gnaniTimbreConfigured,
+    gnaniVoiceCloneConfigured,
     maya2NativeConfigured,
-    recordableFallbackAvailable: configured || maya2NativeConfigured,
+    recordableFallbackAvailable: gnaniTimbreConfigured || gnaniVoiceCloneConfigured || configured || maya2NativeConfigured,
     deviceSpeechFallbackAvailable: true,
-    mode: maya2NativeConfigured && configured ? 'hybrid-local-and-cloud'
+    mode: gnaniTimbreConfigured ? 'gnani-timbre-v3.0'
+      : gnaniVoiceCloneConfigured ? 'gnani-vachana-vc-v1'
+      : maya2NativeConfigured && configured ? 'hybrid-local-and-cloud'
       : maya2NativeConfigured ? 'maya2-native-local'
       : configured ? 'google-cloud-http'
       : 'browser-device',
-    inferenceVerified: maya2NativeConfigured,
+    inferenceVerified: gnaniTimbreConfigured || gnaniVoiceCloneConfigured || maya2NativeConfigured,
   });
 }

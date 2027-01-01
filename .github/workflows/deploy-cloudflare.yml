@@ -43,6 +43,21 @@ jobs:
           GOOGLE_API_KEY: ${{ secrets.GOOGLE_API_KEY || 'ci-placeholder' }}
         run: npx --yes @opennextjs/cloudflare build
 
+      - name: Sync Gnani Voice Clone Secrets to Cloudflare
+        if: steps.cf_check.outputs.enabled == 'true'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          ANCHIT_VOICE_CLONE: ${{ secrets.ANCHIT_VOICE_CLONE }}
+          GNANI_API_KEY: ${{ secrets.GNANI_API_KEY }}
+        run: |
+          if [ -n "$ANCHIT_VOICE_CLONE" ]; then
+            printf '%s' "$ANCHIT_VOICE_CLONE" | npx wrangler secret put ANCHIT_VOICE_CLONE || true
+          fi
+          if [ -n "$GNANI_API_KEY" ]; then
+            printf '%s' "$GNANI_API_KEY" | npx wrangler secret put GNANI_API_KEY || true
+          fi
+
       - name: Deploy to Cloudflare Workers
         if: steps.cf_check.outputs.enabled == 'true'
         uses: cloudflare/wrangler-action@v3
